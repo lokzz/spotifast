@@ -1378,6 +1378,8 @@ pub enum Action {
     SetQueueRowScale(f32),
     /// The now-playing row's size multiplier.
     SetQueuePlayingScale(f32),
+    /// How large the lyrics page draws its lines, 1.0 at the ordinary size.
+    SetLyricsTextScale(f32),
     LoadMoreArtistAlbums(String),
     SetDiscographyFilter {
         artist_id: String,

@@ -3216,6 +3216,46 @@ mod tests {
             &pgettext(app.locale, "lyrics", "Follow"),
             Role::Button,
         );
+        accessible_node(&tree, "Aa", Role::Button);
+        app.backend.shutdown();
+    }
+
+    /// The lyrics size control opens from the page and each step writes a
+    /// clamped multiplier through the app's actions.
+    #[test]
+    fn the_lyrics_size_control_writes_a_clamped_size() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+
+        let (ctx, mut app) = accessible_app("lyrics-text-size");
+        app.open(Page::Lyrics);
+        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+        app.lyrics_following = true;
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let appearance = accessible_node(&tree, "Aa", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(appearance, AccessibleAction::Click, None)],
+        );
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let larger = accessible_node(&tree, "Larger text", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(larger, AccessibleAction::Click, None)],
+        );
+        assert!(
+            (app.settings.lyrics_text_scale - 1.1).abs() < 1e-4,
+            "one step is 10%: {}",
+            app.settings.lyrics_text_scale
+        );
+
+        app.actions.push(Action::SetLyricsTextScale(99.0));
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.settings.lyrics_text_scale, 3.0);
+        app.actions.push(Action::SetLyricsTextScale(0.0));
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.settings.lyrics_text_scale, 0.3);
         app.backend.shutdown();
     }
 

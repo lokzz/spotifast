@@ -14136,6 +14136,13 @@ impl App {
                 self.settings.queue_playing_scale = crate::settings::clamp_queue_scale(scale);
                 self.mark_settings_dirty();
             }
+            Action::SetLyricsTextScale(scale) => {
+                self.settings.lyrics_text_scale = crate::settings::clamp_lyrics_text_scale(scale);
+                // The next frame measures the lines at their new size and
+                // re-follows the song at the same place.
+                self.lyrics_line_shown = None;
+                self.mark_settings_dirty();
+            }
             Action::SetQueueTab(tab) => {
                 self.queue_tab = tab;
                 self.session_dirty = true;

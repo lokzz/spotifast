@@ -86,6 +86,20 @@ pub fn clamp_queue_scale(scale: f32) -> f32 {
     }
 }
 
+/// How far the lyrics page's text can be scaled from its ordinary size.
+pub const LYRICS_TEXT_SCALE_MIN: f32 = 0.3;
+pub const LYRICS_TEXT_SCALE_MAX: f32 = 3.0;
+
+/// Keep a lyrics text multiplier inside the range the control offers, and
+/// treat a broken value in a hand-edited file as the ordinary size.
+pub fn clamp_lyrics_text_scale(scale: f32) -> f32 {
+    if scale.is_finite() {
+        scale.clamp(LYRICS_TEXT_SCALE_MIN, LYRICS_TEXT_SCALE_MAX)
+    } else {
+        1.0
+    }
+}
+
 /// One of Home's shelves, in the order Home draws them. `HomeSettings::order`
 /// stores these names; it is the only place their arrangement lives, so
 /// reordering a shelf is a saved preference.
@@ -447,6 +461,8 @@ pub struct Settings {
     /// The old lyrics side panel's width. Lyrics are a page now, so nothing
     /// reads this; it stays so settings written by older versions load.
     pub lyrics_width: f32,
+    /// How large the lyrics are drawn, 1.0 at the page's ordinary size.
+    pub lyrics_text_scale: f32,
     pub queue_width: f32,
     /// The queue's row size, 1.0 at the ordinary height.
     pub queue_row_scale: f32,
@@ -648,6 +664,7 @@ impl Default for Settings {
             sidebar_grid: false,
             sidebar_width: 250.0,
             lyrics_width: 360.0,
+            lyrics_text_scale: 1.0,
             queue_width: 360.0,
             queue_row_scale: 1.0,
             queue_playing_scale: 1.0,
@@ -1147,7 +1164,8 @@ impl ManualProxy {
 #[cfg(test)]
 mod tests {
     use super::{
-        HomeSection, QUEUE_ROW_SCALE_MAX, QUEUE_ROW_SCALE_MIN, Settings, clamp_queue_scale,
+        HomeSection, LYRICS_TEXT_SCALE_MAX, LYRICS_TEXT_SCALE_MIN, QUEUE_ROW_SCALE_MAX,
+        QUEUE_ROW_SCALE_MIN, Settings, clamp_lyrics_text_scale, clamp_queue_scale,
     };
 
     #[test]
@@ -1480,6 +1498,32 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(restored.queue_row_scale, 1.2);
         assert_eq!(restored.queue_playing_scale, 0.9);
+    }
+
+    /// The lyrics text size is a multiplier that defaults to the page's
+    /// ordinary size and stays inside the range its control offers.
+    #[test]
+    fn lyrics_text_scale_defaults_to_one_and_stays_in_range() {
+        let old: Settings = serde_json::from_str(r#"{"volume":12345}"#).unwrap();
+        assert_eq!(old.lyrics_text_scale, 1.0);
+
+        let edited: Settings = serde_json::from_str(r#"{"lyrics_text_scale":9.0}"#).unwrap();
+        assert_eq!(
+            clamp_lyrics_text_scale(edited.lyrics_text_scale),
+            LYRICS_TEXT_SCALE_MAX
+        );
+        let edited: Settings = serde_json::from_str(r#"{"lyrics_text_scale":0.01}"#).unwrap();
+        assert_eq!(
+            clamp_lyrics_text_scale(edited.lyrics_text_scale),
+            LYRICS_TEXT_SCALE_MIN
+        );
+        assert_eq!(clamp_lyrics_text_scale(f32::NAN), 1.0);
+
+        let mut settings = Settings::default();
+        settings.lyrics_text_scale = 1.3;
+        let restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(restored.lyrics_text_scale, 1.3);
     }
 
     /// Notepad and Windows PowerShell can save UTF-8 with a byte order mark.
