@@ -2,8 +2,9 @@
 
 A personal fork of [Spotifast](https://github.com/crmne/spotifast) (MIT, © Carmine
 Paolino). Upstream stays `upstream`; this branch, `modular`, is where the
-restructuring lives. `main` is kept untouched as the upstream mirror so pulling
-and rebasing stay cheap.
+restructuring lives, and it is what the public fork publishes as `main`. A
+local `main` is kept untouched as the upstream mirror so pulling and rebasing
+stay cheap.
 
 ## Why this fork exists
 
@@ -36,29 +37,36 @@ git checkout main && git merge --ff-only upstream/main
 git checkout modular && git rebase main
 ```
 
-`origin` is intentionally unset: nothing is pushed anywhere.
+`origin` is this fork's own public repository,
+[lokzz/spotifast](https://github.com/lokzz/spotifast), and `upstream` is
+`crmne/spotifast`. The public repo's `main` is this `modular` branch, pushed
+as `main`; nothing is pushed to `upstream`.
 
-## Local dependency patch
+## Dependency patch
 
 `fastframe-now-playing` (the desktop media controls: MPRIS on Linux, the
-media overlay on Windows, Now Playing on macOS) is patched from a sibling
-clone of [fastframe](https://github.com/crmne/fastframe), checked out at the
-`v0.19.0` tag:
+media overlay on Windows, Now Playing on macOS) is patched from
+[lokzz/fastframe](https://github.com/lokzz/fastframe), a public fork of
+[fastframe](https://github.com/crmne/fastframe) whose
+`spotifast-media-shuffle` branch is `v0.19.0` plus the change below:
 
 | what | where |
 | --- | --- |
-| clone | `..\fastframe` (a sibling of this checkout) |
+| patch source | `https://github.com/lokzz/fastframe`, pinned to rev `7175302b2052da4e594a3b543a46a99c21d95aac` |
 | crates | `crates/fastframe-now-playing` (patched), `crates/fastframe-desktop` (named by it) |
 | patched in | `Cargo.toml`, `[patch."https://github.com/crmne/fastframe"]` |
+| working copy | `..\fastframe`, a sibling clone of the same fork, where the change is made |
 
 The patch makes the Windows System Media Transport Controls show shuffle and
 the three repeat modes, sends their presses back to the app, and keeps the
 overlay's position following playback. souvlaki, which owns the crate's
 playback status and metadata, cannot set `ShuffleEnabled` or
 `AutoRepeatMode` or hear their change requests, so the crate's `src/smtc.rs`
-takes a second handle to the same window's controls. Until a fastframe
-release includes it, a build needs that sibling clone; `git checkout v0.19.0`
-there if it is missing. Upstream the patch when it is ready.
+takes a second handle to the same window's controls. A build fetches the
+patch from GitHub at that rev, so a checkout needs nothing beside it; the
+sibling clone is only where the change is edited, then committed, pushed to
+`lokzz` and pinned here. Until a fastframe release includes it, the pin
+stays. Upstream the patch when it is ready.
 
 ## Licence
 

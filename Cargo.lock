@@ -1905,6 +1905,7 @@ dependencies = [
 [[package]]
 name = "fastframe-desktop"
 version = "0.19.0"
+source = "git+https://github.com/lokzz/fastframe?rev=7175302b2052da4e594a3b543a46a99c21d95aac#7175302b2052da4e594a3b543a46a99c21d95aac"
 dependencies = [
  "zbus 5.19.0",
 ]
@@ -2027,6 +2028,7 @@ dependencies = [
 [[package]]
 name = "fastframe-now-playing"
 version = "0.19.0"
+source = "git+https://github.com/lokzz/fastframe?rev=7175302b2052da4e594a3b543a46a99c21d95aac#7175302b2052da4e594a3b543a46a99c21d95aac"
 dependencies = [
  "fastframe-desktop",
  "log",
