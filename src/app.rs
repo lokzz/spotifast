@@ -2179,16 +2179,6 @@ impl App {
         matches!(self.target(), Target::Remote(Some(id)) if self.soloist_device_id.as_ref() == Some(&id))
     }
 
-    pub fn soloist_stream(&self, uri: &str) -> Option<&crate::soloist::quality::Stream> {
-        if !self.targets_own_soloist() {
-            return None;
-        }
-        self.soloist_streams
-            .iter()
-            .rev()
-            .find(|stream| stream.uri == uri || stream.uri.is_empty())
-    }
-
     fn soloist_prefs(&self) -> crate::soloist::quality::Prefs {
         crate::soloist::quality::Prefs {
             quality: self.settings.soloist_quality,

@@ -38,6 +38,11 @@ const WAVE_ECHO_ALPHA: f32 = 0.18;
 const LIGHT_STRENGTH: f32 = 1.5;
 /// The gap between spectrum bars.
 const SPECTRUM_GAP: f32 = 2.0;
+/// How far the controls sit above the bar's exact midline. The progress row
+/// hangs below the buttons, so the cluster's weight reads lower than it
+/// measures; the shorter bar gives up a little more of its top than of the
+/// room under that row.
+const ROW_LIFT: f32 = 2.0;
 
 /// Forget this bar's animation session while the sign-in screen is shown.
 pub(crate) fn end_tint_session(ctx: &egui::Context) {
@@ -95,11 +100,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             );
             let width = rect.width();
             let side = (width * 0.3).clamp(200.0, 420.0);
-            let cy = rect.center().y;
-            let left = Rect::from_min_max(rect.min, pos2(rect.left() + side, rect.bottom()));
+            // Every region follows one band, lifted off the exact midline by
+            // `ROW_LIFT`, so the whole row moves together.
+            let band = rect.translate(vec2(0.0, -ROW_LIFT));
+            let cy = band.center().y;
+            let left = Rect::from_min_max(band.min, pos2(band.left() + side, band.bottom()));
             let center = Rect::from_min_max(
-                pos2(rect.left() + side, rect.top()),
-                pos2(rect.right() - side, rect.bottom()),
+                pos2(band.left() + side, band.top()),
+                pos2(band.right() - side, band.bottom()),
             );
 
             // egui's cross-axis centring is unreliable across nested layouts of
@@ -110,7 +118,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             transport(app, ui, now.as_ref(), center);
 
             let right_band =
-                Rect::from_min_size(pos2(rect.right() - side, cy - 15.0), vec2(side, 30.0));
+                Rect::from_min_size(pos2(band.right() - side, cy - 15.0), vec2(side, 30.0));
             let mut right_ui = ui.new_child(
                 UiBuilder::new()
                     .max_rect(right_band)
@@ -1147,100 +1155,6 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     {
         app.actions.push(Action::ToggleFriendsPanel);
     }
-    stream_badge(app, ui, now, transport_right);
-}
-
-fn stream_badge(app: &App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_right: f32) {
-    let Some(stream) = now.and_then(|now| app.soloist_stream(&now.uri)) else {
-        return;
-    };
-    let palette = app.palette;
-    let colour = if stream.lossless() {
-        palette.accent
-    } else {
-        palette.secondary
-    };
-    let font = theme::semibold(12.0);
-    let galley = ui.painter().layout_no_wrap(stream.label(), font, colour);
-    let padding = vec2(6.0, 2.0);
-    let size = galley.size() + padding * 2.0;
-    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - size.x;
-    if left - transport_right < TRANSPORT_GAP {
-        return;
-    }
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let painter = ui.painter();
-    painter.rect_stroke(
-        rect,
-        4.0,
-        egui::Stroke::new(1.0, colour),
-        egui::StrokeKind::Inside,
-    );
-    painter.galley(rect.min + padding, galley, colour);
-    response.on_hover_text(stream_detail(
-        app.locale,
-        stream,
-        app.settings.soloist_normalize,
-    ));
-}
-
-fn stream_detail(
-    locale: crate::i18n::Locale,
-    stream: &crate::soloist::quality::Stream,
-    normalize: bool,
-) -> String {
-    let mut lines = vec![format!(
-        "{}: {}",
-        gettext(locale, "Format"),
-        if stream.lossless() {
-            format!("{} ({})", stream.codec_name(), gettext(locale, "lossless"))
-        } else {
-            stream.codec_name()
-        }
-    )];
-    if let Some(bits) = stream.bit_depth() {
-        lines.push(format!("{}: {bits}-bit", gettext(locale, "Bit depth")));
-    }
-    lines.push(format!(
-        "{}: {} kHz",
-        gettext(locale, "Sample rate"),
-        stream.khz()
-    ));
-    if stream.average_bitrate > 0 {
-        lines.push(format!(
-            "{}: {} kbps",
-            gettext(locale, "Bitrate"),
-            stream.kbps()
-        ));
-    }
-    if stream.bitrate > 0 {
-        lines.push(format!(
-            "{}: {} kbps",
-            gettext(locale, "Quality tier"),
-            stream.bitrate / 1000
-        ));
-    }
-    if !stream.sample_format.is_empty() {
-        lines.push(format!(
-            "{}: {}",
-            gettext(locale, "Decoded as"),
-            stream.sample_format
-        ));
-    }
-    if !stream.output.is_empty() {
-        lines.push(format!("{}: {}", gettext(locale, "Output"), stream.output));
-    }
-    let normalization = match stream.gain_db {
-        _ if !normalize => gettext(locale, "Off").into_owned(),
-        Some(gain) => format!("{} ({gain:+.1} dB)", stream.normalization),
-        None if stream.normalization.is_empty() => gettext(locale, "On").into_owned(),
-        None => stream.normalization.clone(),
-    };
-    lines.push(format!(
-        "{}: {normalization}",
-        gettext(locale, "Normalization")
-    ));
-    lines.join("\n")
 }
 
 #[cfg(test)]
