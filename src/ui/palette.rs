@@ -49,13 +49,14 @@ const PADDING: f32 = 16.0;
 /// The gap between the songs and the artists columns.
 const COLUMN_GAP: f32 = 18.0;
 /// A row's art, and the room around it.
-const ROW_HEIGHT: f32 = 30.0;
-const ROW_ART: f32 = 26.0;
-/// The gap between rows.
-const ROW_GAP: f32 = 6.0;
-/// Where a row's two lines sit inside it.
-const ROW_TITLE_Y: f32 = 3.0;
-const ROW_SUBTITLE_Y: f32 = 16.0;
+const ROW_HEIGHT: f32 = 44.0;
+const ROW_ART: f32 = 34.0;
+/// The gap between rows, one pixel more than the modal's general spacing.
+const ROW_GAP: f32 = 7.0;
+/// Where a row's two lines sit inside it. The gap between them keeps the
+/// artist clear of the title's baseline.
+const ROW_TITLE_Y: f32 = 5.0;
+const ROW_SUBTITLE_Y: f32 = 25.0;
 const BEST_ART: f32 = 56.0;
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
@@ -546,9 +547,9 @@ fn row(
         fallback,
         Some(app.backend.art()),
     );
-    let left = art.right() + 8.0;
+    let left = art.right() + 10.0;
     let text_width = (rect.right() - left - 4.0).max(0.0);
-    let title = widgets::ellipsized(ui, title, theme::medium(13.0), palette.text, text_width, 1);
+    let title = widgets::ellipsized(ui, title, theme::medium(13.5), palette.text, text_width, 1);
     ui.painter()
         .galley(pos2(left, rect.top() + ROW_TITLE_Y), title, palette.text);
     let subtitle = widgets::ellipsized(
