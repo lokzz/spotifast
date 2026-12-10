@@ -82,6 +82,8 @@ const TRACKS: &[&str] = &[
     "Sunlight",
     "My Friend the Forest",
     "Kaleidoscope",
+    // U+16910 BAMUM LETTER PHASE-D NGKEURI, for the bundled Bamum face.
+    "\u{16910} Ngkeuri",
 ];
 
 /// Invented Hebrew and Arabic titles for `--demo-show rtl`: whole lines,

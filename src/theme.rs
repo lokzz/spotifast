@@ -451,16 +451,24 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
 }
 
 /// Inter at its four weights with the monochrome emoji face right behind it
-/// (so every emoji wears the same style, ahead of egui's own pair), then the
-/// installed faces for the scripts Inter lacks, drawn the way the desktop
-/// renders text.
+/// (so every emoji wears the same style, ahead of egui's own pair) and a
+/// Bamum face after that, then the installed faces for the scripts Inter
+/// lacks, drawn the way the desktop renders text.
 fn install_fonts(ctx: &egui::Context) {
     let emoji = egui::FontData::from_static(include_bytes!("../assets/fonts/NotoEmoji.ttf"));
+    // Noto Sans Bamum, so U+16910 and the rest of the Bamum script draw
+    // instead of a box. Source: google/fonts, `ofl/notosansbamum/
+    // NotoSansBamum[wght].ttf` at commit
+    // 8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5 (OFL, see
+    // assets/fonts/NotoSansBamum-LICENSE.txt).
+    let bamum =
+        egui::FontData::from_static(include_bytes!("../assets/fonts/NotoSansBamum.ttf"));
     // fastframe after eef4014 draws the platform's face by default;
     // Spotifast keeps Inter.
     let mut fonts = fastframe_fonts::FontSetup::default()
         .primary(fastframe_fonts::Primary::Inter)
         .companion("noto_emoji", std::sync::Arc::new(emoji))
+        .companion("noto_bamum", std::sync::Arc::new(bamum))
         .definitions();
     text_rendering().apply_to(&mut fonts);
     ctx.set_fonts(fonts);
@@ -1581,10 +1589,10 @@ pub(crate) mod tests {
         output.textures_delta.clear();
     }
 
-    /// The monochrome emoji face comes right after Inter at every weight
-    /// and in the monospace family, ahead of egui's own emoji pair.
+    /// The monochrome emoji face and the Bamum face come right after Inter at
+    /// every weight and in the monospace family, ahead of egui's own emoji pair.
     #[test]
-    fn the_emoji_face_follows_inter_everywhere() {
+    fn the_emoji_and_bamum_faces_follow_inter_everywhere() {
         let ctx = egui::Context::default();
         install(&ctx);
         ctx.run_ui(egui::RawInput::default(), |_| {})
@@ -1593,12 +1601,47 @@ pub(crate) mod tests {
         let fonts = ctx.fonts(|fonts| fonts.definitions().clone());
         for weight in fastframe_fonts::Weight::ALL {
             let family = &fonts.families[&weight.family()];
-            assert_eq!(family[..2], [weight.name(), "noto_emoji"], "{weight:?}");
+            assert_eq!(
+                family[..3],
+                [weight.name(), "noto_emoji", "noto_bamum"],
+                "{weight:?}"
+            );
         }
         assert_eq!(
-            fonts.families[&egui::FontFamily::Monospace][1],
-            "noto_emoji"
+            fonts.families[&egui::FontFamily::Monospace][1..3],
+            ["noto_emoji", "noto_bamum"]
         );
+    }
+
+    /// U+16910 BAMUM LETTER PHASE-D NGKEURI is drawn by the bundled face, not
+    /// left to a system fallback or a box.
+    #[test]
+    fn the_bamum_face_draws_u16910() {
+        use skrifa::MetadataProvider;
+        let bytes = include_bytes!("../assets/fonts/NotoSansBamum.ttf");
+        let font = skrifa::FontRef::from_index(bytes, 0).expect("the bundled face opens");
+        assert!(
+            font.charmap().map('\u{16910}').is_some(),
+            "the face carries the glyph"
+        );
+        let ctx = egui::Context::default();
+        ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Panic);
+        install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let galley = ui.painter().layout_no_wrap(
+                "Bamum \u{16910}".to_string(),
+                regular(14.0),
+                Color32::WHITE,
+            );
+            assert!(
+                galley.rows[0]
+                    .glyphs
+                    .iter()
+                    .any(|glyph| glyph.chr == '\u{16910}'),
+                "the glyph is in the laid-out text"
+            );
+        });
+        output.textures_delta.clear();
     }
 
     #[test]

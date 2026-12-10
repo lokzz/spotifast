@@ -34,12 +34,13 @@ const BOX_RADIUS: f32 = 8.0;
 /// picture rather than merely going out.
 const DRIFT: f32 = 0.06;
 
-/// The faces, in the order they are asked: Inter, the emoji face, then
-/// what the system lends for scripts those cannot draw.
+/// The faces, in the order they are asked: Inter, the emoji face, the Bamum
+/// face, then what the system lends for scripts those cannot draw.
 static FACES: LazyLock<Vec<(&'static [u8], u32)>> = LazyLock::new(|| {
     let mut faces: Vec<(&'static [u8], u32)> = vec![
         (fastframe_fonts::INTER, 0),
         (include_bytes!("../../assets/fonts/NotoEmoji.ttf"), 0),
+        (include_bytes!("../../assets/fonts/NotoSansBamum.ttf"), 0),
     ];
     for fallback in fastframe_fonts::system::fallbacks() {
         faces.push((fallback.bytes, fallback.index));
