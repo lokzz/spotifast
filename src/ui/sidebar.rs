@@ -353,79 +353,56 @@ pub(crate) fn selected_sort(app: &App, shelf: Filter) -> LibrarySort {
     }
 }
 
-/// Offer only the sort modes supported by this shelf and queue the selected change.
-fn sort_menu(app: &mut App, ui: &mut egui::Ui, shelf: Filter, selected: LibrarySort) {
-    let locale = app.locale;
-    let labels = [
-        (LibrarySort::Library, gettext(locale, "Library order")),
-        (
-            LibrarySort::RecentlyPlayed,
-            gettext(locale, "Recently played"),
-        ),
-        (LibrarySort::Name, gettext(locale, "Name")),
-        (
-            LibrarySort::RecentlyAdded,
-            gettext(locale, "Recently added"),
-        ),
-        (LibrarySort::Local, gettext(locale, "Local custom order")),
-        (
-            LibrarySort::Spotify,
-            gettext(locale, "Spotify custom order"),
-        ),
-    ];
-    let label = &labels
-        .iter()
-        .find(|(sort, _)| *sort == selected)
-        .expect("sort label")
-        .1;
-    let response = ui.add(
-        egui::Button::image_and_text(
-            Icon::ChevronDown.image(app.palette.text, 15.0),
-            egui::RichText::new(label.as_ref()).font(theme::medium(13.0)),
-        )
-        .wrap()
-        .fill(app.palette.surface)
-        .corner_radius(12)
-        .min_size(vec2(0.0, 28.0)),
-    );
-    fastframe_ui::Menu::new().show(&response, |ui| {
-        for (sort, label) in &labels {
-            if !sort.supports(shelf)
-                || (*sort == LibrarySort::Library && shelf == Filter::Playlists)
-                || (*sort == LibrarySort::Local && app.settings.sidebar_order.is_empty())
-            {
-                continue;
-            }
-            if ui
-                .add(fastframe_ui::MenuItem::new(label.as_ref()).checked(*sort == selected))
-                .clicked()
-            {
-                app.actions
-                    .push(Action::SetLibrarySort { shelf, sort: *sort });
-            }
-        }
-    });
+/// The shelf's name, as the trigger and its menu say it.
+fn shelf_label(locale: Locale, shelf: Filter) -> std::borrow::Cow<'static, str> {
+    match shelf {
+        Filter::Playlists => gettext(locale, "Playlists"),
+        Filter::Albums => gettext(locale, "Albums"),
+        Filter::Artists => gettext(locale, "Artists"),
+        Filter::Podcasts => gettext(locale, "Podcasts"),
+    }
 }
 
-/// The library shelf, as one compact menu rather than four chips. The
-/// selected shelf's label and a caret show what the list below holds; the
-/// menu offers the same four shelves the chips did.
-fn filter_menu(ui: &mut egui::Ui, palette: &Palette, locale: Locale, filter: &mut Filter) {
-    let labels = [
-        (Filter::Playlists, gettext(locale, "Playlists")),
-        (Filter::Albums, gettext(locale, "Albums")),
-        (Filter::Artists, gettext(locale, "Artists")),
-        (Filter::Podcasts, gettext(locale, "Podcasts")),
-    ];
-    let label = &labels
-        .iter()
-        .find(|(value, _)| *value == *filter)
-        .expect("filter label")
-        .1;
+/// The sort's short name, as the trigger and its menu say it.
+fn sort_label(locale: Locale, sort: LibrarySort) -> std::borrow::Cow<'static, str> {
+    match sort {
+        LibrarySort::Library => gettext(locale, "Library order"),
+        LibrarySort::RecentlyPlayed => gettext(locale, "Recent"),
+        LibrarySort::Name => gettext(locale, "Name"),
+        LibrarySort::RecentlyAdded => gettext(locale, "Recently added"),
+        LibrarySort::Local => gettext(locale, "Your order"),
+        LibrarySort::Spotify => gettext(locale, "Custom"),
+    }
+}
+
+/// The trigger's label: the shelf, then the sort the list below it is in.
+pub(crate) fn library_menu_label(locale: Locale, shelf: Filter, sort: LibrarySort) -> String {
+    format!(
+        "{} · {}",
+        shelf_label(locale, shelf),
+        sort_label(locale, sort)
+    )
+}
+
+/// Whether a shelf's menu offers this sort, the same choices it always had.
+fn sort_offered(app: &App, shelf: Filter, sort: LibrarySort) -> bool {
+    sort.supports(shelf)
+        && !(sort == LibrarySort::Library && shelf == Filter::Playlists)
+        && !(sort == LibrarySort::Local && app.settings.sidebar_order.is_empty())
+}
+
+/// One menu for the library: the shelf, the sort it is in, and By You.
+/// The trigger names both the shelf and its current sort, so the whole
+/// heading takes one row instead of a shelf row and a sort row.
+fn library_menu(app: &mut App, ui: &mut egui::Ui, shelf: &mut Filter) {
+    let locale = app.locale;
+    let palette = app.palette;
+    let selected = selected_sort(app, *shelf);
+    let label = library_menu_label(locale, *shelf, selected);
     let response = ui.add(
         egui::Button::image_and_text(
             Icon::ChevronDown.image(palette.text, 15.0),
-            egui::RichText::new(label.as_ref()).font(theme::medium(13.0)),
+            egui::RichText::new(label).font(theme::medium(13.0)),
         )
         .wrap()
         .fill(palette.surface)
@@ -433,13 +410,81 @@ fn filter_menu(ui: &mut egui::Ui, palette: &Palette, locale: Locale, filter: &mu
         .min_size(vec2(0.0, 28.0)),
     );
     fastframe_ui::Menu::new().show(&response, |ui| {
-        for (value, label) in &labels {
+        ui.label(gettext(locale, "Show…"));
+        for value in [
+            Filter::Playlists,
+            Filter::Albums,
+            Filter::Artists,
+            Filter::Podcasts,
+        ] {
             if ui
-                .add(fastframe_ui::MenuItem::new(label.as_ref()).checked(*value == *filter))
+                .add(
+                    fastframe_ui::MenuItem::new(shelf_label(locale, value))
+                        .checked(value == *shelf),
+                )
                 .clicked()
             {
-                *filter = *value;
+                *shelf = value;
             }
+        }
+        ui.separator();
+        ui.label(gettext(locale, "Sort…"));
+        for sort in [
+            LibrarySort::Library,
+            LibrarySort::RecentlyPlayed,
+            LibrarySort::Name,
+            LibrarySort::RecentlyAdded,
+            LibrarySort::Local,
+            LibrarySort::Spotify,
+        ] {
+            if !sort_offered(app, *shelf, sort) {
+                continue;
+            }
+            let label = sort_label(locale, sort);
+            if ui
+                .add(fastframe_ui::MenuItem::new(label).checked(sort == selected))
+                .clicked()
+            {
+                app.actions.push(Action::SetLibrarySort {
+                    shelf: *shelf,
+                    sort,
+                });
+            }
+        }
+        if *shelf == Filter::Playlists {
+            ui.separator();
+            let mut by_you = app.settings.library_by_you;
+            // Translators: Library filter for playlists created by the signed-in user.
+            let label = gettext(locale, "By You");
+            let inner = ui.ui();
+            // Label on the left, switch on the right, in a row only as wide
+            // as the two need: a right-to-left layout in the menu's whole
+            // width would stretch the menu across the sidebar.
+            let text_width = crate::bidi::layout_line(
+                inner.painter(),
+                &*label,
+                theme::regular(13.5),
+                palette.text,
+            )
+            .size()
+            .x;
+            inner.add_space(2.0);
+            inner.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.allocate_ui_with_layout(
+                    vec2(text_width + 54.0, 24.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        theme::text(ui, &*label, theme::regular(13.5), palette.text);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if super::widgets::switch(ui, &palette, &label, &mut by_you).changed() {
+                                app.actions.push(Action::SetLibraryByYou(by_you));
+                            }
+                        });
+                    },
+                );
+            });
+            inner.add_space(2.0);
         }
     });
 }
@@ -1193,28 +1238,12 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     });
     ui.add_space(6.0);
 
-    // One shelf menu in the room the four chips took, so the list starts
-    // higher and the sort row below stays where it was.
+    // The shelf, its sort and By You share one menu and one row, so the list
+    // starts higher than the two control rows it replaces.
     ui.horizontal(|ui| {
-        filter_menu(ui, &palette, locale, &mut filter);
+        library_menu(app, ui, &mut filter);
     });
     let sort = selected_sort(app, filter);
-    ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
-        sort_menu(app, ui, filter, sort);
-        if filter == Filter::Playlists {
-            // Translators: Library filter for playlists created by the signed-in user.
-            let label = gettext(locale, "By You");
-            let by_you = app.settings.library_by_you;
-            let response = theme::soft_button(ui, &palette, None, &label, by_you);
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), by_you, &*label)
-            });
-            if response.clicked() {
-                app.actions.push(Action::SetLibraryByYou(!by_you));
-            }
-        }
-    });
     ui.data_mut(|data| {
         data.insert_temp(filter_id, filter);
         data.insert_temp(show_search_id, show_search);
@@ -2922,6 +2951,55 @@ mod ordering_tests {
         );
         // A search still lists matching playlists flat.
         assert!(projected(&app, "a").iter().all(|row| row.depth == 0));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn the_library_menu_label_names_the_shelf_then_its_sort() {
+        assert_eq!(
+            library_menu_label(
+                Locale::English,
+                Filter::Playlists,
+                LibrarySort::RecentlyPlayed
+            ),
+            "Playlists · Recent"
+        );
+        assert_eq!(
+            library_menu_label(Locale::English, Filter::Albums, LibrarySort::Library),
+            "Albums · Library order"
+        );
+        assert_eq!(
+            library_menu_label(Locale::English, Filter::Playlists, LibrarySort::Spotify),
+            "Playlists · Custom"
+        );
+    }
+
+    /// Each shelf keeps its own sort, and the trigger follows the shelf and
+    /// the sort together, so moving between them changes what it names.
+    #[test]
+    fn switching_shelf_shows_that_shelfs_own_sort_in_the_trigger() {
+        let mut app = app("shelf-sort-label");
+        app.settings
+            .library_sort
+            .insert(Filter::Playlists, LibrarySort::Name);
+        app.settings
+            .library_sort
+            .insert(Filter::Albums, LibrarySort::RecentlyAdded);
+        let label = |app: &App, shelf| {
+            library_menu_label(Locale::English, shelf, selected_sort(app, shelf))
+        };
+        assert_eq!(label(&app, Filter::Playlists), "Playlists · Name");
+        assert_eq!(label(&app, Filter::Albums), "Albums · Recently added");
+        assert_eq!(
+            label(&app, Filter::Artists),
+            "Artists · Library order",
+            "a shelf without a saved sort keeps its default"
+        );
+        assert_eq!(
+            label(&app, Filter::Playlists),
+            "Playlists · Name",
+            "coming back to a shelf shows its own sort again"
+        );
         app.backend.shutdown();
     }
 

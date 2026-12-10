@@ -2652,8 +2652,9 @@ mod tests {
         }
     }
 
-    /// Drive By You through accessible button actions, verify owned rows remain
-    /// visible, and confirm switching shelves preserves the remembered choice.
+    /// Drive By You through the library menu's switch, verify owned rows
+    /// remain visible, and confirm switching shelves preserves the
+    /// remembered choice and that only Playlists offers the switch.
     #[test]
     fn by_you_sidebar_filter_can_be_toggled_and_survives_shelf_switches() {
         use egui::accesskit::{Action as AccessibleAction, Role};
@@ -2662,13 +2663,27 @@ mod tests {
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         accessible_node(&tree, "Discover Weekly", Role::Button);
-        let by_you = accessible_node(&tree, "By You", Role::Button);
+        let trigger = accessible_node(&tree, "Playlists · Recent", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(trigger, AccessibleAction::Click, None)],
+        );
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let by_you = accessible_node(&tree, "By You", Role::Switch);
         accessible_frame(
             &ctx,
             &mut app,
             vec![accessible_action(by_you, AccessibleAction::Click, None)],
         );
         assert!(app.settings.library_by_you);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let trigger = accessible_node(&tree, "Playlists · Recent", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(trigger, AccessibleAction::Click, None)],
+        );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         accessible_node(&tree, "Liked Songs", Role::Button);
         accessible_node(&tree, "Late night focus", Role::Button);
@@ -2678,11 +2693,11 @@ mod tests {
                 .iter()
                 .any(|(_, node)| node.label() == Some("Discover Weekly"))
         );
-        let filter = accessible_node(&tree, "Playlists", Role::Button);
+        let trigger = accessible_node(&tree, "Playlists · Recent", Role::Button);
         accessible_frame(
             &ctx,
             &mut app,
-            vec![accessible_action(filter, AccessibleAction::Click, None)],
+            vec![accessible_action(trigger, AccessibleAction::Click, None)],
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         let albums = accessible_node(&tree, "Albums", Role::Button);
@@ -2692,19 +2707,20 @@ mod tests {
             vec![accessible_action(albums, AccessibleAction::Click, None)],
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let trigger = accessible_node(&tree, "Albums · Library order", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(trigger, AccessibleAction::Click, None)],
+        );
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
         assert!(
             !tree
                 .nodes
                 .iter()
-                .any(|(_, node)| node.label() == Some("By You"))
+                .any(|(_, node)| node.label() == Some("By You")),
+            "Albums has no owned playlists to filter"
         );
-        let filter = accessible_node(&tree, "Albums", Role::Button);
-        accessible_frame(
-            &ctx,
-            &mut app,
-            vec![accessible_action(filter, AccessibleAction::Click, None)],
-        );
-        let tree = accessible_frame(&ctx, &mut app, vec![]);
         let playlists = accessible_node(&tree, "Playlists", Role::Button);
         accessible_frame(
             &ctx,
@@ -2712,7 +2728,14 @@ mod tests {
             vec![accessible_action(playlists, AccessibleAction::Click, None)],
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let by_you = accessible_node(&tree, "By You", Role::Button);
+        let trigger = accessible_node(&tree, "Playlists · Recent", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(trigger, AccessibleAction::Click, None)],
+        );
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let by_you = accessible_node(&tree, "By You", Role::Switch);
         assert!(app.settings.library_by_you);
         accessible_frame(
             &ctx,
@@ -2720,6 +2743,13 @@ mod tests {
             vec![accessible_action(by_you, AccessibleAction::Click, None)],
         );
         assert!(!app.settings.library_by_you);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let trigger = accessible_node(&tree, "Playlists · Recent", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(trigger, AccessibleAction::Click, None)],
+        );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         accessible_node(&tree, "Discover Weekly", Role::Button);
         app.backend.shutdown();
@@ -2738,9 +2768,14 @@ mod tests {
             let home = accessible_node(&tree, &gettext(locale, "Home"), Role::Button);
             let search = accessible_node(&tree, &gettext(locale, "Search"), Role::Button);
             accessible_node(&tree, &gettext(locale, "Create a playlist"), Role::Button);
-            // The four shelves now live in one menu, whose button names the
-            // shelf the list below it holds.
-            accessible_node(&tree, &gettext(locale, "Playlists"), Role::Button);
+            // The shelves, their sorts and By You now live in one menu,
+            // whose button names the shelf and the sort below it.
+            let trigger = crate::ui::sidebar::library_menu_label(
+                locale,
+                crate::settings::LibraryShelf::Playlists,
+                crate::settings::LibrarySort::RecentlyPlayed,
+            );
+            accessible_node(&tree, &trigger, Role::Button);
             let liked = accessible_node(&tree, &gettext(locale, "Liked Songs"), Role::Button);
             accessible_frame(
                 &ctx,
@@ -3290,11 +3325,11 @@ mod tests {
         let saved = app.settings.sidebar_order.clone();
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let sort = accessible_node(&tree, "Local custom order", Role::Button);
+        let trigger = accessible_node(&tree, "Playlists · Your order", Role::Button);
         accessible_frame(
             &ctx,
             &mut app,
-            vec![accessible_action(sort, AccessibleAction::Click, None)],
+            vec![accessible_action(trigger, AccessibleAction::Click, None)],
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         assert!(
@@ -3320,14 +3355,14 @@ mod tests {
         );
         assert_eq!(app.settings.sidebar_order, saved);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let sort = accessible_node(&tree, "Name", Role::Button);
+        let trigger = accessible_node(&tree, "Playlists · Name", Role::Button);
         accessible_frame(
             &ctx,
             &mut app,
-            vec![accessible_action(sort, AccessibleAction::Click, None)],
+            vec![accessible_action(trigger, AccessibleAction::Click, None)],
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let local = accessible_node(&tree, "Local custom order", Role::Button);
+        let local = accessible_node(&tree, "Your order", Role::Button);
         accessible_frame(
             &ctx,
             &mut app,
@@ -3475,11 +3510,11 @@ mod tests {
         view_frame(&ctx, &mut app, vec![], view);
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let filter = accessible_node(&tree, "Playlists", Role::Button);
+        let trigger = accessible_node(&tree, "Playlists · Recent", Role::Button);
         accessible_frame(
             &ctx,
             &mut app,
-            vec![accessible_action(filter, AccessibleAction::Click, None)],
+            vec![accessible_action(trigger, AccessibleAction::Click, None)],
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         let podcasts = accessible_node(&tree, "Podcasts", Role::Button);
@@ -3939,7 +3974,7 @@ mod tests {
             let painted = view_frame(&ctx, &mut app, vec![], view);
             let filter = painted
                 .iter()
-                .find(|(text, _)| text == "Playlists")
+                .find(|(text, _)| text.starts_with("Playlists · "))
                 .unwrap()
                 .1
                 .center();
