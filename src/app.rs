@@ -14362,6 +14362,10 @@ impl App {
                     .retain(|key| !self.settings.pinned_contexts.contains(key));
                 self.mark_settings_dirty();
             }
+            Action::ArrangeHome { order } => {
+                self.settings.home.order = order;
+                self.mark_settings_dirty();
+            }
             Action::SetTheme(choice) => {
                 self.settings.theme = choice;
                 self.settings.custom_theme = None;

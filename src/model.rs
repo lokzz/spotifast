@@ -1429,6 +1429,10 @@ pub enum Action {
         /// A drag outside the pin block selects this local playlist order.
         playlist_order: Option<Vec<String>>,
     },
+    /// Home shelves dragged into a new order.
+    ArrangeHome {
+        order: Vec<crate::settings::HomeSection>,
+    },
     SetSoloist(bool),
     RetrySoloist,
     StartSoloistSetup,

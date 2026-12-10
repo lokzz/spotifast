@@ -8,9 +8,17 @@ use crate::api::models::{Album, Episode, PlayableItem, Playlist, Show, pick_imag
 use crate::app::App;
 use crate::i18n::gettext;
 use crate::model::{Action, Loadable, Page, RowContext, TopPeriod};
+use crate::settings::HomeSection;
 use crate::theme::{self, Icon};
 
 use super::widgets::{self, TrackRow};
+
+/// One Home shelf held during a drag, as the sidebar holds a playlist.
+#[derive(Clone, Copy)]
+struct DragShelf(HomeSection);
+
+/// How far into a shelf its own header sits, where the drag handle goes.
+const SHELF_HANDLE_DEPTH: f32 = 5.0;
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
@@ -46,18 +54,146 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     quick_access(app, ui);
     ui.add_space(16.0);
 
-    if app.settings.home.made_for_you.visible {
-        made_for_you(app, ui);
-        top_mixes(app, ui);
+    // The shelves in their saved order. Each header gets a drag handle at its
+    // right edge; dropping reorders this list and saves it.
+    let order = app.settings.home.sections();
+    let dragging = egui::DragAndDrop::has_payload_of_type::<DragShelf>(ui.ctx());
+    let pointer = ui.ctx().pointer_latest_pos();
+    let mut geometry: Vec<(HomeSection, f32, f32)> = Vec::new();
+    for section in &order {
+        if !home_section_visible(app, *section) {
+            continue;
+        }
+        let top = ui.cursor().top();
+        draw_home_section(app, ui, *section);
+        let bottom = ui.cursor().top();
+        geometry.push((*section, top, bottom));
+        shelf_handle(app, ui, *section, top);
     }
-    new_releases(app, ui);
-    recently_played(app, ui);
-    podcasts(app, ui);
-    top_artists(app, ui);
-    top_tracks(app, ui);
-    if app.settings.home.recommendations.visible {
-        recommendations(app, ui);
+    if dragging {
+        widgets::scroll_during_drag(ui);
+        drop_shelf(app, ui, &order, &geometry, pointer);
     }
+}
+
+fn home_section_visible(app: &App, section: HomeSection) -> bool {
+    match section {
+        // Your top mixes has always been drawn with Made for you, under its
+        // visible flag, and keeps that behaviour.
+        HomeSection::MadeForYou | HomeSection::TopMixes => app.settings.home.made_for_you.visible,
+        HomeSection::Recommendations => app.settings.home.recommendations.visible,
+        _ => true,
+    }
+}
+
+fn draw_home_section(app: &mut App, ui: &mut egui::Ui, section: HomeSection) {
+    match section {
+        HomeSection::MadeForYou => made_for_you(app, ui),
+        HomeSection::TopMixes => top_mixes(app, ui),
+        HomeSection::NewReleases => new_releases(app, ui),
+        HomeSection::RecentlyPlayed => recently_played(app, ui),
+        HomeSection::Podcasts => podcasts(app, ui),
+        HomeSection::TopArtists => top_artists(app, ui),
+        HomeSection::TopTracks => top_tracks(app, ui),
+        HomeSection::Recommendations => recommendations(app, ui),
+    }
+}
+
+/// The grip at a shelf's right edge: a drag starts it, and only the grip,
+/// so a drag never opens the shelf's title.
+fn shelf_handle(app: &App, ui: &mut egui::Ui, section: HomeSection, top: f32) {
+    let palette = app.palette;
+    let rect = Rect::from_min_size(
+        pos2(ui.max_rect().right() - 24.0, top + SHELF_HANDLE_DEPTH),
+        vec2(20.0, 20.0),
+    );
+    let id = ui.make_persistent_id(("home-shelf-handle", section.name()));
+    let response = ui.interact(rect, id, Sense::click_and_drag());
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        egui::DragAndDrop::set_payload(ui.ctx(), DragShelf(section));
+    }
+    let dragging = egui::DragAndDrop::has_payload_of_type::<DragShelf>(ui.ctx());
+    let color = if response.hovered() || dragging {
+        palette.accent
+    } else {
+        palette.secondary.gamma_multiply(0.6)
+    };
+    Icon::GripVertical
+        .image(color, 18.0)
+        .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(18.0)));
+    let response = response.on_hover_cursor(egui::CursorIcon::Grab);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            ui.is_enabled(),
+            gettext(app.locale, "Reorder shelf"),
+        )
+    });
+}
+
+/// Draws the gap the dragged shelf would fall into and, on release, saves
+/// the new order. Hidden shelves are never a drop target, so they keep their
+/// place while the dragged one moves between the visible ones.
+fn drop_shelf(
+    app: &mut App,
+    ui: &egui::Ui,
+    order: &[HomeSection],
+    geometry: &[(HomeSection, f32, f32)],
+    pointer: Option<egui::Pos2>,
+) {
+    let Some(pointer) = pointer else {
+        return;
+    };
+    let slot = geometry
+        .iter()
+        .find(|(_, top, bottom)| pointer.y < (top + bottom) / 2.0)
+        .map(|(section, top, _)| {
+            let index = order.iter().position(|held| held == section).unwrap_or(0);
+            (index, *top)
+        })
+        .or_else(|| {
+            geometry.last().map(|(section, _, bottom)| {
+                let index = order.iter().position(|held| held == section).unwrap_or(0);
+                (index + 1, *bottom)
+            })
+        });
+    let Some((before, y)) = slot else {
+        return;
+    };
+    let palette = app.palette;
+    ui.painter().hline(
+        ui.max_rect().x_range().shrink(6.0),
+        y,
+        egui::Stroke::new(2.0, palette.accent),
+    );
+    if ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary))
+        && let Some(drag) = egui::DragAndDrop::take_payload::<DragShelf>(ui.ctx())
+    {
+        let next = shelf_order_with(order, drag.0, before);
+        if next != order {
+            app.actions.push(Action::ArrangeHome { order: next });
+        }
+    }
+}
+
+/// `order` with `moved` taken out and put back before the shelf at `before`
+/// (or at the end when that is past the list). Dropping a shelf on itself
+/// changes nothing.
+fn shelf_order_with(order: &[HomeSection], moved: HomeSection, before: usize) -> Vec<HomeSection> {
+    let anchor = order.get(before).copied();
+    if anchor == Some(moved) {
+        return order.to_vec();
+    }
+    let mut next: Vec<_> = order
+        .iter()
+        .copied()
+        .filter(|held| *held != moved)
+        .collect();
+    let at = anchor
+        .and_then(|anchor| next.iter().position(|held| *held == anchor))
+        .unwrap_or(next.len());
+    next.insert(at, moved);
+    next
 }
 
 struct Tile {
@@ -1192,5 +1328,46 @@ mod tests {
         let shelf = podcast_episodes(&podcasts, |show| show.id == "s0", today());
         assert_eq!(shelf.len(), PODCAST_CARDS);
         assert!(!ids(&shelf).contains(&"s0-e"));
+    }
+
+    #[test]
+    fn a_dragged_shelf_moves_to_the_gap_and_hidden_shelves_stay_put() {
+        use crate::settings::HomeSection;
+        let order = vec![
+            HomeSection::MadeForYou,
+            HomeSection::TopMixes,
+            HomeSection::NewReleases,
+            HomeSection::RecentlyPlayed,
+            HomeSection::Recommendations,
+        ];
+        // Top mixes, hidden with Made for you, keeps its place while another
+        // shelf moves around it.
+        assert_eq!(
+            shelf_order_with(&order, HomeSection::Recommendations, 0),
+            vec![
+                HomeSection::Recommendations,
+                HomeSection::MadeForYou,
+                HomeSection::TopMixes,
+                HomeSection::NewReleases,
+                HomeSection::RecentlyPlayed,
+            ]
+        );
+        // Dropping on a gap inserts before the shelf below it.
+        assert_eq!(
+            shelf_order_with(&order, HomeSection::MadeForYou, 3),
+            vec![
+                HomeSection::TopMixes,
+                HomeSection::NewReleases,
+                HomeSection::MadeForYou,
+                HomeSection::RecentlyPlayed,
+                HomeSection::Recommendations,
+            ]
+        );
+        assert_eq!(
+            shelf_order_with(&order, HomeSection::Podcasts, 2)[2],
+            HomeSection::Podcasts
+        );
+        // Dropping a shelf on itself changes nothing.
+        assert_eq!(shelf_order_with(&order, HomeSection::NewReleases, 2), order);
     }
 }

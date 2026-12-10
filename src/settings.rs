@@ -72,11 +72,105 @@ impl Default for HomeShelfSettings {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// One of Home's shelves, in the order Home draws them. `HomeSettings::order`
+/// stores these names; it is the only place their arrangement lives, so
+/// reordering a shelf is a saved preference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HomeSection {
+    MadeForYou,
+    TopMixes,
+    NewReleases,
+    RecentlyPlayed,
+    Podcasts,
+    TopArtists,
+    TopTracks,
+    Recommendations,
+}
+
+impl HomeSection {
+    /// Today's hardcoded order, and the one an older settings file gets.
+    pub const ALL: [Self; 8] = [
+        Self::MadeForYou,
+        Self::TopMixes,
+        Self::NewReleases,
+        Self::RecentlyPlayed,
+        Self::Podcasts,
+        Self::TopArtists,
+        Self::TopTracks,
+        Self::Recommendations,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MadeForYou => "made_for_you",
+            Self::TopMixes => "top_mixes",
+            Self::NewReleases => "new_releases",
+            Self::RecentlyPlayed => "recently_played",
+            Self::Podcasts => "podcasts",
+            Self::TopArtists => "top_artists",
+            Self::TopTracks => "top_tracks",
+            Self::Recommendations => "recommendations",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|section| section.name() == name)
+    }
+}
+
+/// A stored order may name sections this build does not know, or leave some
+/// out: unknown names are dropped and missing sections are appended, so a
+/// hand-edited file cannot make Home draw nothing.
+fn deserialize_home_order<'de, D>(deserializer: D) -> Result<Vec<HomeSection>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let names = Vec::<String>::deserialize(deserializer)?;
+    Ok(names
+        .iter()
+        .filter_map(|name| HomeSection::from_name(name))
+        .collect())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HomeSettings {
     pub made_for_you: HomeShelfSettings,
     pub recommendations: HomeShelfSettings,
+    /// The shelf order, dragged into place on Home. Hidden shelves keep their
+    /// place here so turning one back on restores its position.
+    #[serde(deserialize_with = "deserialize_home_order")]
+    pub order: Vec<HomeSection>,
+}
+
+impl Default for HomeSettings {
+    fn default() -> Self {
+        Self {
+            made_for_you: HomeShelfSettings::default(),
+            recommendations: HomeShelfSettings::default(),
+            order: HomeSection::ALL.to_vec(),
+        }
+    }
+}
+
+impl HomeSettings {
+    /// The saved order with duplicates removed and every section this build
+    /// knows appended after the ones it was given.
+    pub fn sections(&self) -> Vec<HomeSection> {
+        let mut order = Vec::with_capacity(HomeSection::ALL.len());
+        for section in &self.order {
+            if !order.contains(section) {
+                order.push(*section);
+            }
+        }
+        for section in HomeSection::ALL {
+            if !order.contains(&section) {
+                order.push(section);
+            }
+        }
+        order
+    }
 }
 
 /// What moves behind the player bar's controls.
@@ -1030,7 +1124,7 @@ impl ManualProxy {
 
 #[cfg(test)]
 mod tests {
-    use super::Settings;
+    use super::{HomeSection, Settings};
 
     #[test]
     fn new_profiles_follow_the_system_and_saved_choices_are_preserved() {
@@ -1286,6 +1380,55 @@ mod tests {
         assert!(old.home.made_for_you.visible);
         assert!(old.home.recommendations.visible);
         assert_eq!(old.volume, 12345);
+    }
+
+    #[test]
+    fn home_order_keeps_todays_order_and_tolerates_a_hand_edited_file() {
+        assert_eq!(
+            Settings::default().home.sections(),
+            HomeSection::ALL.to_vec()
+        );
+
+        // An older file has no order at all and behaves as it always did.
+        let old: Settings = serde_json::from_str(r#"{"volume":12345}"#).unwrap();
+        assert_eq!(old.home.sections(), HomeSection::ALL.to_vec());
+
+        // Unknown names are dropped without failing the read, and sections the
+        // file leaves out are appended in their default order.
+        let edited: Settings = serde_json::from_str(
+            r#"{"home":{"order":["podcasts","shelf_from_the_future","podcasts","made_for_you"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            edited.home.sections(),
+            vec![
+                HomeSection::Podcasts,
+                HomeSection::MadeForYou,
+                HomeSection::TopMixes,
+                HomeSection::NewReleases,
+                HomeSection::RecentlyPlayed,
+                HomeSection::TopArtists,
+                HomeSection::TopTracks,
+                HomeSection::Recommendations,
+            ]
+        );
+
+        // A saved drag round-trips by name.
+        let mut settings = Settings::default();
+        settings.home.order = vec![
+            HomeSection::TopTracks,
+            HomeSection::Recommendations,
+            HomeSection::Podcasts,
+            HomeSection::RecentlyPlayed,
+            HomeSection::NewReleases,
+            HomeSection::TopArtists,
+            HomeSection::TopMixes,
+            HomeSection::MadeForYou,
+        ];
+        let encoded = serde_json::to_string(&settings).unwrap();
+        assert!(encoded.contains("\"top_tracks\""));
+        let restored: Settings = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(restored.home.sections(), settings.home.order);
     }
 
     /// Notepad and Windows PowerShell can save UTF-8 with a byte order mark.
