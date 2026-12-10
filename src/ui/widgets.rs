@@ -1843,7 +1843,7 @@ fn track_row_contents(
         pos2((text_right - 12.0).max(x), rect.bottom()),
     );
     let id = ids.next();
-    title_cell(ui, id, app, &row, &look, title_rect, cols.added == 0.0);
+    title_cell(ui, id, app, &row, &look, title_rect, cols.added == 0.0, true);
     x = text_right;
 
     // Album.
@@ -2201,11 +2201,11 @@ fn inline_added(line: &mut Line<'_>, palette: &Palette, locale: Locale, added: &
     }
 }
 
-/// The title cell: the song's name over its artists (one line in a thin
-/// row), and the date it was added when `added` says the list has no
-/// column for it. It draws into `ui` itself, its lines laid out where the
-/// child Uis it once made put them (`Line`): a child per line cost more
-/// than the text in it.
+/// The title cell: the song's name, its explicit mark, and, when
+/// `with_artist` says the list has no artist column, its artists (one line
+/// in a thin row) and the date it was added. It draws into `ui` itself,
+/// its lines laid out where the child Uis it once made put them (`Line`):
+/// a child per line cost more than the text in it.
 pub(crate) fn title_cell(
     ui: &mut Ui,
     id: egui::Id,
@@ -2214,6 +2214,7 @@ pub(crate) fn title_cell(
     look: &RowLook,
     title_rect: Rect,
     added: bool,
+    with_artist: bool,
 ) {
     let palette = app.palette;
     let locale = app.locale;
@@ -2236,72 +2237,87 @@ pub(crate) fn title_cell(
         .filter(|a| added && !a.starts_with("1970-01-01"));
     let clip = ui.clip_rect();
     ui.set_clip_rect(title_rect.intersect(clip));
+    let line_rect = |top: f32| {
+        let column = Rect::from_min_max(
+            pos2(title_rect.left(), top),
+            pos2(title_rect.right(), title_rect.bottom().max(top)),
+        );
+        let size = vec2(column.round_ui().width(), 16.0 * scale);
+        let frame = egui::Align2::LEFT_TOP
+            .align_size_within_rect(size, column)
+            .round_ui();
+        egui::Align2::LEFT_TOP
+            .align_size_within_rect(size, frame)
+            .round_ui()
+    };
     if row.thin {
         let mut line = Line::new(ui, id, title_rect, 6.0);
         line.text(row.item.name(), theme::medium(14.0 * scale), title_color);
         match row.item {
             PlayableItem::Track(track) => {
                 explicit_badge(&mut line, &palette, scale, track.explicit);
-                line.text(
-                    "•",
-                    theme::regular(12.0 * scale),
-                    palette.secondary.gamma_multiply(0.6),
-                );
-                artist_links(
-                    &mut line,
-                    app,
-                    &track.artists,
-                    theme::regular(13.0 * scale),
-                    subtitle_color,
-                );
-                if let Some(added) = added {
-                    inline_added(&mut line, &palette, locale, added, scale);
-                }
-            }
-            PlayableItem::Episode(episode) => {
-                let subtitle = episode
-                    .show
-                    .as_ref()
-                    .map(|show| show.name.clone())
-                    .unwrap_or_default();
-                if !subtitle.is_empty() {
+                if with_artist {
                     line.text(
                         "•",
                         theme::regular(12.0 * scale),
                         palette.secondary.gamma_multiply(0.6),
                     );
-                    let show_id = episode.show.as_ref().map(|show| show.id.clone());
-                    let response =
-                        line.link(&subtitle, theme::regular(13.0 * scale), subtitle_color);
-                    if response.clicked()
-                        && let Some(id) = show_id
-                    {
-                        app.actions.push(Action::Open(Page::Show(id)));
+                    artist_links(
+                        &mut line,
+                        app,
+                        &track.artists,
+                        theme::regular(13.0 * scale),
+                        subtitle_color,
+                    );
+                    if let Some(added) = added {
+                        inline_added(&mut line, &palette, locale, added, scale);
                     }
                 }
-                if let Some(added) = added {
-                    inline_added(&mut line, &palette, locale, added, scale);
+            }
+            PlayableItem::Episode(episode) => {
+                if with_artist {
+                    let subtitle = episode
+                        .show
+                        .as_ref()
+                        .map(|show| show.name.clone())
+                        .unwrap_or_default();
+                    if !subtitle.is_empty() {
+                        line.text(
+                            "•",
+                            theme::regular(12.0 * scale),
+                            palette.secondary.gamma_multiply(0.6),
+                        );
+                        let show_id = episode.show.as_ref().map(|show| show.id.clone());
+                        let response =
+                            line.link(&subtitle, theme::regular(13.0 * scale), subtitle_color);
+                        if response.clicked()
+                            && let Some(id) = show_id
+                        {
+                            app.actions.push(Action::Open(Page::Show(id)));
+                        }
+                    }
+                    if let Some(added) = added {
+                        inline_added(&mut line, &palette, locale, added, scale);
+                    }
                 }
             }
+        }
+    } else if !with_artist {
+        // The artists have a column of their own: the title alone sits
+        // centred in the row.
+        let width = title_rect.width();
+        let top = title_rect.top() + ((row_height - 16.0 * scale) / 2.0).max(0.0).round_ui();
+        let mut line = Line::new(ui, id.with(0), line_rect(top), 6.0);
+        line.set_max_width(width);
+        line.text(row.item.name(), theme::medium(14.5 * scale), title_color);
+        if let PlayableItem::Track(track) = row.item {
+            explicit_badge(&mut line, &palette, scale, track.explicit);
         }
     } else {
         // A column, top down from `title_rect`'s top and its padding, of two
         // `ui.horizontal` lines one point apart, each at least 16 points tall.
         let width = title_rect.width();
         let vertical_pad = ((row_height - 37.0 * scale) / 2.0).max(4.0 * scale);
-        let line_rect = |top: f32| {
-            let column = Rect::from_min_max(
-                pos2(title_rect.left(), top),
-                pos2(title_rect.right(), title_rect.bottom().max(top)),
-            );
-            let size = vec2(column.round_ui().width(), 16.0 * scale);
-            let frame = egui::Align2::LEFT_TOP
-                .align_size_within_rect(size, column)
-                .round_ui();
-            egui::Align2::LEFT_TOP
-                .align_size_within_rect(size, frame)
-                .round_ui()
-        };
         let top = title_rect.top() + vertical_pad.round_ui();
         let mut line = Line::new(ui, id.with(0), line_rect(top), 6.0);
         line.set_max_width(width);
@@ -2345,6 +2361,57 @@ pub(crate) fn title_cell(
                 }
             }
         }
+    }
+    ui.set_clip_rect(clip);
+}
+
+/// The artist cell for the song tables that give the artists a column of
+/// their own: the credited artists, dimmed and truncated at the cell's
+/// edge, each a link to its artist page as in the title cell. A show's
+/// name stands in for an episode's artist, and a date the table has no
+/// column for follows.
+pub(crate) fn artist_cell(
+    ui: &mut Ui,
+    id: egui::Id,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+    cell: Rect,
+    added: Option<&str>,
+) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let scale = row.scale;
+    let color = if look.hovered {
+        palette.text
+    } else {
+        palette.secondary
+    };
+    let size = if row.thin { 13.0 } else { 12.5 } * scale;
+    let clip = ui.clip_rect();
+    ui.set_clip_rect(cell.intersect(clip));
+    let mut line = Line::new(ui, id, cell, 6.0);
+    match row.item {
+        PlayableItem::Track(track) => {
+            artist_links(
+                &mut line,
+                app,
+                &track.artists,
+                theme::regular(size),
+                color,
+            );
+        }
+        PlayableItem::Episode(episode) => {
+            if let Some(show) = &episode.show {
+                let response = line.link(&show.name, theme::regular(size), color);
+                if response.clicked() {
+                    app.actions.push(Action::Open(Page::Show(show.id.clone())));
+                }
+            }
+        }
+    }
+    if let Some(added) = added {
+        inline_added(&mut line, &palette, locale, added, scale);
     }
     ui.set_clip_rect(clip);
 }

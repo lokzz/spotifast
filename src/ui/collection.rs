@@ -803,6 +803,7 @@ mod column {
     pub const NUMBER: &str = "number";
     pub const COVER: &str = "cover";
     pub const TITLE: &str = "title";
+    pub const ARTIST: &str = "artist";
     pub const ALBUM: &str = "album";
     pub const ADDED_BY: &str = "added_by";
     pub const ADDED: &str = "added";
@@ -830,6 +831,7 @@ fn column_title(locale: Locale, key: &str) -> Option<Cow<'static, str>> {
     let heading = |text| pgettext(locale, "column heading", text);
     match key {
         column::TITLE => Some(heading("TITLE")),
+        column::ARTIST => Some(heading("ARTIST")),
         column::ALBUM => Some(heading("ALBUM")),
         column::ADDED_BY => Some(heading("ADDED BY")),
         column::ADDED => Some(heading("DATE ADDED")),
@@ -891,6 +893,7 @@ fn song_columns(
     locale: Locale,
     width: f32,
     highest: usize,
+    show_artist: bool,
     table: &Table<'_>,
     show_cover: bool,
 ) -> Vec<fastframe_ui::Column<'static>> {
@@ -926,6 +929,23 @@ fn song_columns(
         .sortable()
         .painted(),
     );
+    if show_artist {
+        // The title fills what the other columns leave, so this one's room
+        // is taken from the title's share, not the album's start: a
+        // seventh of the table, within reach, keeps the title the wider
+        // column and leaves the duration on screen.
+        columns.push(
+            Column::new(
+                column::ARTIST,
+                column_title(locale, column::ARTIST)
+                    .unwrap_or_default()
+                    .into_owned(),
+            )
+            .width((width * 0.14).clamp(90.0, 240.0))
+            .min_width(80.0)
+            .painted(),
+        );
+    }
     if table.show_album {
         columns.push(
             Column::new(
@@ -1121,6 +1141,8 @@ struct SongRowsView<'t, 'a> {
     picked_positions: &'t [u32],
     sort: Option<TableSort>,
     show_cover: bool,
+    /// Whether the title cell leaves the artists to their own column.
+    show_artist: bool,
     /// The date added's column, among the columns given to the table: a
     /// row whose table shows it keeps the date there, rather than after
     /// the artists.
@@ -1401,6 +1423,45 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
         self.response = Some((row, response.clone()));
     }
 
+    /// The artists' column gives way before the table scrolls sideways:
+    /// when every column no longer fits, it and then the album hand their
+    /// room back to the title, so the duration stays on screen.
+    fn column_widths(&mut self, widths: &mut fastframe_ui::ColumnWidths<'_>) {
+        if !self.view.show_artist {
+            return;
+        }
+        let available = widths.available();
+        let total = |widths: &fastframe_ui::ColumnWidths<'_>| {
+            (0..widths.len())
+                .map(|at| widths.width(at))
+                .sum::<f32>()
+        };
+        let mut freed = 0.0;
+        if total(widths) > available {
+            for key in [column::ARTIST, column::ALBUM] {
+                let Some(at) = (0..widths.len()).find(|&at| widths.key(at) == key) else {
+                    continue;
+                };
+                if widths.set_by_person(at) {
+                    continue;
+                }
+                let over = total(widths) - available;
+                if over <= 0.0 {
+                    break;
+                }
+                let before = widths.width(at);
+                widths.set(at, before - over);
+                freed += before - widths.width(at);
+            }
+        }
+        if freed > 0.0
+            && let Some(title) = (0..widths.len()).find(|&at| widths.key(at) == column::TITLE)
+            && !widths.set_by_person(title)
+        {
+            widths.set(title, widths.width(title) + freed);
+        }
+    }
+
     /// The song, or the picked songs, as every song row drags them.
     fn row_drag_payload(&mut self, ctx: &egui::Context, _rows: &fastframe_ui::TableRows) -> bool {
         if let Some(drawn) = self
@@ -1590,7 +1651,25 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 let added_shown = view
                     .added_column
                     .is_some_and(|column| cell.is_shown(column));
-                widgets::title_cell(ui, cell.id, app, &track_row, &look, trimmed, !added_shown);
+                widgets::title_cell(
+                    ui,
+                    cell.id,
+                    app,
+                    &track_row,
+                    &look,
+                    trimmed,
+                    !added_shown,
+                    !view.show_artist,
+                );
+            }
+            column::ARTIST => {
+                let added_shown = view
+                    .added_column
+                    .is_some_and(|column| cell.is_shown(column));
+                let added = track_row
+                    .added_at
+                    .filter(|a| !added_shown && !a.starts_with("1970-01-01"));
+                widgets::artist_cell(ui, cell.id, app, &track_row, &look, trimmed, added);
             }
             column::ALBUM => widgets::album_cell(ui, cell.id, app, &track_row, &look, trimmed),
             column::ADDED_BY => widgets::added_by_cell(ui, &palette, &track_row, trimmed),
@@ -1636,6 +1715,9 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     );
     let thin = app.settings.tracklist_compact;
     let show_cover = !thin && table.show_cover;
+    // Playlists and Liked Songs give the artists a column of their own;
+    // album and song lists keep them beside the title.
+    let show_artist = matches!(table.page, Page::Playlist(_) | Page::LikedSongs);
     let size = if thin {
         fastframe_ui::Size::XSmall
     } else {
@@ -1780,7 +1862,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
         } else {
             table.row_offset as usize + rows
         };
-        let columns = song_columns(locale, width, highest, &table, show_cover);
+        let columns = song_columns(locale, width, highest, show_artist, &table, show_cover);
         let row_view = SongRowsView {
             table: &table,
             finite,
@@ -1792,6 +1874,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             picked_positions: &picked_positions,
             sort,
             show_cover,
+            show_artist,
             added_column: columns
                 .iter()
                 .position(|column| column.key() == column::ADDED),
@@ -3798,6 +3881,58 @@ mod tests {
 
     fn adders(ids: &[&str]) -> std::collections::BTreeSet<String> {
         ids.iter().map(|id| (*id).to_string()).collect()
+    }
+
+    /// Playlists and Liked Songs put the artist between the title and the
+    /// album; album and song lists keep the artists beside the title.
+    #[test]
+    fn a_playlist_and_liked_songs_give_artists_their_own_column() {
+        let items: [TableItem; 0] = [];
+        let mut table = Table {
+            items: &items,
+            row_offset: 0,
+            pagination: None,
+            context: RowContext::Uris(std::sync::Arc::from(Vec::<String>::new())),
+            show_album: true,
+            show_cover: true,
+            show_added: true,
+            show_added_by: false,
+            show_plays: false,
+            page: Page::Playlist("pl".into()),
+            loading: false,
+            error: None,
+            can_load_more: false,
+            filter: "",
+            items_revision: 0,
+            plays_shown_rows: false,
+        };
+        let keys = |table: &Table<'_>, show_artist: bool| {
+            song_columns(Locale::English, 1280.0, 40, show_artist, table, false)
+                .iter()
+                .map(|column| column.key().to_string())
+                .collect::<Vec<_>>()
+        };
+        let playlist = keys(&table, true);
+        assert_eq!(
+            playlist,
+            [
+                column::NUMBER,
+                column::TITLE,
+                column::ARTIST,
+                column::ALBUM,
+                column::ADDED,
+                column::HEART,
+                column::DURATION,
+                column::MORE
+            ]
+        );
+        table.page = Page::LikedSongs;
+        assert_eq!(keys(&table, true), playlist, "Liked Songs keeps the column");
+        table.page = Page::Album("album".into());
+        assert!(
+            !keys(&table, false).contains(&column::ARTIST.to_string()),
+            "an album page keeps the artists beside the title"
+        );
     }
 
     #[test]
