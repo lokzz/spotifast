@@ -362,18 +362,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 // it. Apply the selection before the field draws: egui handles
                 // typed text inside `TextEdit::show`, so a character arriving
                 // this frame must already see the selection.
-                let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-                let end = app.search.query.chars().count();
-                if end > 0 {
-                    state
-                        .cursor
-                        .set_char_range(Some(egui::text::CCursorRange::two(
-                            egui::text::CCursor::new(0),
-                            egui::text::CCursor::new(end),
-                        )));
-                    state.store(ui.ctx(), id);
-                }
-                ui.memory_mut(|memory| memory.request_focus(id));
+                super::widgets::focus_and_select(ui, id, &app.search.query);
             }
             let selected = egui::TextEdit::load_state(ui.ctx(), id)
                 .and_then(|state| state.cursor.char_range())

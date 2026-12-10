@@ -3538,6 +3538,23 @@ pub fn text_edit(ui: &mut Ui, locale: Locale, edit: egui::TextEdit<'_>) -> egui:
     output.response.response
 }
 
+/// Moves focus into `id` and selects all of its text, before the field draws.
+/// A query or filter is replaced by typing, as in a browser's address bar.
+pub(crate) fn focus_and_select(ui: &egui::Ui, id: egui::Id, text: &str) {
+    let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+    let end = text.chars().count();
+    if end > 0 {
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(end),
+            )));
+        state.store(ui.ctx(), id);
+    }
+    ui.memory_mut(|memory| memory.request_focus(id));
+}
+
 /// A text field with a leading search icon.
 pub fn search_field(
     ui: &mut Ui,

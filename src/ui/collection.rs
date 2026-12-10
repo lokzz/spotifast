@@ -505,12 +505,17 @@ pub fn actions_row(
             });
         }
         if let Some(filter) = filter {
+            let id = egui::Id::unique(("collection-filter", actions.name));
+            if app.collection_filter_focus {
+                app.collection_filter_focus = false;
+                widgets::focus_and_select(ui, id, filter);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 widgets::search_field(
                     ui,
                     &palette,
                     locale,
-                    egui::Id::unique(("collection-filter", actions.name)),
+                    id,
                     filter,
                     &gettext(locale, "Filter"),
                     220.0,

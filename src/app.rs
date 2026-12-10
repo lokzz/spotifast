@@ -670,6 +670,9 @@ pub struct App {
     pub recents_generation: u64,
     pub queue_tab: QueueTab,
     pub search: SearchState,
+    /// Ctrl/Cmd+F asked a playlist or Liked Songs page to focus its filter on
+    /// the next draw. The page consumes it before laying the field out.
+    pub(crate) collection_filter_focus: bool,
     pub playlist_pages: HashMap<String, PlaylistPage>,
     /// One checkpoint snapshot at a time, including pages evicted while it writes.
     playlist_cache_write_in_flight: bool,
@@ -1477,6 +1480,7 @@ impl App {
                 .and_then(QueueTab::decode)
                 .unwrap_or_default(),
             search: SearchState::default(),
+            collection_filter_focus: false,
             playlist_pages: HashMap::new(),
             playlist_cache_write_in_flight: false,
             load_generation: 0,
@@ -10574,7 +10578,20 @@ impl App {
 
     // ---- navigation ------------------------------------------------------------
 
+    /// Whether the page on screen has a track filter Ctrl/Cmd+F should use.
+    fn page_has_track_filter(&self) -> bool {
+        self.dialog.is_none() && matches!(self.page(), Page::Playlist(_) | Page::LikedSongs)
+    }
+
+    fn focus_search(&mut self) {
+        self.search.focus_requested = true;
+        if !matches!(self.page(), Page::Search) {
+            self.open(Page::Search);
+        }
+    }
+
     pub fn open(&mut self, page: Page) {
+        self.collection_filter_focus = false;
         self.pending_link = None;
         self.linked_song = None;
         self.prerelease_request = None;
@@ -13274,6 +13291,7 @@ impl App {
                 | Action::OpenUri(_)
                 | Action::OpenLink(_)
                 | Action::FocusSearch
+                | Action::FocusFilterOrSearch
                 | Action::Back
                 | Action::Forward
                 | Action::SignOut
@@ -14065,10 +14083,12 @@ impl App {
             }
             Action::SetSearchFilter(filter) => self.search.filter = filter,
             Action::SetTopPeriod(period) => self.set_top_period(period),
-            Action::FocusSearch => {
-                self.search.focus_requested = true;
-                if !matches!(self.page(), Page::Search) {
-                    self.open(Page::Search);
+            Action::FocusSearch => self.focus_search(),
+            Action::FocusFilterOrSearch => {
+                if self.page_has_track_filter() {
+                    self.collection_filter_focus = true;
+                } else {
+                    self.focus_search();
                 }
             }
             Action::LoadMore(page) => self.load_more(page),
@@ -38626,6 +38646,36 @@ mod tests {
                 .iter()
                 .any(|toast| toast.message.contains("cannot open"))
         );
+    }
+
+    #[test]
+    fn ctrl_f_filters_a_playlist_and_still_searches_elsewhere() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        for page in [Page::Playlist("p1".into()), Page::LikedSongs] {
+            app.history = vec![page.clone()];
+            app.history_index = 0;
+            app.search.focus_requested = false;
+            app.collection_filter_focus = false;
+            app.actions.push(Action::FocusFilterOrSearch);
+            app.apply_actions(&ctx);
+            assert!(
+                app.collection_filter_focus,
+                "{page:?} should focus its filter"
+            );
+            assert!(!app.search.focus_requested);
+            assert_eq!(*app.page(), page);
+        }
+
+        app.history = vec![Page::Home];
+        app.history_index = 0;
+        app.search.focus_requested = false;
+        app.collection_filter_focus = false;
+        app.actions.push(Action::FocusFilterOrSearch);
+        app.apply_actions(&ctx);
+        assert_eq!(*app.page(), Page::Search);
+        assert!(app.search.focus_requested);
+        assert!(!app.collection_filter_focus);
     }
 
     #[test]

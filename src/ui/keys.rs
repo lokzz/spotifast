@@ -72,7 +72,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 Action::ToggleQueuePanel,
             );
         }
-        key(Modifiers::COMMAND, Key::F, Action::FocusSearch);
+        key(Modifiers::COMMAND, Key::F, Action::FocusFilterOrSearch);
         key(Modifiers::COMMAND, Key::B, Action::ToggleSidebar);
         key(Modifiers::COMMAND, Key::Comma, Action::Open(Page::Settings));
         key(Modifiers::COMMAND, Key::Q, Action::Quit);
@@ -771,8 +771,8 @@ mod tests {
         );
         assert_eq!(
             press(&mut app, Key::F, command),
-            format!("{:?}", [Action::FocusSearch]),
-            "the search shortcut is not taken by plain F"
+            format!("{:?}", [Action::FocusFilterOrSearch]),
+            "the filter-or-search shortcut is not taken by plain F"
         );
         assert_eq!(
             press(&mut app, Key::F, Modifiers::NONE),

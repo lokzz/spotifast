@@ -1358,6 +1358,9 @@ pub enum Action {
     SetSearchFilter(SearchFilter),
     SetTopPeriod(TopPeriod),
     FocusSearch,
+    /// Ctrl/Cmd+F: filter the page when it has a track filter, otherwise
+    /// focus the search field as [`Action::FocusSearch`] does.
+    FocusFilterOrSearch,
     LoadMore(Page),
     LoadWindow {
         page: Page,
