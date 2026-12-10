@@ -2687,6 +2687,13 @@ mod tests {
                 .iter()
                 .any(|(_, node)| node.label() == Some("Discover Weekly"))
         );
+        let filter = accessible_node(&tree, "Playlists", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(filter, AccessibleAction::Click, None)],
+        );
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
         let albums = accessible_node(&tree, "Albums", Role::Button);
         accessible_frame(
             &ctx,
@@ -2700,6 +2707,13 @@ mod tests {
                 .iter()
                 .any(|(_, node)| node.label() == Some("By You"))
         );
+        let filter = accessible_node(&tree, "Albums", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(filter, AccessibleAction::Click, None)],
+        );
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
         let playlists = accessible_node(&tree, "Playlists", Role::Button);
         accessible_frame(
             &ctx,
@@ -2733,8 +2747,9 @@ mod tests {
             let home = accessible_node(&tree, &gettext(locale, "Home"), Role::Button);
             let search = accessible_node(&tree, &gettext(locale, "Search"), Role::Button);
             accessible_node(&tree, &gettext(locale, "Create a playlist"), Role::Button);
-            accessible_node(&tree, &gettext(locale, "Albums"), Role::Button);
-            accessible_node(&tree, &gettext(locale, "Artists"), Role::Button);
+            // The four shelves now live in one menu, whose button names the
+            // shelf the list below it holds.
+            accessible_node(&tree, &gettext(locale, "Playlists"), Role::Button);
             let liked = accessible_node(&tree, &gettext(locale, "Liked Songs"), Role::Button);
             accessible_frame(
                 &ctx,
@@ -3463,21 +3478,24 @@ mod tests {
     /// them, so the Podcasts shelf leaves out any show marked as one.
     #[test]
     fn the_podcasts_shelf_leaves_out_audiobooks() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("library-podcasts-audiobooks");
         let view = crate::ui::sidebar::show;
         view_frame(&ctx, &mut app, vec![], view);
-        let painted = view_frame(&ctx, &mut app, vec![], view);
-        let chip = painted
-            .iter()
-            .find(|(text, _)| text == "Podcasts")
-            .unwrap()
-            .1
-            .center();
-        view_frame(
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let filter = accessible_node(&tree, "Playlists", Role::Button);
+        accessible_frame(
             &ctx,
             &mut app,
-            pointer_click(chip, egui::PointerButton::Primary),
-            view,
+            vec![accessible_action(filter, AccessibleAction::Click, None)],
+        );
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let podcasts = accessible_node(&tree, "Podcasts", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(podcasts, AccessibleAction::Click, None)],
         );
         let shows: Vec<(String, String)> = app
             .library
@@ -3928,7 +3946,20 @@ mod tests {
             app.library.shows.next_offset = Some(50);
             view_frame(&ctx, &mut app, vec![], view);
             let painted = view_frame(&ctx, &mut app, vec![], view);
-            let position = painted
+            let filter = painted
+                .iter()
+                .find(|(text, _)| text == "Playlists")
+                .unwrap()
+                .1
+                .center();
+            view_frame(
+                &ctx,
+                &mut app,
+                pointer_click(filter, egui::PointerButton::Primary),
+                view,
+            );
+            let painted = view_frame(&ctx, &mut app, vec![], view);
+            let shelf = painted
                 .iter()
                 .find(|(text, _)| text == label)
                 .unwrap()
@@ -3937,7 +3968,7 @@ mod tests {
             view_frame(
                 &ctx,
                 &mut app,
-                pointer_click(position, egui::PointerButton::Primary),
+                pointer_click(shelf, egui::PointerButton::Primary),
                 view,
             );
             app.actions.clear();

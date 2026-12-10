@@ -404,6 +404,43 @@ fn sort_menu(app: &mut App, ui: &mut egui::Ui, shelf: Filter, selected: LibraryS
     });
 }
 
+/// The library shelf, as one compact menu rather than four chips. The
+/// selected shelf's label and a caret show what the list below holds; the
+/// menu offers the same four shelves the chips did.
+fn filter_menu(ui: &mut egui::Ui, palette: &Palette, locale: Locale, filter: &mut Filter) {
+    let labels = [
+        (Filter::Playlists, gettext(locale, "Playlists")),
+        (Filter::Albums, gettext(locale, "Albums")),
+        (Filter::Artists, gettext(locale, "Artists")),
+        (Filter::Podcasts, gettext(locale, "Podcasts")),
+    ];
+    let label = &labels
+        .iter()
+        .find(|(value, _)| *value == *filter)
+        .expect("filter label")
+        .1;
+    let response = ui.add(
+        egui::Button::image_and_text(
+            Icon::ChevronDown.image(palette.text, 15.0),
+            egui::RichText::new(label.as_ref()).font(theme::medium(13.0)),
+        )
+        .wrap()
+        .fill(palette.surface)
+        .corner_radius(12)
+        .min_size(vec2(0.0, 28.0)),
+    );
+    fastframe_ui::Menu::new().show(&response, |ui| {
+        for (value, label) in &labels {
+            if ui
+                .add(fastframe_ui::MenuItem::new(label.as_ref()).checked(*value == *filter))
+                .clicked()
+            {
+                *filter = *value;
+            }
+        }
+    });
+}
+
 fn saved_time(value: Option<&str>) -> Option<i64> {
     value
         .and_then(|text| text.parse::<jiff::Timestamp>().ok())
@@ -1153,18 +1190,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     });
     ui.add_space(6.0);
 
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        for (value, label) in [
-            (Filter::Playlists, gettext(locale, "Playlists")),
-            (Filter::Albums, gettext(locale, "Albums")),
-            (Filter::Artists, gettext(locale, "Artists")),
-            (Filter::Podcasts, gettext(locale, "Podcasts")),
-        ] {
-            if theme::soft_button(ui, &palette, None, &label, filter == value).clicked() {
-                filter = value;
-            }
-        }
+    // One shelf menu in the room the four chips took, so the list starts
+    // higher and the sort row below stays where it was.
+    ui.horizontal(|ui| {
+        filter_menu(ui, &palette, locale, &mut filter);
     });
     let sort = selected_sort(app, filter);
     ui.add_space(4.0);
