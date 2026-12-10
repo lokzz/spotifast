@@ -13,14 +13,49 @@ use crate::theme::{self, Icon};
 
 use super::widgets;
 
-/// The palette's widest content, and the margin it keeps from the window.
-const MAX_WIDTH: f32 = 980.0;
+/// One side of the palette's fixed box: a fraction of the window, kept
+/// between a floor and a ceiling.
+#[derive(Clone, Copy)]
+struct Span {
+    fraction: f32,
+    min: f32,
+    max: f32,
+}
+
+impl Span {
+    fn of(self, window: f32) -> f32 {
+        (window * self.fraction).clamp(self.min, self.max)
+    }
+}
+
+/// The palette's width and height. They come from the window alone, so the
+/// box stays put as results arrive or disappear.
+const WIDTH: Span = Span {
+    fraction: 0.62,
+    min: 360.0,
+    max: 920.0,
+};
+const HEIGHT: Span = Span {
+    fraction: 0.72,
+    min: 380.0,
+    max: 660.0,
+};
+/// The box's fixed distance from the window's top; it is centred across.
+const TOP_OFFSET: f32 = 64.0;
+/// The room the box keeps from the window's right and bottom edges.
 const WINDOW_MARGIN: f32 = 24.0;
+/// The frame's inner margin.
+const PADDING: f32 = 16.0;
 /// The gap between the songs and the artists columns.
 const COLUMN_GAP: f32 = 18.0;
 /// A row's art, and the room around it.
 const ROW_HEIGHT: f32 = 30.0;
 const ROW_ART: f32 = 26.0;
+/// The gap between rows.
+const ROW_GAP: f32 = 6.0;
+/// Where a row's two lines sit inside it.
+const ROW_TITLE_Y: f32 = 3.0;
+const ROW_SUBTITLE_Y: f32 = 16.0;
 const BEST_ART: f32 = 56.0;
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
@@ -29,15 +64,16 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
     let palette = app.palette;
     let locale = app.locale;
-    let window = ctx.content_rect().size();
-    let width = (window.x - 2.0 * WINDOW_MARGIN).clamp(320.0, MAX_WIDTH);
+    let box_rect = geometry(ctx.content_rect());
+    let width = box_rect.width();
+    let height = box_rect.height();
     let results = app.quick_search.results.clone();
     let best = results
         .as_ref()
         .and_then(|results| quick_search::best_bet(&app.quick_search.query, results));
     let tracks = track_count(results.as_ref());
     let artists = artist_count(results.as_ref());
-    let songs_width = ((width - 2.0 * 16.0 - COLUMN_GAP) * 0.70).max(0.0);
+    let songs_width = ((width - COLUMN_GAP) * 0.70).max(0.0);
     let folded = songs_width < quick_search::SONGS_NEED_WIDTH && !app.quick_search.expanded;
     let shown_tracks = if folded {
         tracks.min(quick_search::FOLDED_SONGS)
@@ -52,7 +88,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
 
     let field_id = egui::Id::unique("quick-search-field");
-    let response = egui::Modal::new(egui::Id::unique("quick-search"))
+    let id = egui::Id::unique("quick-search");
+    let area =
+        egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, vec2(0.0, TOP_OFFSET));
+    let response = egui::Modal::new(id)
+        .area(area)
         .backdrop_color(Color32::from_black_alpha(if palette.dark {
             190
         } else {
@@ -63,7 +103,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 .fill(palette.surface)
                 .stroke(Stroke::new(1.0, palette.outline))
                 .corner_radius(CornerRadius::same(theme::RADIUS))
-                .inner_margin(Margin::same(16))
+                .inner_margin(Margin::same(PADDING as i8))
                 .shadow(egui::epaint::Shadow {
                     offset: [0, 10],
                     blur: 40,
@@ -73,6 +113,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         )
         .show(ctx, |ui| {
             ui.set_width(width);
+            ui.set_height(height);
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             if app.quick_search.focus_field {
                 app.quick_search.focus_field = false;
@@ -101,8 +142,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 widgets::loading_row(ui, &palette, locale);
             }
             ui.add_space(6.0);
-            let rows = shown_tracks.max(artists);
-            let column_height = 20.0 + rows as f32 * ROW_HEIGHT + 30.0;
             if let Some(best) = &best {
                 theme::section_title(ui, &palette, &gettext(locale, "Best bet"));
                 ui.add_space(2.0);
@@ -112,6 +151,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 ui.add_space(10.0);
             }
+            let list_height = ui.available_height().max(0.0);
             if let Some(results) = &results {
                 columns(
                     app,
@@ -120,7 +160,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     &palette,
                     locale,
                     songs_width,
-                    column_height,
+                    list_height,
                     folded,
                     shown_tracks,
                 );
@@ -137,6 +177,19 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if response.should_close() {
         app.actions.push(Action::CloseQuickSearch);
     }
+}
+
+/// The palette's fixed box: centred across the window, [`TOP_OFFSET`] below
+/// its top, sized from the window alone so results cannot move or resize it.
+fn geometry(window: Rect) -> Rect {
+    let width = WIDTH.of(window.width());
+    let height = HEIGHT
+        .of(window.height())
+        .min((window.height() - TOP_OFFSET - WINDOW_MARGIN).max(0.0));
+    Rect::from_min_size(
+        pos2(window.center().x - width / 2.0, window.top() + TOP_OFFSET),
+        vec2(width, height),
+    )
 }
 
 fn track_count(results: Option<&SearchResults>) -> usize {
@@ -219,7 +272,7 @@ fn keyboard(
         return;
     }
     if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowDown)) {
-        app.quick_search.nav.down(songs, artists);
+        app.quick_search.nav.down(songs, artists, best.is_some());
     }
     if app.quick_search.nav.focus != Focus::Field
         && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowUp))
@@ -277,6 +330,8 @@ fn keyboard(
 }
 
 /// Both columns under the best bet, songs taking seven tenths of the room.
+/// Each list scrolls inside the fixed box, so its height comes from the box
+/// and never from how many results there are.
 fn columns(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -297,44 +352,45 @@ fn columns(
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 ui.set_width(songs_width);
+                ui.set_height(height);
                 let tracks = results
                     .tracks
                     .as_ref()
                     .map_or(&[][..], |page| page.items.as_slice());
-                let heading = gettext(locale, "Songs");
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(heading.as_ref())
-                            .font(theme::semibold(12.0))
-                            .color(palette.secondary),
-                    )
-                    .selectable(false),
-                );
-                ui.add_space(2.0);
-                for (index, track) in tracks.iter().take(shown_tracks).enumerate() {
-                    let focused = app.quick_search.nav.focus == Focus::Songs
-                        && app.quick_search.nav.song == index;
-                    if track_row(ui, app, track, focused).clicked() {
-                        app.quick_search.nav.focus = Focus::Songs;
-                        app.quick_search.nav.song = index;
-                        activate_track(app, track, false);
-                    }
-                }
-                if songs_width < quick_search::SONGS_NEED_WIDTH
-                    && tracks.len() > quick_search::FOLDED_SONGS
-                {
-                    let label = if folded {
-                        gettext(locale, "Show all ({count})")
-                            .replace("{count}", &tracks.len().to_string())
-                    } else {
-                        gettext(locale, "Show less").to_string()
-                    };
-                    let response = theme::soft_button(ui, palette, None, &label, false);
-                    if response.clicked() {
-                        app.actions
-                            .push(Action::SetQuickSearchExpanded(!app.quick_search.expanded));
-                    }
-                }
+                column_title(ui, palette, &gettext(locale, "Songs"));
+                let rows_height = ui.available_height().max(0.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("quick-search-songs")
+                    .auto_shrink([false, false])
+                    .max_height(rows_height)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = ROW_GAP;
+                        for (index, track) in tracks.iter().take(shown_tracks).enumerate() {
+                            let focused = app.quick_search.nav.focus == Focus::Songs
+                                && app.quick_search.nav.song == index;
+                            if track_row(ui, app, track, focused).clicked() {
+                                app.quick_search.nav.focus = Focus::Songs;
+                                app.quick_search.nav.song = index;
+                                activate_track(app, track, false);
+                            }
+                        }
+                        if songs_width < quick_search::SONGS_NEED_WIDTH
+                            && tracks.len() > quick_search::FOLDED_SONGS
+                        {
+                            let label = if folded {
+                                gettext(locale, "Show all ({count})")
+                                    .replace("{count}", &tracks.len().to_string())
+                            } else {
+                                gettext(locale, "Show less").to_string()
+                            };
+                            let response = theme::soft_button(ui, palette, None, &label, false);
+                            if response.clicked() {
+                                app.actions.push(Action::SetQuickSearchExpanded(
+                                    !app.quick_search.expanded,
+                                ));
+                            }
+                        }
+                    });
             },
         );
         ui.add_space(COLUMN_GAP);
@@ -343,32 +399,44 @@ fn columns(
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 ui.set_width(artists_width);
+                ui.set_height(height);
                 let artists = results
                     .artists
                     .as_ref()
                     .map_or(&[][..], |page| page.items.as_slice());
-                let heading = gettext(locale, "Artists");
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(heading.as_ref())
-                            .font(theme::semibold(12.0))
-                            .color(palette.secondary),
-                    )
-                    .selectable(false),
-                );
-                ui.add_space(2.0);
-                for (index, artist) in artists.iter().enumerate() {
-                    let focused = app.quick_search.nav.focus == Focus::Artists
-                        && app.quick_search.nav.artist == index;
-                    if artist_row(ui, app, artist, focused).clicked() {
-                        app.quick_search.nav.focus = Focus::Artists;
-                        app.quick_search.nav.artist = index;
-                        activate_artist(app, artist);
-                    }
-                }
+                column_title(ui, palette, &gettext(locale, "Artists"));
+                let rows_height = ui.available_height().max(0.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("quick-search-artists")
+                    .auto_shrink([false, false])
+                    .max_height(rows_height)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = ROW_GAP;
+                        for (index, artist) in artists.iter().enumerate() {
+                            let focused = app.quick_search.nav.focus == Focus::Artists
+                                && app.quick_search.nav.artist == index;
+                            if artist_row(ui, app, artist, focused).clicked() {
+                                app.quick_search.nav.focus = Focus::Artists;
+                                app.quick_search.nav.artist = index;
+                                activate_artist(app, artist);
+                            }
+                        }
+                    });
             },
         );
     });
+}
+
+fn column_title(ui: &mut egui::Ui, palette: &theme::Palette, label: &str) {
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(label)
+                .font(theme::semibold(12.0))
+                .color(palette.secondary),
+        )
+        .selectable(false),
+    );
+    ui.add_space(2.0);
 }
 
 /// The full-width card above the lists.
@@ -482,7 +550,7 @@ fn row(
     let text_width = (rect.right() - left - 4.0).max(0.0);
     let title = widgets::ellipsized(ui, title, theme::medium(13.0), palette.text, text_width, 1);
     ui.painter()
-        .galley(pos2(left, rect.top() + 3.0), title, palette.text);
+        .galley(pos2(left, rect.top() + ROW_TITLE_Y), title, palette.text);
     let subtitle = widgets::ellipsized(
         ui,
         subtitle,
@@ -491,8 +559,11 @@ fn row(
         text_width,
         1,
     );
-    ui.painter()
-        .galley(pos2(left, rect.top() + 16.0), subtitle, palette.secondary);
+    ui.painter().galley(
+        pos2(left, rect.top() + ROW_SUBTITLE_Y),
+        subtitle,
+        palette.secondary,
+    );
     if focused {
         response.scroll_to_me(None);
     }
@@ -544,4 +615,47 @@ fn activate_artist(app: &mut App, artist: &Artist) {
     app.actions
         .push(Action::Open(Page::Artist(artist.id.clone())));
     app.actions.push(Action::CloseQuickSearch);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(width: f32, height: f32) -> Rect {
+        Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height))
+    }
+
+    /// Sizes are fractions of the window, so compare them with a tolerance.
+    fn near(left: f32, right: f32) -> bool {
+        (left - right).abs() < 0.01
+    }
+
+    /// The box takes its size from the window alone: the same window always
+    /// gives the same box, so arriving or disappearing results cannot resize
+    /// it, and it stays centred, anchored at the top, and inside the window.
+    #[test]
+    fn the_box_is_fixed_by_the_window_not_by_its_results() {
+        let normal = geometry(window(1360.0, 860.0));
+        assert!(near(normal.width(), WIDTH.of(1360.0)));
+        assert!(near(normal.height(), HEIGHT.of(860.0)));
+        assert_eq!(normal.top(), TOP_OFFSET);
+        assert!(near(normal.center().x, 680.0));
+        assert_eq!(normal, geometry(window(1360.0, 860.0)));
+
+        let narrow = geometry(window(400.0, 500.0));
+        assert_eq!(narrow.width(), WIDTH.min);
+        assert_eq!(narrow.height(), HEIGHT.min);
+        assert!(near(narrow.center().x, 200.0));
+        assert!(narrow.bottom() <= 500.0 - WINDOW_MARGIN + 0.01);
+
+        let large = geometry(window(2000.0, 1200.0));
+        assert_eq!(large.width(), WIDTH.max);
+        assert_eq!(large.height(), HEIGHT.max);
+        assert!(near(large.center().x, 1000.0));
+        assert!(large.bottom() <= 1200.0 - WINDOW_MARGIN + 0.01);
+
+        let tiny = geometry(window(400.0, 300.0));
+        assert!(near(tiny.height(), 300.0 - TOP_OFFSET - WINDOW_MARGIN));
+        assert!(tiny.bottom() <= 300.0);
+    }
 }

@@ -33,9 +33,11 @@ pub struct Nav {
 }
 
 impl Nav {
-    /// Down never lands on the best bet: the songs come first.
-    pub fn down(&mut self, songs: usize, artists: usize) {
+    /// The first Down from the field lands on the best bet when there is one,
+    /// then the two lists; from the best bet it reaches the first song.
+    pub fn down(&mut self, songs: usize, artists: usize, best_bet: bool) {
         match self.focus {
+            Focus::Field if best_bet => self.focus = Focus::BestBet,
             Focus::Field | Focus::BestBet => {
                 if songs > 0 {
                     self.focus = Focus::Songs;
@@ -759,21 +761,25 @@ mod tests {
     }
 
     #[test]
-    fn down_skips_the_best_bet_and_right_remembers_the_artists_index() {
+    fn down_reaches_the_best_bet_then_the_first_song_and_right_remembers_the_artists_index() {
         let mut nav = Nav::default();
-        nav.down(5, 4);
+        nav.down(5, 4, true);
+        assert_eq!(nav.focus, Focus::BestBet);
+        nav.down(5, 4, true);
         assert_eq!((nav.focus, nav.song), (Focus::Songs, 0));
-        nav.down(5, 4);
+        nav.down(5, 4, true);
         assert_eq!((nav.focus, nav.song), (Focus::Songs, 1));
         nav.up(true);
+        assert_eq!((nav.focus, nav.song), (Focus::Songs, 0));
         nav.up(true);
         assert_eq!(nav.focus, Focus::BestBet);
         nav.up(true);
         assert_eq!(nav.focus, Focus::Field);
-        nav.down(5, 4);
+        nav.down(5, 4, true);
+        nav.down(5, 4, true);
         nav.right(4);
-        nav.down(5, 4);
-        nav.down(5, 4);
+        nav.down(5, 4, true);
+        nav.down(5, 4, true);
         assert_eq!((nav.focus, nav.artist), (Focus::Artists, 2));
         nav.left(5);
         assert_eq!((nav.focus, nav.song), (Focus::Songs, 0));
@@ -782,9 +788,20 @@ mod tests {
     }
 
     #[test]
+    fn without_a_best_bet_down_goes_straight_to_the_first_song() {
+        let mut nav = Nav::default();
+        nav.down(5, 4, false);
+        assert_eq!((nav.focus, nav.song), (Focus::Songs, 0));
+        nav.up(false);
+        assert_eq!(nav.focus, Focus::Field);
+    }
+
+    #[test]
     fn up_from_the_first_song_reaches_the_best_bet() {
         let mut nav = Nav::default();
-        nav.down(5, 2);
+        nav.down(5, 2, true);
+        nav.down(5, 2, true);
+        assert_eq!((nav.focus, nav.song), (Focus::Songs, 0));
         nav.up(true);
         assert_eq!(nav.focus, Focus::BestBet);
         nav.up(true);
