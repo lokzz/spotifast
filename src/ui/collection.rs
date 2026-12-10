@@ -815,6 +815,10 @@ const HEADER_HEIGHT: f32 = 34.0;
 /// takes it, its headings and line in its top [`HEADER_HEIGHT`].
 const HEADER_GAP: f32 = 12.0;
 
+/// The compact list keeps its rows close under the header: the air above
+/// the first row is part of what compact is for.
+const COMPACT_HEADER_GAP: f32 = 4.0;
+
 /// A heading's title, as `song_columns` names it; `None` for a column
 /// without one, or whose heading is a glyph.
 fn column_title(locale: Locale, key: &str) -> Option<Cow<'static, str>> {
@@ -1021,6 +1025,9 @@ impl fastframe_ui::DragStyle for NoDropHighlight {
 /// number and title already say it plays.
 struct SongTableStyle {
     palette: Palette,
+    /// The space the table leaves under the headings' divider, above the
+    /// first row: smaller in the compact list.
+    header_gap: f32,
 }
 
 impl fastframe_ui::TableStyle for SongTableStyle {
@@ -1061,7 +1068,7 @@ impl fastframe_ui::TableStyle for SongTableStyle {
         // Under the headings, above the gap the rows start after.
         painter.hline(
             rect.x_range().shrink(8.0),
-            (rect.bottom() - HEADER_GAP).max(rect.top()) - 0.5,
+            (rect.bottom() - self.header_gap).max(rect.top()) - 0.5,
             egui::Stroke::new(1.0, self.palette.outline),
         );
     }
@@ -1619,6 +1626,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     } else {
         theme::ROW_HEIGHT
     };
+    let header_gap = if thin { COMPACT_HEADER_GAP } else { HEADER_GAP };
     let padding = Vec2::ZERO;
 
     let finite = table
@@ -1644,7 +1652,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     // table's header.
     let list_top = ui.cursor().top()
         + if rows > 0 {
-            HEADER_HEIGHT + HEADER_GAP
+            HEADER_HEIGHT + header_gap
         } else {
             0.0
         };
@@ -1779,7 +1787,10 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             },
         });
         let pending_focus = ui.data(|data| data.get_temp::<usize>(pending_focus_id));
-        let style = SongTableStyle { palette };
+        let style = SongTableStyle {
+            palette,
+            header_gap,
+        };
         // The row the arrow keys reach scrolls into view before the table
         // lays its rows out, so it shows whole on the key's own frame.
         let arrowed = app
@@ -1802,7 +1813,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
         let mut song_table = fastframe_ui::Table::new(&mut state, &columns)
             .id_salt("song-table")
             .size(size)
-            .header_height(HEADER_HEIGHT + HEADER_GAP)
+            .header_height(HEADER_HEIGHT + header_gap)
             .row_height(row_height)
             .cell_padding(padding)
             .bordered(false)
