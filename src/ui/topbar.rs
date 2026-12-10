@@ -12,7 +12,9 @@ use crate::theme::{self, Icon, Palette};
 
 /// The gap the bar keeps between everything it lays out.
 const ITEM_SPACING: f32 = 8.0;
-/// The account avatar, and the icon in each of the three buttons beside it.
+/// The account avatar, and the icon in the Settings button beside it. The
+/// offline notice is the only other icon-sized control, and it is measured
+/// where it is drawn because it comes and goes.
 const AVATAR_SIZE: f32 = 36.0;
 const ICON_BUTTON_ICON: f32 = 19.0;
 /// `theme::icon_button` pads its icon by 12 px.
@@ -34,12 +36,12 @@ const SEARCH_FLOOR: f32 = 130.0;
 // Keep the original 80-point minimum inside the page's own toolbar.
 const SEARCH_MIN: f32 = 80.0;
 /// Everything at the right end whose width never changes: the page padding,
-/// the avatar, the gap the account menu leaves, the three icon buttons, and
-/// the spacing between them. The cursor stops at the left edge of the last
-/// button, so this counts three gaps, not four. The spinner and the badges
-/// are measured on top of it because they come and go.
+/// the avatar, the gap the account menu leaves, the Settings button, and the
+/// spacing between them. The cursor stops at the left edge of the Settings
+/// button, so this counts one gap, not two. The spinner and the badges are
+/// measured on top of it because they come and go.
 const RIGHT_CONTROLS_WIDTH: f32 =
-    super::widgets::PAGE_PADDING + AVATAR_SIZE + 4.0 + 3.0 * ICON_BUTTON_SIZE + 3.0 * ITEM_SPACING;
+    super::widgets::PAGE_PADDING + AVATAR_SIZE + 4.0 + ICON_BUTTON_SIZE + ITEM_SPACING;
 
 /// What precedes the field until the bar has drawn once: the page padding,
 /// the back and forward buttons and the gaps after them.
@@ -328,12 +330,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 badge_width(device_galley.as_ref(), DEVICE_BADGE_PADDING, labels)
                     + badge_width(update_galley.as_ref(), UPDATE_BADGE_PADDING, labels)
             };
+            // What the right end actually draws: the Settings button, the
+            // spinner, the offline notice while it is there, and the badges.
+            // Nothing reserves room for a visualizer control: there is none.
             let controls = RIGHT_CONTROLS_WIDTH
-                - if !app.visualizers_available() {
-                    ICON_BUTTON_SIZE + ITEM_SPACING
-                } else {
-                    0.0
-                }
                 + if !app.network_reachable {
                     ICON_BUTTON_SIZE + 4.0
                 } else {
@@ -648,6 +648,20 @@ mod topbar_fit_tests {
         let fit = topbar_fit(room, RIGHT_CONTROLS_WIDTH, labelled, icons);
         let badges = if fit.labels { labelled } else { icons };
         RIGHT_CONTROLS_WIDTH + badges - (room - fit.search)
+    }
+
+    /// The right end counts the one icon button it draws, Settings, and no
+    /// room for a visualizer control that no longer exists.
+    #[test]
+    fn the_right_end_counts_only_the_button_it_draws() {
+        assert_eq!(
+            RIGHT_CONTROLS_WIDTH,
+            super::super::widgets::PAGE_PADDING
+                + AVATAR_SIZE
+                + 4.0
+                + ICON_BUTTON_SIZE
+                + ITEM_SPACING
+        );
     }
 
     #[test]
