@@ -1,3 +1,9 @@
+# A full compile of roughly 800 crates otherwise uses every core and makes
+# the machine unusable while it runs. Eight jobs keep a long build in the
+# background and the desktop responsive; `cargo -j N` overrides it.
+[build]
+jobs = 8
+
 # Windows downloads are standalone. Keep the MSVC runtime in the executable
 # so both the portable zip and the installer work on a clean machine.
 [target.x86_64-pc-windows-msvc]
