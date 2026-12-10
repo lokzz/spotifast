@@ -421,16 +421,6 @@ pub fn fullscreen(app: &mut App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             let rect = ui.max_rect();
             background(app, ui, rect);
-            // The empty space is the backdrop's switch, as the player bar's
-            // is its visualizer's. Everything drawn after this takes its own
-            // clicks, and a drag is no click.
-            #[cfg(feature = "milkdrop")]
-            if ui
-                .interact(rect, ui.scope_id().with("lyrics-backdrop"), Sense::click())
-                .clicked()
-            {
-                app.actions.push(Action::ToggleLyricsMilkdrop);
-            }
             let top = theme::titlebar_inset(ui.ctx()) + 24.0;
             if app.now_playing().is_some() && rect.width() >= COVER_BESIDE_MIN_WIDTH {
                 with_cover(app, ui, rect, top);
@@ -636,8 +626,6 @@ fn big_cover(app: &mut App, ui: &mut egui::Ui, column: Rect, align: Align) {
         cover,
         radius,
     );
-    let art = now.art_url.is_some() || now.art_small.is_some();
-    cover_opens_immersive(app, ui, cover, art);
     let words = Rect::from_min_max(pos2(column.left(), cover.bottom() + 18.0), column.max);
     let mut text = ui.new_child(
         UiBuilder::new()
@@ -674,12 +662,15 @@ fn preferred_backdrop_art(small: Option<String>, large: Option<String>) -> Optio
 
 /// How bright the brightest of the picture may stay behind the words, so a
 /// white preset reads like the dimmed art does.
+#[cfg(any(test, feature = "milkdrop"))]
 const BACKDROP_GLOW: f32 = 0.2;
 /// The dimming's limits: even a dark preset's sparks stay this far under the
 /// white of the words, and a bright one is never lost altogether.
+#[cfg(any(test, feature = "milkdrop"))]
 const BACKDROP_DIM: std::ops::RangeInclusive<f32> = 0.2..=0.32;
 
 /// How much of the picture's brightness to keep, for one this bright.
+#[cfg(any(test, feature = "milkdrop"))]
 fn backdrop_dim(glow: f32) -> f32 {
     (BACKDROP_GLOW / glow.max(0.01)).clamp(*BACKDROP_DIM.start(), *BACKDROP_DIM.end())
 }
@@ -765,21 +756,6 @@ pub fn immersive_click(app: &mut App, ui: &mut egui::Ui) {
                 app.actions.push(Action::LeaveImmersive);
             }
         });
-}
-
-/// The cover is the way into immersive mode, if there is MilkDrop to go to.
-fn cover_opens_immersive(app: &mut App, ui: &egui::Ui, cover: Rect, art: bool) {
-    #[cfg(feature = "milkdrop")]
-    if art
-        && ui
-            .interact(cover, ui.scope_id().with("lyrics-cover"), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-    {
-        app.actions.push(Action::EnterImmersive);
-    }
-    #[cfg(not(feature = "milkdrop"))]
-    let _ = (app, ui, cover, art);
 }
 
 fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
@@ -924,8 +900,6 @@ fn track_heading(app: &mut App, ui: &mut egui::Ui) {
                 rect,
                 4.0,
             );
-            let art = now.art_url.is_some() || now.art_small.is_some();
-            cover_opens_immersive(app, ui, rect, art);
             ui.vertical(|ui| {
                 ui.add(
                     egui::Label::new(

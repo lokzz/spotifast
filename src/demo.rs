@@ -1844,25 +1844,15 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     app.winamp.demo_sounding = true;
                 }
             }
-            // MilkDrop with something to answer, beside a skin: give it
-            // after the skin, whose window the Winamp frame then opens from.
-            "milkdrop-framed" => {
-                app.settings.milkdrop_open = true;
-                app.settings.skin_scale = Some(2);
-                app.winamp.demo_sounding = true;
-            }
-            // Full screen lyrics with MilkDrop behind them, on whatever is
-            // in the demo's presets folder.
+            // Full screen lyrics with the album art behind them, on whatever
+            // is in the demo's presets folder.
             "lyrics-immersive" => {
-                app.demo_lyrics_milkdrop(true);
                 app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
                 app.winamp.demo_sounding = true;
                 play_here(app);
                 app.local.playback = crate::player::Playback::Playing;
-                app.actions.push(crate::model::Action::EnterImmersive);
             }
             "lyrics-milkdrop" | "lyrics-art" => {
-                app.demo_lyrics_milkdrop(surface == "lyrics-milkdrop");
                 app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
                 app.winamp.demo_sounding = true;
                 play_here(app);
@@ -1927,7 +1917,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.settings.eq_open = true;
                 app.settings.eq_shaded = true;
             }
-            "milkdrop" => app.settings.milkdrop_open = true,
             "pins" => {
                 app.settings.pinned_contexts =
                     vec!["spotify:playlist:pl2".into(), "spotify:playlist:pl4".into()];
@@ -5359,6 +5348,7 @@ mod tests {
     }
 
     /// Where a line of lyrics was drawn, in a frame of full screen lyrics.
+    #[cfg(feature = "milkdrop")]
     fn lyric_at(ctx: &egui::Context, app: &mut App, line: &str) -> egui::Pos2 {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -5440,14 +5430,11 @@ mod tests {
         (ctx, app)
     }
 
-    /// The cover opens MilkDrop alone; any click brings back just what was
-    /// there; the controls come with the mouse and go again.
+    /// The cover no longer turns MilkDrop on; clicking it changes nothing.
     #[cfg(feature = "milkdrop")]
     #[test]
-    fn the_cover_opens_milkdrop_alone_and_any_click_comes_back() {
+    fn the_cover_no_longer_opens_milkdrop() {
         use egui::PointerButton::Primary;
-        const LINE: &str = "Streetlights blinking down the river road";
-        const BAR: &str = "1:23";
         let (ctx, mut app) = immersive_app("immersive");
         let cover = egui::pos2(288.0, 300.0);
         let mut t = 10.0;
@@ -5455,96 +5442,17 @@ mod tests {
             t += 0.1;
             timed_output(ctx, app, t, events)
         };
-        let (text, _) = step(&ctx, &mut app, vec![egui::Event::PointerMoved(cover)]);
-        assert!(text.iter().any(|text| text == LINE), "lyrics to begin with");
+        step(&ctx, &mut app, vec![egui::Event::PointerMoved(cover)]);
         step(&ctx, &mut app, Vec::new());
         step(&ctx, &mut app, pointer_click(cover, Primary));
+        step(&ctx, &mut app, Vec::new());
+        step(&ctx, &mut app, Vec::new());
+        assert!(!app.immersive(), "the cover turns nothing on");
+        assert!(!app.milkdrop_behind_lyrics(), "and no backdrop");
         assert!(
             !app.settings.lyrics_milkdrop,
-            "the backdrop's memory is safe"
+            "nothing is remembered to turn on next time"
         );
-        assert!(app.milkdrop_behind_lyrics(), "MilkDrop comes on");
-        step(&ctx, &mut app, Vec::new());
-        let (text, cursor) = step(&ctx, &mut app, Vec::new());
-        assert!(app.immersive());
-        assert!(text.is_empty(), "nothing but the picture: {text:?}");
-        assert_eq!(cursor, egui::CursorIcon::None, "and no cursor while idle");
-
-        // The mouse brings the controls over the picture, and they leave.
-        let (text, cursor) = step(
-            &ctx,
-            &mut app,
-            vec![egui::Event::PointerMoved(cover + egui::vec2(9.0, 0.0))],
-        );
-        assert!(text.iter().any(|text| text.contains(BAR)), "{text:?}");
-        assert_ne!(cursor, egui::CursorIcon::None);
-        let (text, _) = timed_output(&ctx, &mut app, 40.0, Vec::new());
-        assert!(text.is_empty(), "gone again: {text:?}");
-
-        // Any click: lyrics again, and the backdrop off as it was.
-        let far = egui::pos2(1000.0, 100.0);
-        timed(&ctx, &mut app, 41.0, vec![egui::Event::PointerMoved(far)]);
-        timed(&ctx, &mut app, 41.1, pointer_click(far, Primary));
-        assert!(!app.immersive());
-        assert!(!app.milkdrop_behind_lyrics(), "off as it was, not toggled");
-        let text = timed(&ctx, &mut app, 41.2, Vec::new());
-        assert!(text.iter().any(|text| text == LINE));
-
-        // With the backdrop on, it stays on.
-        app.actions.push(Action::ToggleLyricsMilkdrop);
-        timed(&ctx, &mut app, 45.0, vec![egui::Event::PointerMoved(cover)]);
-        timed(&ctx, &mut app, 45.1, Vec::new());
-        timed(&ctx, &mut app, 45.2, pointer_click(cover, Primary));
-        timed(&ctx, &mut app, 45.3, Vec::new());
-        timed(&ctx, &mut app, 45.4, Vec::new());
-        assert!(app.immersive());
-        timed(&ctx, &mut app, 45.5, pointer_click(far, Primary));
-        assert!(app.milkdrop_behind_lyrics(), "on as it was");
-        assert!(app.settings.lyrics_milkdrop);
-        app.actions.push(Action::ToggleLyricsMilkdrop);
-        timed(&ctx, &mut app, 45.6, Vec::new());
-
-        // Esc leaves full screen as ever, and the backdrop as it was.
-        timed(&ctx, &mut app, 49.8, vec![egui::Event::PointerMoved(cover)]);
-        timed(&ctx, &mut app, 49.9, Vec::new());
-        timed(&ctx, &mut app, 50.0, pointer_click(cover, Primary));
-        timed(&ctx, &mut app, 50.1, Vec::new());
-        timed(&ctx, &mut app, 50.2, Vec::new());
-        assert!(app.immersive());
-        let esc = egui::Event::Key {
-            key: egui::Key::Escape,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
-        timed(&ctx, &mut app, 50.3, vec![esc]);
-        assert!(app.lyrics_fullscreen.is_none());
-        assert!(!app.immersive());
-        app.actions.push(Action::SetLyricsFullscreen(true));
-        timed(&ctx, &mut app, 50.4, Vec::new());
-        assert!(!app.milkdrop_behind_lyrics());
-        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
-
-        // V stays a choice of its own: MilkDrop off, and remembered.
-        timed(&ctx, &mut app, 54.8, vec![egui::Event::PointerMoved(cover)]);
-        timed(&ctx, &mut app, 54.9, Vec::new());
-        timed(&ctx, &mut app, 55.0, pointer_click(cover, Primary));
-        timed(&ctx, &mut app, 55.1, Vec::new());
-        timed(&ctx, &mut app, 55.2, Vec::new());
-        assert!(app.immersive());
-        let key = |key| egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
-        timed(&ctx, &mut app, 55.3, vec![key(egui::Key::N)]);
-        assert!(app.immersive(), "N changes the preset and nothing else");
-        timed(&ctx, &mut app, 55.4, vec![key(egui::Key::V)]);
-        assert!(!app.immersive());
-        assert!(!app.milkdrop_behind_lyrics(), "V is the backdrop's own key");
         app.backend.shutdown();
     }
 
@@ -5581,11 +5489,11 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// A click on nothing in full screen lyrics is the backdrop's switch, and
-    /// nothing else that happens there touches it.
+    /// No click in full screen lyrics turns MilkDrop on: the backdrop stays
+    /// the album art however the empty space, a line or a control is clicked.
     #[cfg(feature = "milkdrop")]
     #[test]
-    fn only_a_click_on_nothing_switches_the_lyrics_backdrop() {
+    fn no_click_in_full_screen_lyrics_turns_milkdrop_on() {
         use egui::PointerButton::Primary;
         let (ctx, mut app) = accessible_app("lyrics-backdrop-click");
         app.backend.set_offline(true);
@@ -5617,11 +5525,11 @@ mod tests {
         };
         run(&ctx, &mut app, vec![egui::Event::PointerMoved(empty)]);
         run(&ctx, &mut app, pointer_click(empty, Primary));
-        assert!(app.milkdrop_behind_lyrics(), "a click turns it on");
-        assert!(app.settings.lyrics_milkdrop, "remembered as V is");
+        assert!(!app.milkdrop_behind_lyrics(), "a click turns nothing on");
+        assert!(!app.settings.lyrics_milkdrop, "and nothing is remembered");
         run(&ctx, &mut app, Vec::new());
         run(&ctx, &mut app, pointer_click(empty, Primary));
-        assert!(!app.milkdrop_behind_lyrics(), "and off");
+        assert!(!app.milkdrop_behind_lyrics(), "still off");
         run(&ctx, &mut app, Vec::new());
 
         // A drag is no click.

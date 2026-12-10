@@ -297,7 +297,9 @@ tokio = { version = "1", features = ["test-util"] }
 winresource = "0.1"
 
 [features]
-default = ["milkdrop", "soloist-native-audio"]
+# MilkDrop is opt-in: nothing in the app turns it on, and a default build
+# leaves libprojectM out, so it needs no vcpkg, cmake or C++ compiler.
+default = ["soloist-native-audio"]
 # Process-only Soloist audio: Mac EQ and visualizers, Windows visualizers.
 soloist-native-audio = ["dep:cc"]
 # Keep the existing maintainer preview command working.
@@ -305,8 +307,8 @@ soloist-preview = ["soloist-native-audio"]
 # Sample data and screenshot flags; never part of a release build.
 demo = []
 # MilkDrop, through libprojectM: a C++ library that CMake builds into the
-# binary at compile time, so building needs cmake, a C++ compiler, and
-# libclang. `--no-default-features` leaves it out.
+# binary at compile time, so building needs cmake, a C++ compiler, libclang,
+# and vcpkg. Not in the default build; enable it with `--features milkdrop`.
 milkdrop = ["dep:projectm-sys", "dep:winit", "dep:glutin", "dep:glutin-winit"]
 
 [profile.release]

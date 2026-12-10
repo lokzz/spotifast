@@ -827,7 +827,9 @@ pub struct App {
     #[cfg(feature = "milkdrop")]
     milkdrop_pane: Option<crate::milkdrop::pane::Stream>,
     /// What fills full screen lyrics: MilkDrop rather than the cover's art.
-    /// Follows `settings.lyrics_milkdrop`, or is on for a trip from a skin.
+    /// Never on by itself: nothing in the app turns MilkDrop on any more, so
+    /// this stays false; the field is kept for the code that used to follow
+    /// `settings.lyrics_milkdrop`.
     milkdrop_backdrop: bool,
     /// Full screen lyrics came from the mini player and go back to it.
     skin_return: bool,
@@ -1233,7 +1235,11 @@ fn link_recording(
 
 impl App {
     pub fn new(waker: &Waker, dirs: AppDirs, mut settings: Settings, options: AppOptions) -> Self {
-        let milkdrop_backdrop = settings.lyrics_milkdrop;
+        // MilkDrop is opt-in and nothing opens it: a settings file that still
+        // says it was open, or behind the lyrics, starts with it off.
+        settings.milkdrop_open = false;
+        settings.lyrics_milkdrop = false;
+        let milkdrop_backdrop = false;
         // The legacy password file has no endpoint of its own. Keep the old
         // settings beside it until migration binds that password in the store.
         settings.proxy_password_legacy |= dirs.proxy_secret_file().try_exists().unwrap_or(true);
@@ -5204,14 +5210,6 @@ impl App {
         self.settings.milkdrop_open && self.settings.winamp_window && self.winamp.skin.wmp.is_none()
     }
 
-    /// Puts the demo in full screen lyrics with MilkDrop behind them.
-    #[cfg(feature = "demo")]
-    pub fn demo_lyrics_milkdrop(&mut self, milkdrop: bool) {
-        self.milkdrop_backdrop = milkdrop;
-        self.lyrics_fullscreen = Some(false);
-        self.show_lyrics_panel = true;
-    }
-
     /// A first use has nothing to draw but the idle preset, which hardly
     /// answers the music; the packs are fetched in the background and the
     /// picture fills up on its own.
@@ -5261,6 +5259,7 @@ impl App {
     /// skin, whose panel has it; not on a trip to full screen from a skin,
     /// which took it along; and not while MilkDrop is behind the lyrics. One
     /// child draws at a time, and the window comes back when that ends.
+    #[cfg(any(test, feature = "milkdrop"))]
     fn plain_milkdrop_wanted(&self) -> bool {
         self.settings.milkdrop_open
             && !self.milkdrop_framed()
@@ -29002,6 +29001,42 @@ mod tests {
             "{:?}",
             app.actions
         );
+        app.backend.shutdown();
+    }
+
+    /// A settings file that still remembers MilkDrop open, or behind the
+    /// lyrics, opens with neither: nothing in the app turns it on any more.
+    #[test]
+    fn milkdrop_stays_off_whatever_the_settings_say() {
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-milkdrop-settings-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let settings = Settings {
+            milkdrop_open: true,
+            lyrics_milkdrop: true,
+            ..Settings::default()
+        };
+        let mut app = App::new(
+            &Waker::default(),
+            AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            settings,
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        assert!(!app.settings.milkdrop_open, "no window of its own");
+        assert!(!app.settings.lyrics_milkdrop, "no backdrop behind lyrics");
+        assert!(!app.milkdrop_backdrop);
+        assert!(!app.plain_milkdrop_wanted());
         app.backend.shutdown();
     }
 
