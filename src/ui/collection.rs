@@ -1185,6 +1185,7 @@ impl<'t> SongRowsView<'t, '_> {
             show_added_by: self.table.show_added_by,
             show_plays: self.table.show_plays,
             compact: false,
+            scale: 1.0,
             thin: self.thin,
             shift: drawn.shift,
             picked: self.picked.contains(&drawn.row),

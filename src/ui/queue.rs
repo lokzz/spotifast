@@ -65,9 +65,15 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         // Without `shrink_left`, wrapped chips can overlap the close button.
         let tab = app.queue_tab;
         let offer_save = tab == QueueTab::Queue && !app.queue_playlist_uris().is_empty();
+        let queue_label = gettext(app.locale, "Queue");
+        let recents_label = gettext(app.locale, "Recent");
+        let close_label = gettext(app.locale, "Close");
+        let rows = crate::settings::clamp_queue_scale(app.settings.queue_row_scale);
+        let playing = crate::settings::clamp_queue_scale(app.settings.queue_playing_scale);
         let mut picked = None;
         let mut close = false;
         let mut save = false;
+        let mut sizes = [None, None];
         egui::Sides::new().shrink_left().show(
             ui,
             |ui| {
@@ -76,8 +82,8 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
                     ui,
                     &palette,
                     &[
-                        (QueueTab::Queue, &gettext(app.locale, "Queue")),
-                        (QueueTab::Recents, &gettext(app.locale, "Recent")),
+                        (QueueTab::Queue, &queue_label),
+                        (QueueTab::Recents, &recents_label),
                     ],
                     tab,
                 );
@@ -89,12 +95,19 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
                     18.0,
                     palette.secondary,
                     palette.text,
-                    &gettext(app.locale, "Close"),
+                    &close_label,
                 )
                 .clicked();
                 save = save_button(ui, &palette, offer_save, app.locale);
+                sizes = size_control(ui, &palette, app.locale, rows, playing);
             },
         );
+        if let Some(scale) = sizes[0] {
+            app.actions.push(Action::SetQueueRowScale(scale));
+        }
+        if let Some(scale) = sizes[1] {
+            app.actions.push(Action::SetQueuePlayingScale(scale));
+        }
         if let Some(tab) = picked {
             app.actions.push(Action::SetQueueTab(tab));
         }
@@ -332,12 +345,96 @@ fn queue_drop(ui: &egui::Ui, rect: egui::Rect) -> Option<Arc<DragTrack>> {
     }
 }
 
+/// The queue's own size control: two steppers, one for its rows and one for
+/// the now-playing row. Returns the scales the person changed.
+fn size_control(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: Locale,
+    rows: f32,
+    playing: f32,
+) -> [Option<f32>; 2] {
+    let response = theme::icon_button(
+        ui,
+        Icon::Settings,
+        18.0,
+        palette.secondary,
+        palette.text,
+        &gettext(locale, "Queue size"),
+    );
+    let mut changed = [None, None];
+    fastframe_ui::Menu::new()
+        .id(egui::Id::unique("queue-size-menu"))
+        .close_on_click_outside(true)
+        .show(&response, |menu| {
+            let ui = menu.ui();
+            changed[0] = scale_stepper(ui, palette, locale, &gettext(locale, "Rows"), rows);
+            changed[1] = scale_stepper(
+                ui,
+                palette,
+                locale,
+                &gettext(locale, "Now playing"),
+                playing,
+            );
+        });
+    changed
+}
+
+/// One row of the size menu: label, then minus, the percentage, and plus.
+fn scale_stepper(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: Locale,
+    label: &str,
+    value: f32,
+) -> Option<f32> {
+    let mut next = value;
+    ui.horizontal(|ui| {
+        theme::text(ui, label, theme::semibold(13.0), palette.text);
+        ui.add_space(6.0);
+        if theme::icon_button(
+            ui,
+            Icon::Minus,
+            14.0,
+            palette.secondary,
+            palette.text,
+            &gettext(locale, "Smaller"),
+        )
+        .clicked()
+        {
+            next -= 0.1;
+        }
+        theme::text(
+            ui,
+            &format!("{:.0}%", next * 100.0),
+            theme::regular(13.0),
+            palette.secondary,
+        );
+        if theme::icon_button(
+            ui,
+            Icon::Plus,
+            14.0,
+            palette.secondary,
+            palette.text,
+            &gettext(locale, "Larger"),
+        )
+        .clicked()
+        {
+            next += 0.1;
+        }
+    });
+    let next = crate::settings::clamp_queue_scale(next);
+    (next != value).then_some(next)
+}
+
 /// Space below the now-playing row and below Playing next, before the next
 /// section's heading.
 const SECTION_GAP: f32 = 14.0;
 
 fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
     let palette = app.palette;
+    let row_scale = crate::settings::clamp_queue_scale(app.settings.queue_row_scale);
+    let playing_scale = crate::settings::clamp_queue_scale(app.settings.queue_playing_scale);
     // Neither the Web API nor librespot can reorder or insert into a live
     // remote queue, so without local playback active every drop just
     // appends, same as the "Add to queue" menu item.
@@ -425,6 +522,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
                 show_added_by: false,
                 show_plays: false,
                 compact,
+                scale: playing_scale,
                 thin: false,
                 shift: 0.0,
                 picked: false,
@@ -453,11 +551,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
         );
         return;
     }
-    let row_height = if compact {
-        theme::COMPACT_ROW_HEIGHT
-    } else {
-        theme::ROW_HEIGHT
-    };
+    let row_height = widgets::track_row_height(false, compact, row_scale);
     let queue_len = app.queue.get().map(|queue| queue.queue.len()).unwrap_or(0);
     // The user's own songs get their own section on top; the playing
     // context's rows follow under the usual heading. One numbering runs
@@ -524,7 +618,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
                 },
                 crate::motion::seconds(ui.ctx(), 0.12),
             );
-            queue_row(app, ui, index, compact, shift);
+            queue_row(app, ui, index, compact, row_scale, shift);
             ui.allocate_space(egui::vec2(width, gap));
         });
         if let Some(slot) = move_slot {
@@ -586,7 +680,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
         );
         ui.add_space(4.0);
         widgets::virtual_rows(ui, queue_len - queued_len, row_height, |ui, index| {
-            queue_row(app, ui, queued_len + index, compact, 0.0);
+            queue_row(app, ui, queued_len + index, compact, row_scale, 0.0);
         });
     }
 }
@@ -664,7 +758,8 @@ fn recents_contents(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(6.0);
     }
 
-    let row_height = theme::COMPACT_ROW_HEIGHT;
+    let row_scale = crate::settings::clamp_queue_scale(app.settings.queue_row_scale);
+    let row_height = widgets::track_row_height(false, true, row_scale);
     // Build PlayableItems on the fly; virtual_rows needs stable index.
     widgets::virtual_rows(ui, items.len(), row_height, |ui, index| {
         let entry = &items[index];
@@ -686,6 +781,7 @@ fn recents_contents(app: &mut App, ui: &mut egui::Ui) {
                 show_added_by: false,
                 show_plays: false,
                 compact: true,
+                scale: row_scale,
                 thin: false,
                 shift: 0.0,
                 picked: false,
@@ -727,7 +823,14 @@ fn recents_contents(app: &mut App, ui: &mut egui::Ui) {
 /// One row of the queue, numbered and indexed by its place in the whole
 /// queue, whichever section it sits in. `shift` parts rows around the slot
 /// a dragged row would land in, in the "Playing next" section only.
-fn queue_row(app: &mut App, ui: &mut egui::Ui, index: usize, compact: bool, shift: f32) {
+fn queue_row(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    index: usize,
+    compact: bool,
+    scale: f32,
+    shift: f32,
+) {
     let Some(item) = app
         .queue
         .get()
@@ -751,6 +854,7 @@ fn queue_row(app: &mut App, ui: &mut egui::Ui, index: usize, compact: bool, shif
             show_added_by: false,
             show_plays: false,
             compact,
+            scale,
             thin: false,
             shift,
             picked: false,

@@ -4930,6 +4930,7 @@ mod tests {
                                 show_added_by: false,
                                 show_plays: false,
                                 compact: false,
+                                scale: 1.0,
                                 thin: false,
                                 shift: 0.0,
                                 picked: false,
@@ -5038,6 +5039,7 @@ mod tests {
                                     show_added_by: false,
                                     show_plays: false,
                                     compact: false,
+                                    scale: 1.0,
                                     thin: false,
                                     shift: 0.0,
                                     picked: false,
@@ -5161,6 +5163,7 @@ mod tests {
                                 show_added_by: false,
                                 show_plays: false,
                                 compact: false,
+                                scale: 1.0,
                                 thin: false,
                                 shift: 0.0,
                                 picked: false,
@@ -6607,6 +6610,7 @@ mod tests {
                         show_added_by: false,
                         show_plays: false,
                         compact: false,
+                        scale: 1.0,
                         thin: true,
                         shift: 0.0,
                         picked: false,
@@ -11346,6 +11350,141 @@ mod tests {
             app.manual_queue,
             vec![uris[1].clone(), uris[2].clone(), uris[0].clone()],
             "moved, not duplicated"
+        );
+        app.backend.shutdown();
+    }
+
+    /// The two queue sizes are independent: the list follows its own
+    /// multiplier while the now-playing row follows its own.
+    #[test]
+    fn queue_rows_and_the_now_playing_row_scale_separately() {
+        let (ctx, mut app) = accessible_app("queue-row-scales");
+        app.show_queue_panel = true;
+        seed_queued_songs(&mut app);
+        app.settings.queue_row_scale = 1.25;
+        app.settings.queue_playing_scale = 0.8;
+        let playing = app
+            .now_playing_item()
+            .expect("a demo track is playing")
+            .name()
+            .to_string();
+        for _ in 0..3 {
+            frame_events(&ctx, &mut app, vec![]);
+        }
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let height = |name: &str| {
+            let prefix = format!("Play {name},");
+            // The same song can also appear on Home or the player bar; the
+            // queue panel is the right-most copy.
+            let bounds = tree
+                .nodes
+                .iter()
+                .filter(|(_, node)| {
+                    node.role() == egui::accesskit::Role::Button
+                        && node.label().is_some_and(|text| text.starts_with(&prefix))
+                })
+                .filter_map(|(_, node)| node.bounds())
+                .max_by(|a, b| a.x0.total_cmp(&b.x0))
+                .unwrap_or_else(|| panic!("missing row {name}"));
+            (bounds.y1 - bounds.y0) as f32
+        };
+        let playing_height = height(&playing);
+        let row_height = height("Queued 0");
+        assert!(
+            (playing_height - crate::theme::COMPACT_ROW_HEIGHT * 0.8).abs() < 0.6,
+            "the now-playing row takes its own 0.8 scale, not {playing_height}"
+        );
+        assert!(
+            (row_height - crate::theme::COMPACT_ROW_HEIGHT * 1.25).abs() < 0.6,
+            "queue rows take the 1.25 row scale, not {row_height}"
+        );
+        app.backend.shutdown();
+    }
+
+    /// Dragging a shelf's grip moves the shelf and saves the order without
+    /// opening the shelf's title.
+    #[test]
+    fn dragging_a_home_shelf_grip_saves_the_new_order() {
+        use crate::settings::HomeSection;
+        let (ctx, mut app) = accessible_app("home-shelf-drag");
+        app.open(Page::Home);
+        let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 1600.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            output
+                .platform_output
+                .accesskit_update
+                .expect("screen-reader tree")
+        };
+        for _ in 0..3 {
+            frame(&mut app, vec![]);
+        }
+        let tree = frame(&mut app, vec![]);
+        let mut grips: Vec<egui::Rect> = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.label() == Some("Reorder shelf"))
+            .filter_map(|(_, node)| node.bounds())
+            .map(|bounds| {
+                egui::Rect::from_min_max(
+                    egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                    egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+                )
+            })
+            .collect();
+        grips.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        assert!(grips.len() >= 3, "several shelves are on screen");
+        let from = grips[0].center();
+        let to = egui::pos2(grips[2].center().x, grips[2].top() + 2.0);
+        frame(
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(from),
+                egui::Event::PointerButton {
+                    pos: from,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        frame(
+            &mut app,
+            vec![egui::Event::PointerMoved(from + egui::vec2(0.0, 12.0))],
+        );
+        frame(&mut app, vec![egui::Event::PointerMoved(to)]);
+        frame(
+            &mut app,
+            vec![egui::Event::PointerButton {
+                pos: to,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        frame(&mut app, vec![]);
+        assert_eq!(
+            app.settings.home.sections()[..3],
+            [
+                HomeSection::TopMixes,
+                HomeSection::MadeForYou,
+                HomeSection::NewReleases,
+            ],
+            "the dragged shelf lands where the insertion line showed"
+        );
+        assert!(
+            matches!(app.page(), Page::Home),
+            "the grip is not a title click"
         );
         app.backend.shutdown();
     }

@@ -570,12 +570,45 @@ restart it. Add this field to hide both:
 
 Set either `visible` value to `true` to show that shelf again. Omitted
 preferences keep both shelves visible. **Your top mixes** comes from the same
-personalized read as Made for you, so `made_for_you` hides it too. Other Home
-sections keep their normal order and contents. This changes what is displayed; hidden shelves still
-refresh in the background.
+personalized read as Made for you, so `made_for_you` hides it too. This
+changes what is displayed; hidden shelves still refresh in the background.
+
+Dragging a shelf's grip on Home saves its order in `home.order`, a list of
+section names:
+
+```json
+"home": {
+  "order": [
+    "recently_played",
+    "new_releases",
+    "made_for_you",
+    "top_mixes",
+    "podcasts",
+    "top_artists",
+    "top_tracks",
+    "recommendations"
+  ]
+}
+```
+
+The names are `made_for_you`, `top_mixes`, `new_releases`, `recently_played`,
+`podcasts`, `top_artists`, `top_tracks` and `recommendations`. An omitted order
+keeps the order above, which is the order Home has always drawn. Unknown names
+in a hand-edited file are ignored, and sections missing from the list are
+appended in their usual order. Hidden shelves keep their place.
 
 **Recommended for you** is seeded with your top songs. Until Spotify has top
 songs for your account, which takes some listening, Home leaves the shelf out.
+
+## Queue row sizes
+
+The queue panel's heading has a size control with two steppers, **Rows** and
+**Now playing**. Each changes one multiplier from 0.8 to 1.6; 1.0 is the
+ordinary size. The control writes `queue_row_scale` and
+`queue_playing_scale` to `settings.json` as soon as either changes. The row
+multiplier applies to the queue's rows and its Recent list; the now-playing
+row follows its own, so it can stand out from the list. A value outside the
+range or not a number is read as 1.0.
 
 ## Custom themes
 

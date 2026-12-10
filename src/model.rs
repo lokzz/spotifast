@@ -1370,6 +1370,10 @@ pub enum Action {
     LoadMoreRecents,
     ReloadRecents,
     SetQueueTab(QueueTab),
+    /// The queue's row size multiplier, from its own size control.
+    SetQueueRowScale(f32),
+    /// The now-playing row's size multiplier.
+    SetQueuePlayingScale(f32),
     LoadMoreArtistAlbums(String),
     SetDiscographyFilter {
         artist_id: String,

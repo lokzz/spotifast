@@ -72,6 +72,20 @@ impl Default for HomeShelfSettings {
     }
 }
 
+/// How far the queue's rows and its now-playing row can be scaled.
+pub const QUEUE_ROW_SCALE_MIN: f32 = 0.8;
+pub const QUEUE_ROW_SCALE_MAX: f32 = 1.6;
+
+/// Keep a queue row scale inside the range the control offers, and treat a
+/// broken value in a hand-edited file as the default size.
+pub fn clamp_queue_scale(scale: f32) -> f32 {
+    if scale.is_finite() {
+        scale.clamp(QUEUE_ROW_SCALE_MIN, QUEUE_ROW_SCALE_MAX)
+    } else {
+        1.0
+    }
+}
+
 /// One of Home's shelves, in the order Home draws them. `HomeSettings::order`
 /// stores these names; it is the only place their arrangement lives, so
 /// reordering a shelf is a saved preference.
@@ -432,6 +446,10 @@ pub struct Settings {
     pub sidebar_width: f32,
     pub lyrics_width: f32,
     pub queue_width: f32,
+    /// The queue's row size, 1.0 at the ordinary height.
+    pub queue_row_scale: f32,
+    /// The now-playing row's own size, 1.0 at the ordinary height.
+    pub queue_playing_scale: f32,
     /// Use compact single-line rows without cover art in track lists.
     pub tracklist_compact: bool,
     /// Linux: middle-click a list to autoscroll it. Off by default, because
@@ -629,6 +647,8 @@ impl Default for Settings {
             sidebar_width: 250.0,
             lyrics_width: 360.0,
             queue_width: 360.0,
+            queue_row_scale: 1.0,
+            queue_playing_scale: 1.0,
             tracklist_compact: false,
             middle_click_autoscroll: false,
             search_history: Vec::new(),
@@ -1124,7 +1144,9 @@ impl ManualProxy {
 
 #[cfg(test)]
 mod tests {
-    use super::{HomeSection, Settings};
+    use super::{
+        HomeSection, QUEUE_ROW_SCALE_MAX, QUEUE_ROW_SCALE_MIN, Settings, clamp_queue_scale,
+    };
 
     #[test]
     fn new_profiles_follow_the_system_and_saved_choices_are_preserved() {
@@ -1429,6 +1451,33 @@ mod tests {
         assert!(encoded.contains("\"top_tracks\""));
         let restored: Settings = serde_json::from_str(&encoded).unwrap();
         assert_eq!(restored.home.sections(), settings.home.order);
+    }
+
+    #[test]
+    fn queue_scales_default_to_one_and_stay_in_range() {
+        let old: Settings = serde_json::from_str(r#"{"volume":12345}"#).unwrap();
+        assert_eq!(old.queue_row_scale, 1.0);
+        assert_eq!(old.queue_playing_scale, 1.0);
+
+        let edited: Settings =
+            serde_json::from_str(r#"{"queue_row_scale":9.0,"queue_playing_scale":0.1}"#).unwrap();
+        assert_eq!(
+            clamp_queue_scale(edited.queue_row_scale),
+            QUEUE_ROW_SCALE_MAX
+        );
+        assert_eq!(
+            clamp_queue_scale(edited.queue_playing_scale),
+            QUEUE_ROW_SCALE_MIN
+        );
+        assert_eq!(clamp_queue_scale(f32::NAN), 1.0);
+
+        let mut settings = Settings::default();
+        settings.queue_row_scale = 1.2;
+        settings.queue_playing_scale = 0.9;
+        let restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(restored.queue_row_scale, 1.2);
+        assert_eq!(restored.queue_playing_scale, 0.9);
     }
 
     /// Notepad and Windows PowerShell can save UTF-8 with a byte order mark.

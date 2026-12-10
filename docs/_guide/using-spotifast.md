@@ -69,6 +69,11 @@ Point at a horizontal shelf, such as Made for you or Recently played on
 Home, and hold `Shift` while turning the mouse wheel. The shelf moves while
 the surrounding page stays put. Release `Shift` to scroll the page normally.
 
+Drag the grip at the right of a Home shelf's heading to move that shelf
+above or below another one. A line marks where it will land, and the order is
+saved as soon as you drop it. Hidden shelves keep their place in the order,
+so turning one back on restores where it was.
+
 ## Podcasts on Home
 
 Since 0.10.0, Home has a **Your podcasts** shelf below Recently

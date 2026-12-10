@@ -14096,6 +14096,14 @@ impl App {
             Action::RetryWindow(page) => self.retry_window(page),
             Action::LoadMoreRecents => self.load_more_recents(),
             Action::ReloadRecents => self.reload_recents(),
+            Action::SetQueueRowScale(scale) => {
+                self.settings.queue_row_scale = crate::settings::clamp_queue_scale(scale);
+                self.mark_settings_dirty();
+            }
+            Action::SetQueuePlayingScale(scale) => {
+                self.settings.queue_playing_scale = crate::settings::clamp_queue_scale(scale);
+                self.mark_settings_dirty();
+            }
             Action::SetQueueTab(tab) => {
                 self.queue_tab = tab;
                 self.session_dirty = true;

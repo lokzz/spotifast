@@ -1518,6 +1518,9 @@ pub struct TrackRow<'a> {
     /// popular songs once the counts arrived.
     pub show_plays: bool,
     pub compact: bool,
+    /// Row size multiplier: 1.0 is the ordinary height, and the queue's size
+    /// control raises or lowers the height, cover, columns and text together.
+    pub scale: f32,
     /// One line for the name and the artists in a shorter row without the
     /// cover: the compact track list. `compact` stays the queue's narrow row.
     pub thin: bool,
@@ -1592,40 +1595,54 @@ fn plays_fit(width: f32) -> bool {
     width > 560.0
 }
 
+/// The height a song row takes. Virtual lists must use the same value the
+/// row draws at, so they ask for it here rather than keep a second copy.
+pub fn track_row_height(thin: bool, compact: bool, scale: f32) -> f32 {
+    let base = if thin {
+        theme::THIN_ROW_HEIGHT
+    } else if compact {
+        theme::COMPACT_ROW_HEIGHT
+    } else {
+        theme::ROW_HEIGHT
+    };
+    base * scale
+}
+
 fn columns(width: f32, row: &TrackRow<'_>) -> Columns {
+    let scale = row.scale;
     let extra_wide = width > 920.0;
     let wide = width > 760.0;
     let medium = width > 560.0;
     Columns {
-        number: if row.compact { 0.0 } else { 44.0 },
+        number: if row.compact { 0.0 } else { 44.0 * scale },
         cover: if row.show_cover {
-            if row.compact { 44.0 } else { 52.0 }
+            (if row.compact { 44.0 } else { 52.0 }) * scale
         } else {
             0.0
         },
         album: if row.show_album && medium {
-            (width * 0.28).clamp(140.0, 360.0)
+            (width * 0.28).clamp(140.0, 360.0) * scale
         } else {
             0.0
         },
         added_by: if row.show_added_by && extra_wide {
-            130.0
+            130.0 * scale
         } else {
             0.0
         },
         added: if row.added_at.is_some() && wide {
-            120.0
+            120.0 * scale
         } else {
             0.0
         },
         plays: if row.show_plays && !row.compact && plays_fit(width) {
-            PLAYS_WIDTH
+            PLAYS_WIDTH * scale
         } else {
             0.0
         },
-        heart: if row.compact { 0.0 } else { 36.0 },
-        duration: if row.compact { 44.0 } else { 56.0 },
-        more: if row.compact { 0.0 } else { 36.0 },
+        heart: if row.compact { 0.0 } else { 36.0 * scale },
+        duration: (if row.compact { 44.0 } else { 56.0 }) * scale,
+        more: if row.compact { 0.0 } else { 36.0 * scale },
     }
 }
 
@@ -1723,13 +1740,7 @@ fn track_row_contents(
     ids: &mut ScopeIds,
 ) -> (egui::Response, Option<RowPick>) {
     let palette = app.palette;
-    let row_height = if row.thin {
-        theme::THIN_ROW_HEIGHT
-    } else if row.compact {
-        theme::COMPACT_ROW_HEIGHT
-    } else {
-        theme::ROW_HEIGHT
-    };
+    let row_height = track_row_height(row.thin, row.compact, row.scale);
     let width = ui.available_width();
     // As `allocate_exact_size` in the scope: the parent's one id for the
     // space, the scope's first for the row.
@@ -2028,18 +2039,19 @@ pub(crate) fn number_cell(
     spinner: Option<egui::Id>,
 ) {
     let palette = app.palette;
+    let scale = row.scale;
     if look.pending {
         let mut child = cell_child(ui, cell, spinner);
-        theme::spinner(&mut child, 16.0, palette.accent);
+        theme::spinner(&mut child, 16.0 * scale, palette.accent);
     } else if look.hovered && !look.unavailable {
         let icon = if look.playing {
             Icon::PauseFilled
         } else {
             Icon::PlayFilled
         };
-        theme::paint_icon(ui, icon, cell, 14.0, palette.text);
+        theme::paint_icon(ui, icon, cell, 14.0 * scale, palette.text);
     } else if look.playing {
-        theme::paint_icon(ui, Icon::AudioLines, cell, 16.0, palette.accent);
+        theme::paint_icon(ui, Icon::AudioLines, cell, 16.0 * scale, palette.accent);
     } else {
         let color = if look.is_current {
             palette.accent
@@ -2051,7 +2063,7 @@ pub(crate) fn number_cell(
             cell.center(),
             egui::Align2::CENTER_CENTER,
             label,
-            theme::regular(14.0),
+            theme::regular(14.0 * scale),
             color,
         );
     }
@@ -2073,7 +2085,8 @@ pub(crate) fn cover_cell(
     spinner: Option<egui::Id>,
 ) {
     let palette = app.palette;
-    let size = if row.compact { 36.0 } else { COVER_SIZE };
+    let scale = row.scale;
+    let size = (if row.compact { 36.0 } else { COVER_SIZE }) * scale;
     let cover_rect = Rect::from_center_size(
         pos2(cell.left() + size / 2.0 + 2.0, cell.center().y),
         Vec2::splat(size),
@@ -2083,7 +2096,7 @@ pub(crate) fn cover_cell(
         &palette,
         app.item_image(row.item, app.art_px(size)).as_deref(),
         cover_rect,
-        4.0,
+        4.0 * scale,
         if row.item.is_track() {
             Icon::Music
         } else {
@@ -2103,7 +2116,7 @@ pub(crate) fn cover_cell(
         if look.pending {
             scrim(140);
             let mut child = cell_child(ui, cover_rect, spinner);
-            theme::spinner(&mut child, 16.0, Color32::WHITE);
+            theme::spinner(&mut child, 16.0 * scale, Color32::WHITE);
         } else if look.hovered && !look.unavailable {
             scrim(140);
             let icon = if look.playing {
@@ -2111,25 +2124,31 @@ pub(crate) fn cover_cell(
             } else {
                 Icon::PlayFilled
             };
-            theme::paint_icon(ui, icon, cover_rect, 16.0, Color32::WHITE);
+            theme::paint_icon(ui, icon, cover_rect, 16.0 * scale, Color32::WHITE);
         } else if look.playing {
             scrim(110);
-            theme::paint_icon(ui, Icon::AudioLines, cover_rect, 16.0, palette.accent);
+            theme::paint_icon(
+                ui,
+                Icon::AudioLines,
+                cover_rect,
+                16.0 * scale,
+                palette.accent,
+            );
         }
     }
 }
 
 /// The date a song was added, after its artists, where the list has no
 /// column for it.
-fn inline_added(line: &mut Line<'_>, palette: &Palette, locale: Locale, added: &str) {
+fn inline_added(line: &mut Line<'_>, palette: &Palette, locale: Locale, added: &str, scale: f32) {
     line.text(
         "•",
-        theme::regular(12.0),
+        theme::regular(12.0 * scale),
         palette.secondary.gamma_multiply(0.6),
     );
     let now = jiff::Timestamp::now();
     let label = util::format_relative_date(locale, added, now);
-    line.text(&label, theme::regular(12.0), palette.secondary);
+    line.text(&label, theme::regular(12.0 * scale), palette.secondary);
     if util::is_relative_date(added, now) {
         line.ui()
             .ctx()
@@ -2153,6 +2172,7 @@ pub(crate) fn title_cell(
 ) {
     let palette = app.palette;
     let locale = app.locale;
+    let scale = row.scale;
     let row_height = title_rect.height();
     let title_color = if look.unavailable {
         palette.dim
@@ -2173,7 +2193,7 @@ pub(crate) fn title_cell(
     ui.set_clip_rect(title_rect.intersect(clip));
     if row.thin {
         let mut line = Line::new(ui, id, title_rect, 6.0);
-        line.text(row.item.name(), theme::medium(14.0), title_color);
+        line.text(row.item.name(), theme::medium(14.0 * scale), title_color);
         match row.item {
             PlayableItem::Track(track) => {
                 if track.explicit {
@@ -2181,18 +2201,18 @@ pub(crate) fn title_cell(
                 }
                 line.text(
                     "•",
-                    theme::regular(12.0),
+                    theme::regular(12.0 * scale),
                     palette.secondary.gamma_multiply(0.6),
                 );
                 artist_links(
                     &mut line,
                     app,
                     &track.artists,
-                    theme::regular(13.0),
+                    theme::regular(13.0 * scale),
                     subtitle_color,
                 );
                 if let Some(added) = added {
-                    inline_added(&mut line, &palette, locale, added);
+                    inline_added(&mut line, &palette, locale, added, scale);
                 }
             }
             PlayableItem::Episode(episode) => {
@@ -2204,11 +2224,12 @@ pub(crate) fn title_cell(
                 if !subtitle.is_empty() {
                     line.text(
                         "•",
-                        theme::regular(12.0),
+                        theme::regular(12.0 * scale),
                         palette.secondary.gamma_multiply(0.6),
                     );
                     let show_id = episode.show.as_ref().map(|show| show.id.clone());
-                    let response = line.link(&subtitle, theme::regular(13.0), subtitle_color);
+                    let response =
+                        line.link(&subtitle, theme::regular(13.0 * scale), subtitle_color);
                     if response.clicked()
                         && let Some(id) = show_id
                     {
@@ -2216,7 +2237,7 @@ pub(crate) fn title_cell(
                     }
                 }
                 if let Some(added) = added {
-                    inline_added(&mut line, &palette, locale, added);
+                    inline_added(&mut line, &palette, locale, added, scale);
                 }
             }
         }
@@ -2224,13 +2245,13 @@ pub(crate) fn title_cell(
         // A column, top down from `title_rect`'s top and its padding, of two
         // `ui.horizontal` lines one point apart, each at least 16 points tall.
         let width = title_rect.width();
-        let vertical_pad = ((row_height - 37.0) / 2.0).max(4.0);
+        let vertical_pad = ((row_height - 37.0 * scale) / 2.0).max(4.0 * scale);
         let line_rect = |top: f32| {
             let column = Rect::from_min_max(
                 pos2(title_rect.left(), top),
                 pos2(title_rect.right(), title_rect.bottom().max(top)),
             );
-            let size = vec2(column.round_ui().width(), 16.0);
+            let size = vec2(column.round_ui().width(), 16.0 * scale);
             let frame = egui::Align2::LEFT_TOP
                 .align_size_within_rect(size, column)
                 .round_ui();
@@ -2241,8 +2262,8 @@ pub(crate) fn title_cell(
         let top = title_rect.top() + vertical_pad.round_ui();
         let mut line = Line::new(ui, id.with(0), line_rect(top), 6.0);
         line.set_max_width(width);
-        line.text(row.item.name(), theme::medium(14.5), title_color);
-        let top = line.bottom() + 1.0;
+        line.text(row.item.name(), theme::medium(14.5 * scale), title_color);
+        let top = line.bottom() + scale;
         let mut line = Line::new(ui, id.with(1), line_rect(top), 6.0);
         line.set_max_width(width);
         match row.item {
@@ -2254,11 +2275,11 @@ pub(crate) fn title_cell(
                     &mut line,
                     app,
                     &track.artists,
-                    theme::regular(12.5),
+                    theme::regular(12.5 * scale),
                     subtitle_color,
                 );
                 if let Some(added) = added {
-                    inline_added(&mut line, &palette, locale, added);
+                    inline_added(&mut line, &palette, locale, added, scale);
                 }
             }
             PlayableItem::Episode(episode) => {
@@ -2268,14 +2289,14 @@ pub(crate) fn title_cell(
                     .map(|show| show.name.clone())
                     .unwrap_or_default();
                 let show_id = episode.show.as_ref().map(|show| show.id.clone());
-                let response = line.link(&subtitle, theme::regular(12.5), subtitle_color);
+                let response = line.link(&subtitle, theme::regular(12.5 * scale), subtitle_color);
                 if response.clicked()
                     && let Some(id) = show_id
                 {
                     app.actions.push(Action::Open(Page::Show(id)));
                 }
                 if let Some(added) = added {
-                    inline_added(&mut line, &palette, locale, added);
+                    inline_added(&mut line, &palette, locale, added, scale);
                 }
             }
         }
@@ -2314,7 +2335,11 @@ fn album_link(ui: &mut impl Flow, app: &mut App, row: &TrackRow<'_>, look: &RowL
     } else {
         palette.secondary
     };
-    let response = ui.link(&album.name, theme::regular(13.0), subtitle_color);
+    let response = ui.link(
+        &album.name,
+        theme::regular(13.0 * row.scale),
+        subtitle_color,
+    );
     if response.clicked() && !album.id.is_empty() {
         app.actions
             .push(Action::Open(Page::Album(album.id.clone())));
@@ -2331,7 +2356,7 @@ pub(crate) fn added_by_cell(ui: &Ui, palette: &Palette, row: &TrackRow<'_>, cell
             cell.right(),
             cell.center().y,
             adder,
-            theme::regular(13.0),
+            theme::regular(13.0 * row.scale),
             palette.secondary,
         );
     }
@@ -2351,7 +2376,7 @@ pub(crate) fn added_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
             pos2(cell.left(), cell.center().y),
             egui::Align2::LEFT_CENTER,
             &label,
-            theme::regular(13.0),
+            theme::regular(13.0 * row.scale),
             app.palette.secondary,
         );
         // Relative labels cross a boundary while the table is idle, so
@@ -2370,7 +2395,7 @@ pub(crate) fn plays_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
             pos2(cell.left(), cell.center().y),
             egui::Align2::LEFT_CENTER,
             util::format_count(*plays),
-            theme::regular(13.0),
+            theme::regular(13.0 * row.scale),
             app.palette.secondary,
         );
     }
@@ -2394,7 +2419,15 @@ pub(crate) fn heart_cell(
     let hidden = heart_hidden(ui, look, saved, id);
     let (icon, color, hover, tooltip) = heart_look(app, saved);
     if theme::icon_button_in_cell(
-        ui, id, heart_rect, icon, 16.0, color, hover, hidden, &tooltip,
+        ui,
+        id,
+        heart_rect,
+        icon,
+        16.0 * row.scale,
+        color,
+        hover,
+        hidden,
+        &tooltip,
     )
     .clicked()
     {
@@ -2420,7 +2453,19 @@ pub(crate) fn heart_button_at(
     let saved = app.is_saved(row.item.uri());
     let hidden = heart_hidden(ui, look, saved, id);
     let (icon, color, hover, tooltip) = heart_look(app, saved);
-    if theme::icon_button_at(ui, id, rect, icon, 16.0, color, hover, hidden, &tooltip).clicked() {
+    if theme::icon_button_at(
+        ui,
+        id,
+        rect,
+        icon,
+        16.0 * row.scale,
+        color,
+        hover,
+        hidden,
+        &tooltip,
+    )
+    .clicked()
+    {
         app.actions
             .push(Action::ToggleSaved(row.item.uri().to_string()));
     }
@@ -2481,7 +2526,7 @@ pub(crate) fn duration_cell(ui: &Ui, palette: &Palette, row: &TrackRow<'_>, cell
         pos2(cell.right() - 6.0, cell.center().y),
         egui::Align2::RIGHT_CENTER,
         util::format_duration_ms(row.item.duration_ms()),
-        theme::regular(13.0),
+        theme::regular(13.0 * row.scale),
         palette.secondary,
     );
 }
@@ -2505,7 +2550,7 @@ pub(crate) fn more_cell(
         id,
         more_rect,
         Icon::Ellipsis,
-        18.0,
+        18.0 * row.scale,
         palette.secondary,
         palette.text,
         hidden,
@@ -2532,7 +2577,7 @@ pub(crate) fn more_button_at(
         id,
         rect,
         Icon::Ellipsis,
-        18.0,
+        18.0 * row.scale,
         palette.secondary,
         palette.text,
         hidden,
@@ -4767,6 +4812,7 @@ mod tests {
                                     show_added_by: false,
                                     show_plays: false,
                                     compact: false,
+                                    scale: 1.0,
                                     thin: false,
                                     shift: 0.0,
                                     picked,
@@ -4826,6 +4872,81 @@ mod tests {
                 assert_eq!(rect.height(), theme::ROW_HEIGHT);
                 assert!(app.actions.is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn a_song_row_scales_its_height_cover_and_columns_together() {
+        let item = song("spotify:track:scaled");
+        let context = RowContext::Queue;
+        let row = |scale: f32, compact: bool| TrackRow {
+            index: 0,
+            number: Some(1),
+            item: &item,
+            context: &context,
+            show_cover: true,
+            show_album: false,
+            added_at: None,
+            added_by: None,
+            show_added_by: false,
+            show_plays: false,
+            compact,
+            scale,
+            thin: false,
+            shift: 0.0,
+            picked: false,
+            picked_songs: &[],
+            picked_positions: &[],
+            position: None,
+        };
+
+        // 1.0 is exactly today's geometry.
+        let plain = columns(760.0, &row(1.0, false));
+        assert_eq!(plain.number, 44.0);
+        assert_eq!(plain.cover, 52.0);
+        assert_eq!(plain.duration, 56.0);
+        assert_eq!(plain.heart, 36.0);
+        assert_eq!(plain.more, 36.0);
+        assert_eq!(
+            track_row_height(false, false, 1.0),
+            theme::ROW_HEIGHT,
+            "the ordinary row keeps its height"
+        );
+
+        // Every step follows the same multiplier.
+        let large = columns(760.0, &row(1.25, false));
+        assert_eq!(large.number, 55.0);
+        assert_eq!(large.cover, 65.0);
+        assert_eq!(large.duration, 70.0);
+        assert_eq!(
+            track_row_height(false, true, 1.25),
+            theme::COMPACT_ROW_HEIGHT * 1.25
+        );
+        assert_eq!(track_row_height(false, false, 0.8), theme::ROW_HEIGHT * 0.8);
+
+        // What a virtual list reserves is what the row actually draws.
+        let mut app = test_app();
+        app.backend.shutdown();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        for scale in [1.0, 1.25, 0.8] {
+            let mut drawn = Rect::NOTHING;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(760.0, 520.0))),
+                    events: vec![egui::Event::PointerGone],
+                    ..Default::default()
+                },
+                |ui| {
+                    let (response, _) = track_row_response(ui, &mut app, row(scale, false));
+                    drawn = response.rect;
+                },
+            );
+            output.textures_delta.clear();
+            assert!(
+                (drawn.height() - track_row_height(false, false, scale)).abs() < 0.05,
+                "the row draws at the virtualized height at {scale}"
+            );
         }
     }
 

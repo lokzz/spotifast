@@ -63,6 +63,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                                     show_added_by: false,
                                     show_plays,
                                     compact: false,
+                                    scale: 1.0,
                                     thin: app.settings.tracklist_compact,
                                     shift: 0.0,
                                     picked: false,
