@@ -13,6 +13,7 @@ pub(super) const fn platform_shortcut<'a>(ctrl: &'a str, cmd: &'a str) -> &'a st
 }
 
 pub(super) const SIDEBAR_SHORTCUT: &str = platform_shortcut("Ctrl+B", "Cmd+B");
+pub(super) const QUICK_SEARCH_SHORTCUT: &str = platform_shortcut("Ctrl+K", "Cmd+K");
 pub(super) const QUIT_SHORTCUT: &str = platform_shortcut("Ctrl+Q", "Cmd+Q");
 pub(super) const WINAMP_SHORTCUT: &str = platform_shortcut("Ctrl+M", "Cmd+Shift+M");
 
@@ -34,6 +35,23 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // A focused song row still takes Ctrl+arrow and plain shortcuts to
     // control playback; a text field uses those keys for typing and moving
     // its caret.
+    if app.quick_search.open {
+        // The palette owns arrow, Enter, Escape and typing while it is up.
+        // The window's own keys still work above it.
+        ctx.input_mut(|input| {
+            for (key, action) in [(Key::Q, Action::Quit), (Key::W, Action::CloseWindow)] {
+                if input.consume_key(Modifiers::COMMAND, key) {
+                    app.actions.push(action);
+                }
+            }
+        });
+        return;
+    }
+    ctx.input_mut(|input| {
+        if input.consume_key(Modifiers::COMMAND, Key::K) {
+            app.actions.push(Action::OpenQuickSearch);
+        }
+    });
     let editing_text = ctx.text_edit_focused();
     let songs_picked = app.picked_rows(app.page()).is_some();
     let mut actions = Vec::new();
@@ -325,6 +343,7 @@ pub fn shortcuts(locale: Locale) -> Vec<(Cow<'static, str>, Cow<'static, str>)> 
             },
             gettext(locale, "Search"),
         ),
+        (keys(QUICK_SEARCH_SHORTCUT), gettext(locale, "Quick search")),
         (
             keys(SIDEBAR_SHORTCUT),
             gettext(locale, "Show or hide the sidebar"),

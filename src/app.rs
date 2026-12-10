@@ -670,6 +670,8 @@ pub struct App {
     pub recents_generation: u64,
     pub queue_tab: QueueTab,
     pub search: SearchState,
+    /// The Ctrl/Cmd+K palette over the current page.
+    pub quick_search: crate::quick_search::State,
     /// Ctrl/Cmd+F asked a playlist or Liked Songs page to focus its filter on
     /// the next draw. The page consumes it before laying the field out.
     pub(crate) collection_filter_focus: bool,
@@ -1529,6 +1531,7 @@ impl App {
                 .and_then(QueueTab::decode)
                 .unwrap_or_default(),
             search: SearchState::default(),
+            quick_search: crate::quick_search::State::default(),
             collection_filter_focus: false,
             playlist_pages: HashMap::new(),
             playlist_cache_write_in_flight: false,
@@ -10594,6 +10597,19 @@ impl App {
         }
     }
 
+    fn open_quick_search(&mut self, ctx: &egui::Context) {
+        let focus = ctx.memory(|memory| memory.focused());
+        self.quick_search.open(Instant::now(), focus);
+    }
+
+    fn close_quick_search(&mut self, ctx: &egui::Context) {
+        let focus = self.quick_search.focus_before;
+        self.quick_search.close(Instant::now());
+        if let Some(focus) = focus {
+            ctx.memory_mut(|memory| memory.request_focus(focus));
+        }
+    }
+
     pub fn open(&mut self, page: Page) {
         self.collection_filter_focus = false;
         self.pending_link = None;
@@ -14102,6 +14118,8 @@ impl App {
             Action::SetSearchFilter(filter) => self.search.filter = filter,
             Action::SetTopPeriod(period) => self.set_top_period(period),
             Action::FocusSearch => self.focus_search(),
+            Action::OpenQuickSearch => self.open_quick_search(ctx),
+            Action::CloseQuickSearch => self.close_quick_search(ctx),
             Action::FocusFilterOrSearch => {
                 if self.page_has_track_filter() {
                     self.collection_filter_focus = true;

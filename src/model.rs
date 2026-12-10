@@ -1362,6 +1362,9 @@ pub enum Action {
     SetSearchFilter(SearchFilter),
     SetTopPeriod(TopPeriod),
     FocusSearch,
+    /// Ctrl/Cmd+K: open the quick search palette over the page.
+    OpenQuickSearch,
+    CloseQuickSearch,
     /// Ctrl/Cmd+F: filter the page when it has a track filter, otherwise
     /// focus the search field as [`Action::FocusSearch`] does.
     FocusFilterOrSearch,
