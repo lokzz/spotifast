@@ -654,12 +654,15 @@ pub(crate) fn run() -> eframe::Result<()> {
         let locale = lease.peek(|app| app.locale);
         #[cfg(feature = "demo")]
         let options = {
-            let options = native_options(
+            let mut options = native_options(
                 shot.is_some() && mini.is_none() && demo_inner.is_none(),
                 mini,
                 demo_inner,
                 geometry,
             );
+            if shot.is_some() {
+                options.viewport = shot_viewport(options.viewport);
+            }
             if demo {
                 demo_native_options(options, demo_storage.clone())
             } else {
@@ -984,6 +987,19 @@ fn profile_options(
         options.persistence_path = window_file;
     }
     options
+}
+
+/// A capture window never takes the user's focus or a taskbar slot: it is a
+/// throwaway process that paints one frame and closes, and activating it would
+/// pop it over whatever the user is doing for the whole `--demo-shot-delay`.
+/// Windows honours both. `with_active(false)` is ignored on X11 and Wayland,
+/// and `with_visible(false)` is unsupported there too, so this is a Windows
+/// fix. `with_visible(false)` was tried here and does not keep the window
+/// hidden either: eframe calls `set_visible(true)` after the first painted
+/// frame, so it is visible again within half a second. It is not kept.
+#[cfg(any(test, feature = "demo"))]
+fn shot_viewport(viewport: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    viewport.with_active(false).with_taskbar(false)
 }
 
 #[cfg(any(test, feature = "demo"))]
@@ -1333,6 +1349,22 @@ mod native_window_tests {
     fn only_windows_removes_the_native_frame() {
         assert!(!main_window_decorated(true));
         assert!(main_window_decorated(false));
+    }
+
+    /// A capture never takes focus or a taskbar slot; the normal and mini
+    /// windows keep both.
+    #[test]
+    fn a_shot_window_neither_activates_nor_shows_in_the_taskbar() {
+        let shot = shot_viewport(
+            native_options(false, None, Some([1100.0, 800.0]), Geometry::default()).viewport,
+        );
+        assert_eq!(shot.active, Some(false));
+        assert_eq!(shot.taskbar, Some(false));
+        assert_eq!(shot.inner_size, Some(egui::vec2(1100.0, 800.0)));
+
+        let main = native_options(false, None, None, Geometry::default());
+        assert_ne!(main.viewport.active, Some(false));
+        assert_ne!(main.viewport.taskbar, Some(false));
     }
 }
 
