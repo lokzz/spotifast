@@ -23,6 +23,18 @@ The work here is splitting those seams — actions, state, runtime work, and
 per-view drawing — into pieces with honest boundaries, without changing what
 the app does.
 
+## Look
+
+The interface draws in [JetBrains Mono](https://www.jetbrains.com/lp/mono/) at
+its Regular, Medium, SemiBold and Bold static faces, bundled in `assets/fonts/`
+under the OFL (see `assets/fonts/JetBrainsMono-LICENSE.txt`). The monochrome
+Noto Emoji and Noto Sans Bamum faces follow it everywhere, and the desktop's
+installed faces come after them for scripts it does not draw. The static
+faces are what egui picks by name; the variable font's weight axis is not
+used. `src/theme.rs` keeps fastframe-fonts' Inter family keys and fills them
+with JetBrains Mono's bytes, so every `theme::regular`, `medium`, `semibold`
+and `bold` call draws the new face unchanged.
+
 ## Ground rules kept from upstream
 
 See `AGENTS.md` and `CONTRIBUTING.md`. In short: views emit `Action`s and never

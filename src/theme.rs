@@ -1,6 +1,7 @@
 //! Shared palette, typography, icons, and base widgets.
 //!
-//! Inter provides real font weights, and Lucide provides a consistent icon set.
+//! JetBrains Mono provides the four interface weights, and Lucide provides a
+//! consistent icon set.
 //! All colors use [`Palette`] so light, dark, and album-art-tinted themes stay
 //! consistent.
 
@@ -450,10 +451,10 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
     style.url_in_tooltip = false;
 }
 
-/// Inter at its four weights with the monochrome emoji face right behind it
-/// (so every emoji wears the same style, ahead of egui's own pair) and a
-/// Bamum face after that, then the installed faces for the scripts Inter
-/// lacks, drawn the way the desktop renders text.
+/// JetBrains Mono at its four interface weights with the monochrome emoji
+/// face right behind it (so every emoji wears the same style, ahead of egui's
+/// own pair) and a Bamum face after that, then the installed faces for the
+/// scripts JetBrains Mono lacks, drawn the way the desktop renders text.
 fn install_fonts(ctx: &egui::Context) {
     let emoji = egui::FontData::from_static(include_bytes!("../assets/fonts/NotoEmoji.ttf"));
     // Noto Sans Bamum, so U+16910 and the rest of the Bamum script draw
@@ -463,15 +464,49 @@ fn install_fonts(ctx: &egui::Context) {
     // assets/fonts/NotoSansBamum-LICENSE.txt).
     let bamum = egui::FontData::from_static(include_bytes!("../assets/fonts/NotoSansBamum.ttf"));
     // fastframe after eef4014 draws the platform's face by default;
-    // Spotifast keeps Inter.
+    // Spotifast asks for Inter only to have its four named families built,
+    // then puts JetBrains Mono's static faces in their place below.
     let mut fonts = fastframe_fonts::FontSetup::default()
         .primary(fastframe_fonts::Primary::Inter)
         .companion("noto_emoji", std::sync::Arc::new(emoji))
         .companion("noto_bamum", std::sync::Arc::new(bamum))
         .definitions();
+    for (weight, bytes) in JETBRAINS_MONO {
+        fonts.font_data.insert(
+            weight.name().to_owned(),
+            std::sync::Arc::new(egui::FontData::from_static(bytes)),
+        );
+    }
     text_rendering().apply_to(&mut fonts);
     ctx.set_fonts(fonts);
 }
+
+/// JetBrains Mono at the four weights `theme::regular`, `medium`, `semibold`
+/// and `bold` ask for, in the family keys fastframe-fonts gives Inter.
+///
+/// The static faces, not the variable font: egui and fastframe pick a face by
+/// name, never by a `wght` axis. Source:
+/// https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304,
+/// `JetBrainsMono-2.304.zip`, `fonts/ttf/` (OFL 1.1, see
+/// assets/fonts/JetBrainsMono-LICENSE.txt).
+const JETBRAINS_MONO: [(fastframe_fonts::Weight, &[u8]); 4] = [
+    (
+        fastframe_fonts::Weight::Regular,
+        include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
+    ),
+    (
+        fastframe_fonts::Weight::Medium,
+        include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
+    ),
+    (
+        fastframe_fonts::Weight::SemiBold,
+        include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf"),
+    ),
+    (
+        fastframe_fonts::Weight::Bold,
+        include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
+    ),
+];
 
 fastframe_icons::icons! {
     /// Every icon the interface draws. The shared Lucide icons come from
@@ -1599,10 +1634,28 @@ pub(crate) mod tests {
         output.textures_delta.clear();
     }
 
-    /// The monochrome emoji face and the Bamum face come right after Inter at
-    /// every weight and in the monospace family, ahead of egui's own emoji pair.
+    /// The interface faces are JetBrains Mono's static files, not the Inter
+    /// bytes fastframe-fonts brought in to build the four named families.
     #[test]
-    fn the_emoji_and_bamum_faces_follow_inter_everywhere() {
+    fn the_interface_face_is_jetbrains_mono_at_every_weight() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        let fonts = ctx.fonts(|fonts| fonts.definitions().clone());
+        for (weight, bytes) in JETBRAINS_MONO {
+            let data = &fonts.font_data[weight.name()];
+            let blob: &dyn AsRef<[u8]> = &*data.font;
+            assert_eq!(blob.as_ref(), bytes, "{weight:?}");
+        }
+    }
+
+    /// The monochrome emoji face and the Bamum face come right after the
+    /// interface face at every weight and in the monospace family, ahead of
+    /// egui's own emoji pair.
+    #[test]
+    fn the_emoji_and_bamum_faces_follow_the_interface_face_everywhere() {
         let ctx = egui::Context::default();
         install(&ctx);
         ctx.run_ui(egui::RawInput::default(), |_| {})

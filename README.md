@@ -202,8 +202,10 @@ local playback first, then select the speaker in the device picker.
 ## Acknowledgements
 
 Spotifast uses [librespot](https://github.com/librespot-org/librespot),
-[egui](https://www.egui.rs), [fastframe](https://fastframe.dev), the [Inter](https://rsms.me/inter/)
-typeface (OFL), and [Lucide](https://lucide.dev) icons (ISC).
+[egui](https://www.egui.rs), [fastframe](https://fastframe.dev), the
+[JetBrains Mono](https://www.jetbrains.com/lp/mono/) and
+[Inter](https://rsms.me/inter/) typefaces (OFL), and
+[Lucide](https://lucide.dev) icons (ISC).
 
 Spotifast is an independent project and is not affiliated with Spotify.
 Spotify is a trademark of Spotify AB.
