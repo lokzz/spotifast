@@ -3019,10 +3019,16 @@ pub fn linked_shelf(
 
 fn shelf_cards(ui: &mut Ui, id: &str, add_contents: impl FnOnce(&mut Ui)) {
     ui.add_space(4.0);
+    // The floating scroll bar sits over the shelf's bottom edge. Three
+    // points of content margin keep it below the last row's text instead
+    // of across its descenders.
     crate::autoscroll::show(
         ui,
         id,
-        egui::ScrollArea::horizontal(),
+        egui::ScrollArea::horizontal().content_margin(egui::Margin {
+            bottom: 3,
+            ..egui::Margin::ZERO
+        }),
         egui::Vec2b::new(true, false),
         |ui| {
             ui.horizontal(|ui| {
