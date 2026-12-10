@@ -1787,6 +1787,18 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     }
                 }
             }
+            // A playlist and owner longer than a narrow Library row holds,
+            // so a capture shows where a row's two lines end.
+            "long-library-name" => {
+                if let Some(playlists) = app.library.playlists.get_mut()
+                    && let Some(playlist) = playlists.first_mut()
+                {
+                    playlist.name =
+                        "Your Top Songs 2026: The Complete Collection, Deluxe Edition".into();
+                    playlist.owner.display_name =
+                        Some("Carmine and the Long Name Collective".into());
+                }
+            }
             "focus" => app.settings.sidebar_visible = false,
             // A cold start: no device is playing anything, and all the app
             // has is the song the last session ended on.
@@ -11154,6 +11166,109 @@ mod tests {
             );
             app.backend.shutdown();
         }
+    }
+
+    /// A Library row's name and subtitle end in an ellipsis inside the row
+    /// at a narrow width, and stay whole when the wide sidebar has room.
+    /// The text also stops before the list's reserved scroll bar, so it is
+    /// cut rather than clipped under it.
+    #[test]
+    fn narrow_library_rows_ellipsize_before_the_scroll_bar() {
+        use egui::epaint::Shape;
+        /// Every painted line, with its rect and whether it was cut with an
+        /// ellipsis. epaint keeps the source text in the job, so the cut is
+        /// read from the galley's `elided` flag rather than its string.
+        fn rows(
+            ctx: &egui::Context,
+            app: &mut App,
+            size: egui::Vec2,
+        ) -> Vec<(String, egui::Rect, bool)> {
+            fn walk(shape: &Shape, out: &mut Vec<(String, egui::Rect, bool)>) {
+                match shape {
+                    Shape::Text(text) => out.push((
+                        text.galley.job.text.clone(),
+                        text.galley.rect.translate(text.pos.to_vec2()),
+                        text.galley.elided,
+                    )),
+                    Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, out)),
+                    _ => {}
+                }
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                },
+                |ui| crate::ui::sidebar::show(app, ui),
+            );
+            output.textures_delta.clear();
+            let mut out = Vec::new();
+            for shape in &output.shapes {
+                walk(&shape.shape, &mut out);
+            }
+            out
+        }
+        let cut_rect = |painted: &[(String, egui::Rect, bool)], prefix: &str| {
+            painted
+                .iter()
+                .find(|(text, _, elided)| text.starts_with(prefix) && *elided)
+                .map(|(_, rect, _)| *rect)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{prefix:?} is not drawn cut with an ellipsis: {:?}",
+                        painted.iter().map(|(text, _, _)| text).collect::<Vec<_>>()
+                    )
+                })
+        };
+        let size = egui::vec2(1280.0, 700.0);
+
+        let (ctx, mut app) = accessible_app("library-row-ellipsis-narrow");
+        apply_flags(
+            &mut app,
+            None,
+            Some("library-list-narrow,long-library-name"),
+        );
+        rows(&ctx, &mut app, size);
+        let painted = rows(&ctx, &mut app, size);
+        let name_rect = cut_rect(&painted, "Your Top Songs 2026");
+        let subtitle_rect = cut_rect(&painted, "Playlist \u{2022} Carmine and");
+        // The panel's right margin, then the scroll bar's reserved width.
+        let list_right = app.settings.sidebar_width - 8.0 - 9.0;
+        assert!(
+            name_rect.right() <= list_right,
+            "the name runs under the list's edge at {}",
+            name_rect.right()
+        );
+        assert!(
+            subtitle_rect.right() <= list_right,
+            "the subtitle runs under the list's edge at {}",
+            subtitle_rect.right()
+        );
+        assert!(
+            painted
+                .iter()
+                .any(|(text, _, elided)| text == "Liked Songs" && !elided),
+            "a row that fits is left whole"
+        );
+        app.backend.shutdown();
+
+        let (ctx, mut app) = accessible_app("library-row-ellipsis-wide");
+        apply_flags(&mut app, None, Some("library-list-wide,long-library-name"));
+        rows(&ctx, &mut app, size);
+        let painted = rows(&ctx, &mut app, size);
+        assert!(
+            painted.iter().any(|(text, _, elided)| text
+                == "Your Top Songs 2026: The Complete Collection, Deluxe Edition"
+                && !elided),
+            "the wide sidebar holds the whole name"
+        );
+        assert!(
+            painted.iter().any(|(text, _, elided)| text
+                == "Playlist \u{2022} Carmine and the Long Name Collective"
+                && !elided),
+            "the wide sidebar holds the whole subtitle"
+        );
+        app.backend.shutdown();
     }
 
     /// A single Library row click keeps navigating and never starts playback.

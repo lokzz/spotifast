@@ -669,6 +669,48 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// The Library list's scroll bar: a narrow floating handle with no track,
+/// inset from the panel edge and quiet until the pointer is over the list.
+/// Its full width is reserved in the rows, so a row's ellipsis stops before
+/// the handle instead of running underneath it.
+fn library_scroll_style() -> egui::style::ScrollStyle {
+    egui::style::ScrollStyle {
+        floating: true,
+        bar_width: 6.0,
+        floating_width: 4.0,
+        // The outer margin and the widest handle together, so the rows stop
+        // where the handle expands to, not where it rests.
+        floating_allocated_width: 9.0,
+        bar_outer_margin: 3.0,
+        handle_min_length: 28.0,
+        dormant_handle_opacity: 0.0,
+        active_handle_opacity: 0.22,
+        interact_handle_opacity: 0.45,
+        ..egui::style::ScrollStyle::floating()
+    }
+}
+
+/// Paints one line of a Library row, cut with an ellipsis at `right` so it
+/// ends before the row's edge instead of being clipped in the middle of a
+/// word.
+#[allow(clippy::too_many_arguments)]
+fn paint_row_line(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    left: f32,
+    right: f32,
+    y: f32,
+    text: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+) {
+    let width = (right - left).max(0.0);
+    let galley = super::widgets::ellipsized(ui, text, font, color, width, 1);
+    let height = galley.size().y;
+    let rect = Rect::from_min_size(pos2(left, y - height / 2.0), vec2(width, height));
+    painter.galley(crate::bidi::galley_pos(rect, &galley), galley, color);
+}
+
 fn expanded_art_rect(ui: &egui::Ui) -> Rect {
     let side = expanded_art_side(ui);
     Rect::from_min_size(
@@ -1357,6 +1399,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let context_playing = app.believed_playing();
     let current_page = app.page().clone();
 
+    // The scroll bar's look is the Library list's alone, so its style is
+    // swapped in around this one scroll area and put back after it.
+    let scroll_style = std::mem::replace(&mut ui.spacing_mut().scroll, library_scroll_style());
     crate::autoscroll::show(
         ui,
         "sidebar-list",
@@ -1542,7 +1587,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                             pos2(text_left, rect.top()),
                             pos2(text_right, rect.bottom()),
                         ));
-                        crate::bidi::paint_line(
+                        paint_row_line(
+                            ui,
                             &painter,
                             text_left,
                             text_right,
@@ -1552,7 +1598,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                             name_color,
                         );
                         if !compact {
-                            crate::bidi::paint_line(
+                            paint_row_line(
+                                ui,
                                 &painter,
                                 text_left,
                                 text_right,
@@ -1574,7 +1621,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                             pos2(text_left, rect.top()),
                             pos2(text_right, rect.bottom()),
                         ));
-                        crate::bidi::paint_line(
+                        paint_row_line(
+                            ui,
                             &painter,
                             text_left,
                             text_right,
@@ -1615,7 +1663,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                             pos2(text_left, rect.top()),
                             pos2(text_right, rect.bottom()),
                         ));
-                        crate::bidi::paint_line(
+                        paint_row_line(
+                            ui,
                             &painter,
                             text_left,
                             text_right,
@@ -1624,7 +1673,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                             theme::medium(14.0),
                             name_color,
                         );
-                        crate::bidi::paint_line(
+                        paint_row_line(
+                            ui,
                             &painter,
                             text_left,
                             text_right,
@@ -1698,6 +1748,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
             }
         },
     );
+    ui.spacing_mut().scroll = scroll_style;
 }
 
 const EXPANDED_ART_GAP: f32 = 10.0;
