@@ -545,8 +545,9 @@ The image uses the current window size. `--demo-size WIDTHxHEIGHT` sets that
 size in logical pixels for a shot (for example `760x800` or `1240x800`).
 `--demo-shot-delay <MS>` sets how long to wait for cover art before taking it.
 On Windows a shot window does not take focus or show in the taskbar while it
-waits, so a capture does not interrupt what you are doing; X11 and Wayland
-ignore that request.
+waits, so a capture does not interrupt what you are doing; the process also
+detaches from any console window it was launched with. X11 and Wayland ignore
+the focus and taskbar request.
 `--demo-click X,Y` clicks there before the shot, to show an open menu.
 `--demo-drag X,Y:X,Y` shows a drag in progress: the pointer presses at the
 first point, in logical pixels, and is still held down at the second when the

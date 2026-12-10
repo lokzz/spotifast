@@ -353,6 +353,32 @@ fn format_devices(snapshot: &str) -> String {
         .collect()
 }
 
+/// Whether these arguments ask for a capture, both as `--demo-shot PATH` and
+/// as `--demo-shot=PATH`, read before the argument parser runs.
+#[cfg(any(test, all(windows, feature = "demo")))]
+fn is_shot_invocation(arg: &std::ffi::OsStr) -> bool {
+    arg == "--demo-shot" || arg.to_string_lossy().starts_with("--demo-shot=")
+}
+
+/// Windows gives a console build a console window at launch. Now that a shot
+/// window stays inactive, that console would keep the foreground the window no
+/// longer takes, so a shot detaches from it before anything else happens. A
+/// normal run keeps its console and the logs printed to it.
+#[cfg(all(windows, feature = "demo"))]
+pub(crate) fn detach_shot_console() {
+    if !std::env::args_os().any(|arg| is_shot_invocation(&arg)) {
+        return;
+    }
+    unsafe extern "system" {
+        fn FreeConsole() -> i32;
+    }
+    // SAFETY: FreeConsole only detaches this process from its console. It
+    // touches no memory, and a failure just means there was nothing to leave.
+    unsafe {
+        let _ = FreeConsole();
+    }
+}
+
 pub(crate) fn run() -> eframe::Result<()> {
     // First of all: `--apply-update <job>` makes this process the update
     // helper, which installs and exits; otherwise the receipt and error an
@@ -1365,6 +1391,16 @@ mod native_window_tests {
         let main = native_options(false, None, None, Geometry::default());
         assert_ne!(main.viewport.active, Some(false));
         assert_ne!(main.viewport.taskbar, Some(false));
+    }
+
+    /// Both spellings of the shot flag are recognised before clap parses them.
+    #[test]
+    fn a_shot_invocation_is_recognised() {
+        use std::ffi::OsStr;
+        assert!(is_shot_invocation(OsStr::new("--demo-shot")));
+        assert!(is_shot_invocation(OsStr::new("--demo-shot=shot.png")));
+        assert!(!is_shot_invocation(OsStr::new("--demo")));
+        assert!(!is_shot_invocation(OsStr::new("shot.png")));
     }
 }
 
