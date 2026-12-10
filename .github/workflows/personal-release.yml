@@ -1,0 +1,66 @@
+name: Personal release
+
+# This fork's own Windows build. Upstream's release.yml builds four targets
+# behind a tag/version gate, signs with credentials this fork does not have and
+# assembles installers, so it is disabled here. This workflow builds the
+# default-feature executable on a stock windows-latest image, zips it beside
+# the licence and the fork notes, and attaches the zip to a `personal-*` tag.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["personal-*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows release build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # The default features leave MilkDrop out, so this needs no vcpkg, cmake
+      # or C++ toolchain: plain cargo on the image's MSVC linker.
+      - name: Build
+        run: cargo build --release
+
+      # Nice to have on a personal build, so a failing test reports itself
+      # without costing the release zip.
+      - name: Quick search tests
+        run: cargo test --release --lib quick_search
+        continue-on-error: true
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item target/release/spotifast.exe dist/
+          Copy-Item LICENSE, FORK.md, README.md dist/
+          Compress-Archive -Path dist/* -DestinationPath spotifast-personal-windows.zip
+          Get-Item spotifast-personal-windows.zip | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: spotifast-personal-windows
+          path: spotifast-personal-windows.zip
+          if-no-files-found: error
+
+      - name: Attach the zip to the tag's release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: spotifast-personal-windows.zip
+          name: ${{ github.ref_name }}
+          body: |
+            Personal Windows build of this fork, from `${{ github.sha }}`.
+
+            Unzip and run `spotifast.exe`. See `FORK.md` for what this fork is
+            and which dependency patches it carries.
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
