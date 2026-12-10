@@ -14149,6 +14149,12 @@ impl App {
                 self.lyrics_line_shown = None;
                 self.mark_settings_dirty();
             }
+            Action::SetLyricsAnchor(percent) => {
+                self.settings.lyrics_anchor = crate::settings::clamp_lyrics_anchor(percent);
+                // Follow the song again at the new height straight away.
+                self.lyrics_line_shown = None;
+                self.mark_settings_dirty();
+            }
             Action::SetQueueTab(tab) => {
                 self.queue_tab = tab;
                 self.session_dirty = true;

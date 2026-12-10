@@ -1382,6 +1382,8 @@ pub enum Action {
     SetLyricsTextScale(f32),
     /// The blank space between lyric lines, in points.
     SetLyricsLineSpacing(f32),
+    /// Where the sung line sits, as a percentage of the visible lyrics.
+    SetLyricsAnchor(f32),
     LoadMoreArtistAlbums(String),
     SetDiscographyFilter {
         artist_id: String,

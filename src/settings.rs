@@ -115,6 +115,28 @@ pub fn clamp_lyrics_line_spacing(spacing: f32) -> f32 {
     }
 }
 
+/// Where the line being sung sits, as a percentage of the visible lyrics
+/// from the top. The page has always put it a fifth of the way down.
+pub const LYRICS_ANCHOR_MIN: f32 = 10.0;
+pub const LYRICS_ANCHOR_MAX: f32 = 90.0;
+pub const LYRICS_ANCHOR_DEFAULT: f32 = 20.0;
+
+/// Keep the sung line's position inside the range the control offers, and
+/// treat a broken value in a hand-edited file as the ordinary position.
+pub fn clamp_lyrics_anchor(percent: f32) -> f32 {
+    if percent.is_finite() {
+        percent.clamp(LYRICS_ANCHOR_MIN, LYRICS_ANCHOR_MAX)
+    } else {
+        LYRICS_ANCHOR_DEFAULT
+    }
+}
+
+/// The saved percentage as the fraction of the viewport the scroll maths
+/// uses.
+pub fn lyrics_anchor_fraction(percent: f32) -> f32 {
+    clamp_lyrics_anchor(percent) / 100.0
+}
+
 /// One of Home's shelves, in the order Home draws them. `HomeSettings::order`
 /// stores these names; it is the only place their arrangement lives, so
 /// reordering a shelf is a saved preference.
@@ -480,6 +502,9 @@ pub struct Settings {
     pub lyrics_text_scale: f32,
     /// The blank space between lyric lines, in points.
     pub lyrics_line_spacing: f32,
+    /// Where the line being sung sits, as a percentage of the visible lyrics
+    /// from the top.
+    pub lyrics_anchor: f32,
     pub queue_width: f32,
     /// The queue's row size, 1.0 at the ordinary height.
     pub queue_row_scale: f32,
@@ -683,6 +708,7 @@ impl Default for Settings {
             lyrics_width: 360.0,
             lyrics_text_scale: 1.0,
             lyrics_line_spacing: LYRICS_LINE_SPACING_DEFAULT,
+            lyrics_anchor: LYRICS_ANCHOR_DEFAULT,
             queue_width: 360.0,
             queue_row_scale: 1.0,
             queue_playing_scale: 1.0,
@@ -1183,8 +1209,8 @@ impl ManualProxy {
 mod tests {
     use super::{
         HomeSection, LYRICS_TEXT_SCALE_MAX, LYRICS_TEXT_SCALE_MIN, QUEUE_ROW_SCALE_MAX,
-        QUEUE_ROW_SCALE_MIN, Settings, clamp_lyrics_line_spacing, clamp_lyrics_text_scale,
-        clamp_queue_scale,
+        QUEUE_ROW_SCALE_MIN, Settings, clamp_lyrics_anchor, clamp_lyrics_line_spacing,
+        clamp_lyrics_text_scale, clamp_queue_scale, lyrics_anchor_fraction,
     };
 
     #[test]
@@ -1572,6 +1598,28 @@ mod tests {
         let restored: Settings =
             serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(restored.lyrics_line_spacing, 40.0);
+    }
+
+    /// The sung line's position is a percentage that defaults to the page's
+    /// long-standing fifth of the way down and stays inside 10 to 90.
+    #[test]
+    fn lyrics_anchor_defaults_to_a_fifth_and_stays_in_range() {
+        let old: Settings = serde_json::from_str(r#"{"volume":12345}"#).unwrap();
+        assert_eq!(old.lyrics_anchor, super::LYRICS_ANCHOR_DEFAULT);
+
+        let edited: Settings = serde_json::from_str(r#"{"lyrics_anchor":900.0}"#).unwrap();
+        assert_eq!(clamp_lyrics_anchor(edited.lyrics_anchor), 90.0);
+        let edited: Settings = serde_json::from_str(r#"{"lyrics_anchor":1.0}"#).unwrap();
+        assert_eq!(clamp_lyrics_anchor(edited.lyrics_anchor), 10.0);
+        assert_eq!(clamp_lyrics_anchor(f32::NAN), super::LYRICS_ANCHOR_DEFAULT);
+        assert_eq!(lyrics_anchor_fraction(20.0), 0.2);
+        assert_eq!(lyrics_anchor_fraction(90.0), 0.9);
+
+        let mut settings = Settings::default();
+        settings.lyrics_anchor = 55.0;
+        let restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(restored.lyrics_anchor, 55.0);
     }
 
     /// Notepad and Windows PowerShell can save UTF-8 with a byte order mark.

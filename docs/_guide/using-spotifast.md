@@ -859,8 +859,15 @@ Synced lyrics follow the playing line automatically. Scroll to pause following,
 choose **Follow** to resume it, or choose a line to jump to that part of the song.
 Scrolling to the end of synced lyrics removes the empty room once the lines
 below the sung line fill the view. Near the end, just enough room remains for
-the sung line to reach its follow position about a fifth of the way down.
-Untimed lyrics stop with only a small margin below the last line.
+the sung line to reach its follow position, about a fifth of the way down by
+default. Untimed lyrics stop with only a small margin below the last line.
+
+The **Aa** button beside Follow opens the lyrics' appearance: **Text size**
+from 30% to 300% in 10% steps, **Line spacing** from 8 to 64 points, and
+**Position**, where the highlighted line sits in the visible words, from 10%
+to 90% of the way down in 5% steps. Position starts at 20%, where the page has
+always put it. All three apply at once on the page and in full screen, and are
+saved in `settings.json`.
 
 The expand button on the lyrics page or at the right of the player bar, or
 **F** when no text field has focus, opens lyrics in full screen. A narrow

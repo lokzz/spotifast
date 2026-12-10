@@ -9,10 +9,6 @@ use crate::theme::{self, Icon};
 
 use super::widgets;
 
-/// Where the line being sung sits, as a fraction of the visible lyrics from
-/// the top: high up, so the lines to come fill most of the view.
-const SUNG_LINE_AT: f32 = 0.2;
-
 /// How much bigger the line being sung is in full screen.
 const SUNG_LINE_GROWTH: f32 = 1.15;
 
@@ -28,16 +24,21 @@ fn lyric_line_cursor(response: &egui::Response, synced: bool, at_ms: Option<u32>
 }
 
 /// How far the top of a `line_height` row sits from the top of the view when
-/// it is scrolled to where a sung line sits. A row too tall to rise that far
-/// sits at the top instead.
-fn above_sung_line(viewport: f32, line_height: f32) -> f32 {
-    (viewport * SUNG_LINE_AT - line_height / 2.0).max(0.0)
+/// it is scrolled to where a sung line sits, `anchor` of the viewport down. A
+/// row too tall to rise that far sits at the top instead.
+fn above_sung_line(viewport: f32, line_height: f32, anchor: f32) -> f32 {
+    (viewport * anchor - line_height / 2.0).max(0.0)
 }
 
-/// Scrolls so the middle of `line` sits `SUNG_LINE_AT` of the way down the
-/// visible lyrics.
-fn show_sung_line(ui: &egui::Ui, line: Rect, animation: Option<egui::style::ScrollAnimation>) {
-    let above = above_sung_line(ui.clip_rect().height(), line.height());
+/// Scrolls so the middle of `line` sits `anchor` of the way down the visible
+/// lyrics.
+fn show_sung_line(
+    ui: &egui::Ui,
+    line: Rect,
+    anchor: f32,
+    animation: Option<egui::style::ScrollAnimation>,
+) {
+    let above = above_sung_line(ui.clip_rect().height(), line.height(), anchor);
     let target = Rect::from_min_max(pos2(line.left(), line.top() - above), line.max);
     match animation {
         Some(animation) => ui.scroll_to_rect_animation(target, Some(Align::Min), animation),
@@ -51,9 +52,15 @@ fn show_sung_line(ui: &egui::Ui, line: Rect, animation: Option<egui::style::Scro
 /// reaches that far, no room is needed, and none is needed when no line is
 /// being sung. A row too tall to rise to that position uses the same clamped
 /// target as `show_sung_line`.
-fn room_after_sung_line(viewport: f32, line_height: f32, content_below: Option<f32>) -> f32 {
+fn room_after_sung_line(
+    viewport: f32,
+    line_height: f32,
+    anchor: f32,
+    content_below: Option<f32>,
+) -> f32 {
     content_below.map_or(0.0, |below| {
-        (viewport - above_sung_line(viewport, line_height) - line_height / 2.0 - below).max(0.0)
+        (viewport - above_sung_line(viewport, line_height, anchor) - line_height / 2.0 - below)
+            .max(0.0)
     })
 }
 
@@ -72,9 +79,15 @@ fn content_below_sung_line(
 /// raise, so they keep just this small floor.
 const UNSYNCED_END_ROOM: f32 = 60.0;
 
-fn end_room(viewport: f32, synced: bool, line_height: f32, content_below: Option<f32>) -> f32 {
+fn end_room(
+    viewport: f32,
+    synced: bool,
+    line_height: f32,
+    anchor: f32,
+    content_below: Option<f32>,
+) -> f32 {
     if synced {
-        room_after_sung_line(viewport, line_height, content_below)
+        room_after_sung_line(viewport, line_height, anchor, content_below)
     } else {
         UNSYNCED_END_ROOM
     }
@@ -606,15 +619,17 @@ fn header(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
 }
 
 /// The lyrics page's appearance control: one compact "Aa" button whose menu
-/// holds the text size.
+/// holds the text size, the gap between lines and the sung line's position.
 fn design_control(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let locale = app.locale;
     let scale = crate::settings::clamp_lyrics_text_scale(app.settings.lyrics_text_scale);
     let spacing = crate::settings::clamp_lyrics_line_spacing(app.settings.lyrics_line_spacing);
+    let anchor = crate::settings::clamp_lyrics_anchor(app.settings.lyrics_anchor);
     let response = theme::soft_button(ui, palette, None, "Aa", false)
         .on_hover_text(&*gettext(locale, "Lyrics appearance"));
     let mut text_size = None;
     let mut line_spacing = None;
+    let mut position = None;
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-appearance-menu"))
         .close_on_click_outside(true)
@@ -628,12 +643,16 @@ fn design_control(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                 &gettext(locale, "Line spacing"),
                 spacing,
             );
+            position = anchor_stepper(ui, palette, locale, &gettext(locale, "Position"), anchor);
         });
     if let Some(scale) = text_size {
         app.actions.push(Action::SetLyricsTextScale(scale));
     }
     if let Some(spacing) = line_spacing {
         app.actions.push(Action::SetLyricsLineSpacing(spacing));
+    }
+    if let Some(position) = position {
+        app.actions.push(Action::SetLyricsAnchor(position));
     }
 }
 
@@ -730,6 +749,54 @@ fn spacing_stepper(
         }
     });
     let next = crate::settings::clamp_lyrics_line_spacing(next);
+    (next != value).then_some(next)
+}
+
+/// One row of the appearance menu for the sung line's position: label, then
+/// minus, the percentage and plus, in 5% steps.
+fn anchor_stepper(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: crate::i18n::Locale,
+    label: &str,
+    value: f32,
+) -> Option<f32> {
+    let mut next = value;
+    ui.horizontal(|ui| {
+        theme::text(ui, label, theme::semibold(13.0), palette.text);
+        ui.add_space(6.0);
+        if theme::icon_button(
+            ui,
+            Icon::Minus,
+            14.0,
+            palette.secondary,
+            palette.text,
+            &gettext(locale, "Higher on the page"),
+        )
+        .clicked()
+        {
+            next -= 5.0;
+        }
+        theme::text(
+            ui,
+            &format!("{next:.0}%"),
+            theme::regular(13.0),
+            palette.secondary,
+        );
+        if theme::icon_button(
+            ui,
+            Icon::Plus,
+            14.0,
+            palette.secondary,
+            palette.text,
+            &gettext(locale, "Lower on the page"),
+        )
+        .clicked()
+        {
+            next += 5.0;
+        }
+    });
+    let next = crate::settings::clamp_lyrics_anchor(next);
     (next != value).then_some(next)
 }
 
@@ -863,6 +930,7 @@ fn body(
     let text_scale = crate::settings::clamp_lyrics_text_scale(app.settings.lyrics_text_scale);
     let size = (ui.available_width() * 0.046).clamp(28.0, 42.0) * text_scale;
     let spacing = crate::settings::clamp_lyrics_line_spacing(app.settings.lyrics_line_spacing);
+    let anchor = crate::settings::lyrics_anchor_fraction(app.settings.lyrics_anchor);
     // The line being sung takes the theme's accent and grows; each line wraps
     // for its full size all along, so growing can't rewrap its words. A line
     // takes 300 ms to light up or fade. A moving picture asks more of the
@@ -897,7 +965,7 @@ fn body(
             }
             // Room for the first line to sit where a sung line sits.
             let padding = if lyrics.synced {
-                (viewport.height() * SUNG_LINE_AT - size).max(12.0)
+                (viewport.height() * anchor - size).max(12.0)
             } else {
                 12.0
             };
@@ -966,7 +1034,7 @@ fn body(
                     app.actions.push(Action::FollowLyrics);
                 }
                 if is_active && follow {
-                    show_sung_line(ui, rect, Some(animation));
+                    show_sung_line(ui, rect, anchor, Some(animation));
                 }
                 ui.add_space(spacing);
             }
@@ -992,6 +1060,7 @@ fn body(
                 viewport.height(),
                 lyrics.synced,
                 sung_height,
+                anchor,
                 content_below_sung_line(sung_center, last_bottom, spacing),
             ));
         },
@@ -1063,13 +1132,17 @@ mod tests {
     #[test]
     fn room_after_the_sung_line_is_only_what_it_still_needs() {
         let h = 1000.0;
-        assert_eq!(super::room_after_sung_line(h, 100.0, None), 0.0);
-        assert_eq!(super::room_after_sung_line(h, 100.0, Some(5000.0)), 0.0);
+        let anchor = 0.2;
+        assert_eq!(super::room_after_sung_line(h, 100.0, anchor, None), 0.0);
+        assert_eq!(
+            super::room_after_sung_line(h, 100.0, anchor, Some(5000.0)),
+            0.0
+        );
         // From a centre 400 to a last bottom 900, plus the 27 gap, the
         // room left under a 100-tall row is 273.
         let below = super::content_below_sung_line(Some(400.0), 900.0, 27.0);
         assert_eq!(below, Some(527.0));
-        assert_eq!(super::room_after_sung_line(h, 100.0, below), 273.0);
+        assert_eq!(super::room_after_sung_line(h, 100.0, anchor, below), 273.0);
     }
 
     /// A row too tall for the follow position to let it rise is clamped to
@@ -1077,29 +1150,59 @@ mod tests {
     #[test]
     fn a_tall_sung_row_does_not_need_room_above_its_clamped_follow() {
         let h = 1000.0;
+        let anchor = 0.2;
         // A 600-tall final row: above clamps to zero, so only the 300 below
         // its centre and the 27 gap need room.
         let below = super::content_below_sung_line(Some(300.0), 600.0, 27.0);
-        assert_eq!(super::above_sung_line(h, 600.0), 0.0);
+        assert_eq!(super::above_sung_line(h, 600.0, anchor), 0.0);
         assert_eq!(below, Some(327.0));
-        assert_eq!(super::room_after_sung_line(h, 600.0, below), 373.0);
-        // A short row still rises to SUNG_LINE_AT.
-        assert_eq!(super::above_sung_line(h, 100.0), 150.0);
+        assert_eq!(super::room_after_sung_line(h, 600.0, anchor, below), 373.0);
+        // A short row still rises to the anchor.
+        assert_eq!(super::above_sung_line(h, 100.0, anchor), 150.0);
+    }
+
+    /// The sung line's centre lands where the saved percentage says, at the
+    /// top of the range, the long-standing default and the bottom.
+    #[test]
+    fn the_anchor_puts_the_sung_line_at_its_percentage() {
+        let h = 1000.0;
+        let line = 100.0;
+        for percent in [10.0, 20.0, 90.0] {
+            let anchor = crate::settings::lyrics_anchor_fraction(percent);
+            let above = super::above_sung_line(h, line, anchor);
+            let centre = above + line / 2.0;
+            assert!(
+                (centre - h * percent / 100.0).abs() < 1e-4,
+                "{percent}% put the line at {centre}"
+            );
+            assert!(above >= 0.0);
+        }
+        // The room after the last line follows the same percentage: the
+        // lower the anchor, the less room the words below still need.
+        let below = Some(600.0);
+        let high = super::room_after_sung_line(h, line, 0.1, below);
+        let middle = super::room_after_sung_line(h, line, 0.2, below);
+        let low = super::room_after_sung_line(h, line, 0.9, below);
+        assert_eq!(high, 300.0);
+        assert_eq!(middle, 200.0);
+        assert_eq!(low, 0.0);
+        assert!(high >= middle && middle >= low);
     }
 
     /// Words without timing have no sung line to raise, so both views keep a
-    /// small floor at the end instead of 80% of the view.
+    /// small floor at the end instead of the rest of the view.
     #[test]
     fn untimed_lyrics_leave_only_the_small_end_floor() {
         let h = 1000.0;
-        assert_eq!(super::end_room(h, false, 0.0, None), 60.0);
-        assert_eq!(super::end_room(h, false, 0.0, Some(900.0)), 60.0);
+        let anchor = crate::settings::lyrics_anchor_fraction(20.0);
+        assert_eq!(super::end_room(h, false, 0.0, anchor, None), 60.0);
+        assert_eq!(super::end_room(h, false, 0.0, anchor, Some(900.0)), 60.0);
         assert_ne!(
-            super::end_room(h, false, 0.0, None),
-            h * (1.0 - super::SUNG_LINE_AT)
+            super::end_room(h, false, 0.0, anchor, None),
+            h * (1.0 - anchor)
         );
         // The timed path still returns what the sung line needs.
-        assert_eq!(super::end_room(h, true, 100.0, Some(527.0)), 273.0);
+        assert_eq!(super::end_room(h, true, 100.0, anchor, Some(527.0)), 273.0);
     }
 
     /// A line growing into the sung line is laid out at one of two sizes all

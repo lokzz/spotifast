@@ -610,6 +610,17 @@ multiplier applies to the queue's rows and its Recent list; the now-playing
 row follows its own, so it can stand out from the list. A value outside the
 range or not a number is read as 1.0.
 
+## Lyrics appearance
+
+The lyrics page's **Aa** button opens three settings. **Text size** is
+`lyrics_text_scale`, a multiplier from 0.3 to 3.0 with 1.0 at the ordinary
+size. **Line spacing** is `lyrics_line_spacing`, a number of points from 8 to
+64, 27 by default. **Position** is `lyrics_anchor`, the percentage of the
+visible lyrics from the top where the highlighted line sits, from 10 to 90 in
+5% steps and 20 by default, where the page has always put it. The control
+writes each one to `settings.json` as soon as it changes, and a value outside
+its range or not a number is read as the default.
+
 ## Custom themes
 
 Since 0.11.0, Spotifast puts eight palettes in the `themes` folder beside

@@ -3275,6 +3275,25 @@ mod tests {
         app.actions.push(Action::SetLyricsLineSpacing(0.0));
         accessible_frame(&ctx, &mut app, vec![]);
         assert_eq!(app.settings.lyrics_line_spacing, 8.0);
+
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let lower = accessible_node(&tree, "Lower on the page", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(lower, AccessibleAction::Click, None)],
+        );
+        assert!(
+            (app.settings.lyrics_anchor - 25.0).abs() < 1e-4,
+            "one step is five percent: {}",
+            app.settings.lyrics_anchor
+        );
+        app.actions.push(Action::SetLyricsAnchor(99.0));
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.settings.lyrics_anchor, 90.0);
+        app.actions.push(Action::SetLyricsAnchor(0.0));
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.settings.lyrics_anchor, 10.0);
         app.backend.shutdown();
     }
 
@@ -3366,6 +3385,126 @@ mod tests {
             "{} then {}",
             gap(&usual),
             gap(&tight)
+        );
+    }
+
+    /// The sung line sits where the saved percentage says, moves there as
+    /// soon as the setting changes, and the first and last lines stay on
+    /// screen at the ends of the range.
+    #[test]
+    fn the_lyrics_anchor_positions_the_sung_line_and_keeps_the_ends_reachable() {
+        fn centre(percent: f32, position_ms: u32, fullscreen: bool, wanted: &str) -> f32 {
+            let (ctx, mut app) = accessible_app(&format!("anchor-{percent}-{position_ms}"));
+            if !fullscreen {
+                app.open(Page::Lyrics);
+            }
+            app.lyrics_fullscreen = fullscreen.then_some(false);
+            app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+            app.lyrics_following = true;
+            app.settings.lyrics_anchor = percent;
+            let remote = app.remote.as_mut().unwrap();
+            remote.state.is_playing = false;
+            remote.state.progress_ms = Some(position_ms);
+            let mut centre = None;
+            for frame in 0..90 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        time: Some(f64::from(frame) / 30.0),
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1280.0, 800.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| app.frame_ui(ui),
+                );
+                output.textures_delta.clear();
+                centre = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == wanted => {
+                        Some(text.pos.y + text.galley.size().y / 2.0)
+                    }
+                    _ => None,
+                });
+            }
+            app.backend.shutdown();
+            centre.unwrap_or_else(|| {
+                panic!("the sung line is drawn at {percent}% of {position_ms} ms, fullscreen {fullscreen}")
+            })
+        }
+
+        let high = centre(20.0, 106_000, false, "Somewhere past the county line");
+        let low = centre(90.0, 106_000, false, "Somewhere past the county line");
+        assert!(low > high + 150.0, "90% sits below 20%: {high} then {low}");
+        // The first line at 10% and the last at 90% stay in the window.
+        let first = centre(
+            10.0,
+            40_000,
+            false,
+            "Streetlights blinking down the river road",
+        );
+        assert!(
+            (1.0..800.0).contains(&first),
+            "the first line is at {first}"
+        );
+        let last = centre(
+            90.0,
+            124_500,
+            false,
+            "And there's nowhere I would rather be",
+        );
+        assert!((1.0..800.0).contains(&last), "the last line is at {last}");
+
+        // In full screen the page remembers the line it has shown; a new
+        // position must make it follow again straight away.
+        let (ctx, mut app) = accessible_app("anchor-moves-now");
+        app.lyrics_fullscreen = Some(false);
+        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+        app.lyrics_following = true;
+        let remote = app.remote.as_mut().unwrap();
+        remote.state.is_playing = false;
+        remote.state.progress_ms = Some(106_000);
+        let mut centres = Vec::new();
+        for step in 0..2 {
+            if step == 1 {
+                app.actions.push(Action::SetLyricsAnchor(90.0));
+            }
+            for frame in 0..60 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        time: Some(f64::from(step * 60 + frame) / 30.0),
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1280.0, 800.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| app.frame_ui(ui),
+                );
+                output.textures_delta.clear();
+                if frame == 59 {
+                    centres.push(
+                        output
+                            .shapes
+                            .iter()
+                            .find_map(|shape| match &shape.shape {
+                                egui::Shape::Text(text)
+                                    if text.galley.job.text == "Somewhere past the county line" =>
+                                {
+                                    Some(text.pos.y + text.galley.size().y / 2.0)
+                                }
+                                _ => None,
+                            })
+                            .expect("the sung line is drawn"),
+                    );
+                }
+            }
+        }
+        app.backend.shutdown();
+        assert!(
+            centres[1] > centres[0] + 150.0,
+            "the line moved from {} to {}",
+            centres[0],
+            centres[1]
         );
     }
 
