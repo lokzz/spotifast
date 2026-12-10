@@ -3256,7 +3256,117 @@ mod tests {
         app.actions.push(Action::SetLyricsTextScale(0.0));
         accessible_frame(&ctx, &mut app, vec![]);
         assert_eq!(app.settings.lyrics_text_scale, 0.3);
+
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let more = accessible_node(&tree, "More space", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(more, AccessibleAction::Click, None)],
+        );
+        assert!(
+            (app.settings.lyrics_line_spacing - 28.0).abs() < 1e-4,
+            "one step is one point: {}",
+            app.settings.lyrics_line_spacing
+        );
+        app.actions.push(Action::SetLyricsLineSpacing(999.0));
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.settings.lyrics_line_spacing, 64.0);
+        app.actions.push(Action::SetLyricsLineSpacing(0.0));
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.settings.lyrics_line_spacing, 8.0);
         app.backend.shutdown();
+    }
+
+    /// Every line takes the size, sung or not, and the gap between two lines
+    /// is the saved number of points.
+    #[test]
+    fn lyrics_size_and_spacing_apply_to_every_line() {
+        /// The drawn size and centre of each sample line, at one setting.
+        fn drawn(scale: f32, spacing: f32) -> Vec<(String, f32, f32)> {
+            let (ctx, mut app) = accessible_app(&format!("lyrics-scale-{scale}-{spacing}"));
+            app.open(Page::Lyrics);
+            app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+            app.lyrics_following = true;
+            app.settings.lyrics_text_scale = scale;
+            app.settings.lyrics_line_spacing = spacing;
+            let remote = app.remote.as_mut().unwrap();
+            remote.state.is_playing = false;
+            remote.state.progress_ms = Some(106_000);
+            let mut found = Vec::new();
+            for frame in 0..60 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        time: Some(f64::from(frame) / 30.0),
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1280.0, 800.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| app.frame_ui(ui),
+                );
+                output.textures_delta.clear();
+                if frame == 59 {
+                    found = output
+                        .shapes
+                        .iter()
+                        .filter_map(|shape| match &shape.shape {
+                            egui::Shape::Text(text) => {
+                                let height =
+                                    text.galley.rows.first()?.row.glyphs.first()?.font_height;
+                                Some((
+                                    text.galley.job.text.clone(),
+                                    height,
+                                    text.pos.y + text.galley.size().y / 2.0,
+                                ))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                }
+            }
+            app.backend.shutdown();
+            found
+        }
+        let line = |found: &[(String, f32, f32)], text: &str| {
+            found
+                .iter()
+                .find(|(drawn, _, _)| drawn == text)
+                .map(|(_, height, centre)| (*height, *centre))
+                .unwrap_or_else(|| {
+                    let drawn: Vec<_> = found.iter().map(|(text, _, _)| text.as_str()).collect();
+                    panic!("{text:?} is drawn among {drawn:?}")
+                })
+        };
+
+        let usual = drawn(1.0, 27.0);
+        let large = drawn(2.0, 27.0);
+        for text in [
+            // The sung line, which also takes its growth.
+            "Somewhere past the county line",
+            // And the one after it.
+            "The stars come out to see us through",
+        ] {
+            let (small, _) = line(&usual, text);
+            let (big, _) = line(&large, text);
+            assert!(
+                (big / small - 2.0).abs() < 0.02,
+                "{text:?} is drawn at {small} then {big}"
+            );
+        }
+
+        // One point less of gap moves the next line up by exactly that much.
+        let tight = drawn(1.0, 8.0);
+        let first = "Somewhere past the county line";
+        let second = "The stars come out to see us through";
+        let gap = |found: &[(String, f32, f32)]| line(found, second).1 - line(found, first).1;
+        assert!(
+            (gap(&usual) - gap(&tight) - 19.0).abs() < 0.6,
+            "{} then {}",
+            gap(&usual),
+            gap(&tight)
+        );
     }
 
     #[test]

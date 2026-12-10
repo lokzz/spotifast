@@ -9,9 +9,6 @@ use crate::theme::{self, Icon};
 
 use super::widgets;
 
-/// The gap between lines in full screen and on the lyrics page, wider than
-/// the old side panel's.
-const FULLSCREEN_LINE_GAP: f32 = 27.0;
 /// Where the line being sung sits, as a fraction of the visible lyrics from
 /// the top: high up, so the lines to come fill most of the view.
 const SUNG_LINE_AT: f32 = 0.2;
@@ -613,18 +610,30 @@ fn header(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
 fn design_control(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let locale = app.locale;
     let scale = crate::settings::clamp_lyrics_text_scale(app.settings.lyrics_text_scale);
+    let spacing = crate::settings::clamp_lyrics_line_spacing(app.settings.lyrics_line_spacing);
     let response = theme::soft_button(ui, palette, None, "Aa", false)
         .on_hover_text(&*gettext(locale, "Lyrics appearance"));
     let mut text_size = None;
+    let mut line_spacing = None;
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-appearance-menu"))
         .close_on_click_outside(true)
         .show(&response, |menu| {
             let ui = menu.ui();
             text_size = scale_stepper(ui, palette, locale, &gettext(locale, "Text size"), scale);
+            line_spacing = spacing_stepper(
+                ui,
+                palette,
+                locale,
+                &gettext(locale, "Line spacing"),
+                spacing,
+            );
         });
     if let Some(scale) = text_size {
         app.actions.push(Action::SetLyricsTextScale(scale));
+    }
+    if let Some(spacing) = line_spacing {
+        app.actions.push(Action::SetLyricsLineSpacing(spacing));
     }
 }
 
@@ -673,6 +682,54 @@ fn scale_stepper(
         }
     });
     let next = crate::settings::clamp_lyrics_text_scale(next);
+    (next != value).then_some(next)
+}
+
+/// One row of the appearance menu for the gap between lines: label, then
+/// minus, the points and plus.
+fn spacing_stepper(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: crate::i18n::Locale,
+    label: &str,
+    value: f32,
+) -> Option<f32> {
+    let mut next = value;
+    ui.horizontal(|ui| {
+        theme::text(ui, label, theme::semibold(13.0), palette.text);
+        ui.add_space(6.0);
+        if theme::icon_button(
+            ui,
+            Icon::Minus,
+            14.0,
+            palette.secondary,
+            palette.text,
+            &gettext(locale, "Less space"),
+        )
+        .clicked()
+        {
+            next -= 1.0;
+        }
+        theme::text(
+            ui,
+            &format!("{next:.0} pt"),
+            theme::regular(13.0),
+            palette.secondary,
+        );
+        if theme::icon_button(
+            ui,
+            Icon::Plus,
+            14.0,
+            palette.secondary,
+            palette.text,
+            &gettext(locale, "More space"),
+        )
+        .clicked()
+        {
+            next += 1.0;
+        }
+    });
+    let next = crate::settings::clamp_lyrics_line_spacing(next);
     (next != value).then_some(next)
 }
 
@@ -805,6 +862,7 @@ fn body(
     let animation = crate::motion::scroll(ui.ctx(), 0.45);
     let text_scale = crate::settings::clamp_lyrics_text_scale(app.settings.lyrics_text_scale);
     let size = (ui.available_width() * 0.046).clamp(28.0, 42.0) * text_scale;
+    let spacing = crate::settings::clamp_lyrics_line_spacing(app.settings.lyrics_line_spacing);
     // The line being sung takes the theme's accent and grows; each line wraps
     // for its full size all along, so growing can't rewrap its words. A line
     // takes 300 ms to light up or fade. A moving picture asks more of the
@@ -910,7 +968,7 @@ fn body(
                 if is_active && follow {
                     show_sung_line(ui, rect, Some(animation));
                 }
-                ui.add_space(FULLSCREEN_LINE_GAP);
+                ui.add_space(spacing);
             }
             // Words without timing can only be followed by the clock: sit
             // at the part of the text the song is probably at.
@@ -934,7 +992,7 @@ fn body(
                 viewport.height(),
                 lyrics.synced,
                 sung_height,
-                content_below_sung_line(sung_center, last_bottom, FULLSCREEN_LINE_GAP),
+                content_below_sung_line(sung_center, last_bottom, spacing),
             ));
         },
     );

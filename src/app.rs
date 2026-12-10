@@ -14143,6 +14143,12 @@ impl App {
                 self.lyrics_line_shown = None;
                 self.mark_settings_dirty();
             }
+            Action::SetLyricsLineSpacing(spacing) => {
+                self.settings.lyrics_line_spacing =
+                    crate::settings::clamp_lyrics_line_spacing(spacing);
+                self.lyrics_line_shown = None;
+                self.mark_settings_dirty();
+            }
             Action::SetQueueTab(tab) => {
                 self.queue_tab = tab;
                 self.session_dirty = true;

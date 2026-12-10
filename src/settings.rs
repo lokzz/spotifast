@@ -100,6 +100,21 @@ pub fn clamp_lyrics_text_scale(scale: f32) -> f32 {
     }
 }
 
+/// The blank space between lyric lines, in points: the page's own 27.
+pub const LYRICS_LINE_SPACING_MIN: f32 = 8.0;
+pub const LYRICS_LINE_SPACING_MAX: f32 = 64.0;
+pub const LYRICS_LINE_SPACING_DEFAULT: f32 = 27.0;
+
+/// Keep the gap between lyric lines inside the range the control offers, and
+/// treat a broken value in a hand-edited file as the ordinary gap.
+pub fn clamp_lyrics_line_spacing(spacing: f32) -> f32 {
+    if spacing.is_finite() {
+        spacing.clamp(LYRICS_LINE_SPACING_MIN, LYRICS_LINE_SPACING_MAX)
+    } else {
+        LYRICS_LINE_SPACING_DEFAULT
+    }
+}
+
 /// One of Home's shelves, in the order Home draws them. `HomeSettings::order`
 /// stores these names; it is the only place their arrangement lives, so
 /// reordering a shelf is a saved preference.
@@ -463,6 +478,8 @@ pub struct Settings {
     pub lyrics_width: f32,
     /// How large the lyrics are drawn, 1.0 at the page's ordinary size.
     pub lyrics_text_scale: f32,
+    /// The blank space between lyric lines, in points.
+    pub lyrics_line_spacing: f32,
     pub queue_width: f32,
     /// The queue's row size, 1.0 at the ordinary height.
     pub queue_row_scale: f32,
@@ -665,6 +682,7 @@ impl Default for Settings {
             sidebar_width: 250.0,
             lyrics_width: 360.0,
             lyrics_text_scale: 1.0,
+            lyrics_line_spacing: LYRICS_LINE_SPACING_DEFAULT,
             queue_width: 360.0,
             queue_row_scale: 1.0,
             queue_playing_scale: 1.0,
@@ -1165,7 +1183,8 @@ impl ManualProxy {
 mod tests {
     use super::{
         HomeSection, LYRICS_TEXT_SCALE_MAX, LYRICS_TEXT_SCALE_MIN, QUEUE_ROW_SCALE_MAX,
-        QUEUE_ROW_SCALE_MIN, Settings, clamp_lyrics_text_scale, clamp_queue_scale,
+        QUEUE_ROW_SCALE_MIN, Settings, clamp_lyrics_line_spacing, clamp_lyrics_text_scale,
+        clamp_queue_scale,
     };
 
     #[test]
@@ -1524,6 +1543,35 @@ mod tests {
         let restored: Settings =
             serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(restored.lyrics_text_scale, 1.3);
+    }
+
+    /// The gap between lyric lines is a number of points that defaults to
+    /// the page's ordinary gap and stays inside the control's range.
+    #[test]
+    fn lyrics_line_spacing_defaults_to_the_ordinary_gap_and_stays_in_range() {
+        let old: Settings = serde_json::from_str(r#"{"volume":12345}"#).unwrap();
+        assert_eq!(old.lyrics_line_spacing, super::LYRICS_LINE_SPACING_DEFAULT);
+
+        let edited: Settings = serde_json::from_str(r#"{"lyrics_line_spacing":900.0}"#).unwrap();
+        assert_eq!(
+            clamp_lyrics_line_spacing(edited.lyrics_line_spacing),
+            super::LYRICS_LINE_SPACING_MAX
+        );
+        let edited: Settings = serde_json::from_str(r#"{"lyrics_line_spacing":1.0}"#).unwrap();
+        assert_eq!(
+            clamp_lyrics_line_spacing(edited.lyrics_line_spacing),
+            super::LYRICS_LINE_SPACING_MIN
+        );
+        assert_eq!(
+            clamp_lyrics_line_spacing(f32::NAN),
+            super::LYRICS_LINE_SPACING_DEFAULT
+        );
+
+        let mut settings = Settings::default();
+        settings.lyrics_line_spacing = 40.0;
+        let restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(restored.lyrics_line_spacing, 40.0);
     }
 
     /// Notepad and Windows PowerShell can save UTF-8 with a byte order mark.

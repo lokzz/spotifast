@@ -1380,6 +1380,8 @@ pub enum Action {
     SetQueuePlayingScale(f32),
     /// How large the lyrics page draws its lines, 1.0 at the ordinary size.
     SetLyricsTextScale(f32),
+    /// The blank space between lyric lines, in points.
+    SetLyricsLineSpacing(f32),
     LoadMoreArtistAlbums(String),
     SetDiscographyFilter {
         artist_id: String,
