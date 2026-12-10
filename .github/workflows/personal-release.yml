@@ -29,12 +29,10 @@ jobs:
       - name: Build
         run: cargo build --release
 
-      # Nice to have on a personal build, so a failing test reports itself
-      # without costing the release zip.
-      - name: Quick search tests
-        run: cargo test --release --lib quick_search
-        continue-on-error: true
-
+      # Tests are not run here: `cargo test --release --lib` compiles a second
+      # full-profile test binary with the dev-dependencies, which took longer
+      # than the 30-minute job limit beside this Release build. The release
+      # binary is the deliverable; CI on upstream's side is where tests run.
       - name: Package
         shell: pwsh
         run: |
