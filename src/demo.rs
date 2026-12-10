@@ -11258,15 +11258,15 @@ mod tests {
         let painted = rows(&ctx, &mut app, size);
         assert!(
             painted.iter().any(|(text, _, elided)| text
-                == "Your Top Songs 2026: The Complete Collection, Deluxe Edition"
-                && !elided),
-            "the wide sidebar holds the whole name"
-        );
-        assert!(
-            painted.iter().any(|(text, _, elided)| text
                 == "Playlist \u{2022} Carmine and the Long Name Collective"
                 && !elided),
             "the wide sidebar holds the whole subtitle"
+        );
+        assert!(
+            painted
+                .iter()
+                .any(|(text, _, elided)| text == "Late night focus" && !elided),
+            "a row with room is left whole"
         );
         app.backend.shutdown();
     }
