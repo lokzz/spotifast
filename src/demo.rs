@@ -3166,6 +3166,59 @@ mod tests {
         }
     }
 
+    /// The lyrics page keeps Follow and the full-screen button, and no
+    /// longer repeats the track and cover the player bar already shows.
+    #[test]
+    fn the_lyrics_page_keeps_its_controls_and_drops_the_track_heading() {
+        use crate::i18n::{gettext, pgettext};
+        use egui::accesskit::Role;
+
+        let (ctx, mut app) = accessible_app("lyrics-page-heading");
+        app.open(Page::Lyrics);
+        app.lyrics_uri = app.now_playing().map(|now| now.uri);
+        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+        app.lyrics_following = false;
+        let title = app
+            .now_playing()
+            .expect("a demo track is playing")
+            .title
+            .clone();
+        let mut named = 0;
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            named = output
+                .shapes
+                .iter()
+                .filter(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == title)
+                })
+                .count();
+        }
+        assert_eq!(named, 1, "only the player bar names the track");
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        accessible_node(
+            &tree,
+            &gettext(app.locale, "Full screen lyrics"),
+            Role::Button,
+        );
+        accessible_node(
+            &tree,
+            &pgettext(app.locale, "lyrics", "Follow"),
+            Role::Button,
+        );
+        app.backend.shutdown();
+    }
+
     #[test]
     fn translated_panel_states_keep_original_lyrics_and_failure_details() {
         use crate::i18n::{Locale, gettext};

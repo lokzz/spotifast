@@ -130,12 +130,12 @@ fn scaled(galley: std::sync::Arc<egui::Galley>, scale: f32) -> std::sync::Arc<eg
 }
 
 /// The words as a page of their own, filling the room under the top bar.
+/// The player bar already shows the track and its cover, so the page keeps
+/// only its controls and the words.
 pub fn page(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     header(app, ui, &palette);
     ui.add_space(12.0);
-    track_heading(app, ui, &palette);
-    ui.add_space(16.0);
     let viewport = ui.available_rect_before_wrap();
     body(app, ui, &palette, viewport, "page-lyrics-scroll");
 }
