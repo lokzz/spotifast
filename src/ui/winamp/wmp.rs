@@ -225,12 +225,6 @@ fn pane_button_id(ctx: &egui::Context) -> Id {
 
 // The id is asked for outside the locks: using the context again from inside
 // one freezes the app.
-#[cfg(feature = "milkdrop")]
-fn keep_pane_button(ctx: &egui::Context, button: Rect) {
-    let id = pane_button_id(ctx);
-    ctx.data_mut(|data| data.insert_temp(id, button));
-}
-
 fn take_pane_button(ctx: &egui::Context) -> Option<Rect> {
     let id = pane_button_id(ctx);
     ctx.data_mut(|data| {
@@ -244,59 +238,6 @@ fn take_pane_button(ctx: &egui::Context) -> Option<Rect> {
 /// With the press kept back, the skin takes the release for nothing.
 fn on_our_button(button: Option<Rect>, at: Pos2) -> bool {
     button.is_some_and(|button| button.contains(at))
-}
-
-/// A pane's way to full screen: a double click on it, or the button that
-/// shows while the pointer is over it.
-#[cfg(feature = "milkdrop")]
-fn pane_full_screen(
-    app: &mut App,
-    ui: &mut Ui,
-    rect: Rect,
-    clip: &[Box2],
-    origin: Pos2,
-    unit: f32,
-) {
-    /// Smaller panes keep their picture to themselves.
-    const LEAST_PANE: f32 = 48.0;
-    const SIDE: f32 = 22.0;
-    let ctx = ui.ctx().clone();
-    let inside = ctx
-        .input(|input| input.pointer.latest_pos())
-        .is_some_and(|at| {
-            rect.contains(at)
-                && clip
-                    .iter()
-                    .any(|box2| world(*box2, origin, unit).contains(at))
-        });
-    if !inside {
-        return;
-    }
-    if ctx.input(|input| {
-        input
-            .pointer
-            .button_double_clicked(egui::PointerButton::Primary)
-    }) {
-        app.actions.push(Action::MilkdropFullscreen);
-    }
-    if rect.width().min(rect.height()) < LEAST_PANE {
-        return;
-    }
-    let button = Rect::from_min_size(
-        egui::pos2(rect.right() - SIDE - 4.0, rect.top() + 4.0),
-        egui::Vec2::splat(SIDE),
-    );
-    keep_pane_button(&ctx, button);
-    let response = ui
-        .interact(button, Id::unique("wmp-pane-full-screen"), Sense::click())
-        .on_hover_text(gettext(app.locale, "Full screen with lyrics").as_ref());
-    ui.painter()
-        .with_clip_rect(rect)
-        .rect_filled(button, 4.0, Color32::from_black_alpha(150));
-    crate::theme::paint_icon(ui, crate::theme::Icon::Expand, button, 14.0, Color32::WHITE);
-    if response.clicked() {
-        app.actions.push(Action::MilkdropFullscreen);
-    }
 }
 
 fn key_code(key: egui::Key) -> Option<u32> {
@@ -496,7 +437,6 @@ fn draw(app: &mut App, ui: &mut Ui, paint: &Paint, origin: Pos2, unit: f32, now:
                             .with_clip_rect(area)
                             .image(texture, rect, UV, tint);
                     }
-                    pane_full_screen(app, ui, rect, clip, origin, unit);
                     return true;
                 }
                 picture == Picture::Waiting
@@ -757,17 +697,6 @@ mod pane_button_tests {
 
     /// A press on the button is ours; anywhere else, and with no button
     /// showing, the skin has it.
-    #[cfg(feature = "milkdrop")]
-    #[test]
-    fn the_pane_button_is_kept_and_taken_without_freezing_the_context() {
-        let ctx = egui::Context::default();
-        let button = Rect::from_min_size(Pos2::ZERO, egui::Vec2::splat(20.0));
-        assert_eq!(take_pane_button(&ctx), None);
-        keep_pane_button(&ctx, button);
-        assert_eq!(take_pane_button(&ctx), Some(button));
-        assert_eq!(take_pane_button(&ctx), None);
-    }
-
     #[test]
     fn a_press_on_the_pane_button_does_not_reach_the_skin() {
         let button = Rect::from_min_size(pos2(10.0, 10.0), vec2(22.0, 22.0));
