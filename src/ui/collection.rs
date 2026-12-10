@@ -890,14 +890,17 @@ fn sort_column(key: &str) -> Option<SortColumn> {
 fn song_columns(
     locale: Locale,
     width: f32,
+    highest: usize,
     table: &Table<'_>,
     show_cover: bool,
 ) -> Vec<fastframe_ui::Column<'static>> {
     use fastframe_ui::Column;
-    // The number keeps the 8 points the rows always started in.
+    // The number keeps the 8 points the rows always started in, and grows
+    // to hold the widest number the list can show, so a four-digit
+    // playlist still leaves the title its own start.
     let mut columns = vec![
         Column::new(column::NUMBER, "#")
-            .width(52.0)
+            .width(widgets::number_column_width(highest))
             .resizable(false)
             .sortable()
             .painted(),
@@ -1500,9 +1503,13 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 } else {
                     palette.secondary
                 };
+                // The digits start at the row's own inset; the heading "#"
+                // starts there too, so it sits over the first digit rather
+                // than the middle of the column.
+                let left = rect.left() + 8.0;
                 ui.painter().text(
-                    pos2(rect.left() + 30.0, rect.center().y),
-                    egui::Align2::CENTER_CENTER,
+                    pos2(left, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
                     "#",
                     theme::regular(12.0),
                     color,
@@ -1510,7 +1517,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 if let Some(ascending) = ascending {
                     sort_arrow(
                         ui.painter(),
-                        pos2(rect.left() + 42.0, rect.center().y),
+                        pos2(left + 14.0, rect.center().y),
                         ascending,
                         color,
                     );
@@ -1766,7 +1773,14 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     let focused_row_id = rows_id.with("focused-row");
     if rows > 0 {
         let width = ui.available_width();
-        let columns = song_columns(locale, width, &table, show_cover);
+        // The highest number the rows can show: the list's length, or the
+        // end of the window a directly opened page starts in.
+        let highest = if finite.is_some() {
+            rows
+        } else {
+            table.row_offset as usize + rows
+        };
+        let columns = song_columns(locale, width, highest, &table, show_cover);
         let row_view = SongRowsView {
             table: &table,
             finite,

@@ -1595,6 +1595,29 @@ fn plays_fit(width: f32, scale: f32) -> bool {
     width > 560.0 * scale
 }
 
+/// The room a song row keeps before its number: the 8 points the rows
+/// always started in.
+const NUMBER_LEADING: f32 = 8.0;
+/// One digit of the number column, at the 14-point number size.
+const NUMBER_DIGIT: f32 = 9.0;
+/// The narrowest slot the digits sit in, so even one digit gets the shape
+/// a four-digit list has.
+const NUMBER_SLOT_MIN: f32 = 40.0;
+/// The space the number column leaves between its widest number and the
+/// title. Every row keeps it, so the title starts at one x.
+pub(crate) const NUMBER_TITLE_GAP: f32 = 9.0;
+
+/// The width a song table's number column takes for a list whose highest
+/// song number is `highest`: at least a 40-point slot for the digits,
+/// growing when a longer list needs more, and the gap the title starts
+/// after. A list of 1 to 4 digits keeps the minimum, so the column never
+/// changes under a list as it scrolls.
+pub(crate) fn number_column_width(highest: usize) -> f32 {
+    let digits = highest.max(1).to_string().len() as f32;
+    let slot = (digits * NUMBER_DIGIT).max(NUMBER_SLOT_MIN);
+    NUMBER_LEADING + slot + NUMBER_TITLE_GAP
+}
+
 /// The height a song row takes. Virtual lists must use the same value the
 /// row draws at, so they ask for it here rather than keep a second copy.
 pub fn track_row_height(thin: bool, compact: bool, scale: f32) -> f32 {
@@ -1614,7 +1637,14 @@ fn columns(width: f32, row: &TrackRow<'_>) -> Columns {
     // at that scale, and the album gives way before the title does.
     let extra_wide = width > 920.0 * scale;
     let wide = width > 760.0 * scale;
-    let number = if row.compact { 0.0 } else { 44.0 * scale };
+    // The number cell keeps the 8 points the rows start in before it, a
+    // 40-point slot and the gap to the title: the same shape the song
+    // table's number column draws.
+    let number = if row.compact {
+        0.0
+    } else {
+        (NUMBER_SLOT_MIN + NUMBER_TITLE_GAP) * scale
+    };
     let cover = if row.show_cover {
         (if row.compact { 44.0 } else { 52.0 }) * scale
     } else {
@@ -2071,9 +2101,12 @@ pub(crate) fn number_cell(
             palette.secondary
         };
         let label = row.number.unwrap_or(row.index + 1).to_string();
+        // The digits start at one fixed inset, and the column reserves the
+        // widest number's room, so the title after them starts at one x
+        // whatever the number's width.
         ui.painter().text(
-            cell.center(),
-            egui::Align2::CENTER_CENTER,
+            pos2(cell.left(), cell.center().y),
+            egui::Align2::LEFT_CENTER,
             label,
             theme::regular(14.0 * scale),
             color,
@@ -5056,7 +5089,7 @@ mod tests {
 
         // 1.0 is exactly today's geometry.
         let plain = columns(760.0, &row(1.0, false));
-        assert_eq!(plain.number, 44.0);
+        assert_eq!(plain.number, 49.0);
         assert_eq!(plain.cover, 52.0);
         assert_eq!(plain.duration, 56.0);
         assert_eq!(plain.heart, 36.0);
@@ -5069,7 +5102,7 @@ mod tests {
 
         // Every step follows the same multiplier.
         let large = columns(760.0, &row(1.25, false));
-        assert_eq!(large.number, 55.0);
+        assert_eq!(large.number, 61.25);
         assert_eq!(large.cover, 65.0);
         assert_eq!(large.duration, 70.0);
         assert_eq!(
@@ -5148,6 +5181,132 @@ mod tests {
         narrow.show_album = true;
         assert_eq!(columns(760.0, &narrow).album, 0.0);
         assert!(columns(1600.0, &narrow).album > 0.0);
+    }
+
+    /// The number column is sized for the widest number a list can show:
+    /// short lists keep the minimum and a long one grows a digit at a time.
+    #[test]
+    fn a_number_column_grows_with_the_lists_digits() {
+        for (rows, width) in [
+            (1, 57.0),
+            (9, 57.0),
+            (99, 57.0),
+            (999, 57.0),
+            (1_499, 57.0),
+            (14_999, 62.0),
+        ] {
+            assert_eq!(number_column_width(rows), width, "{rows} rows");
+        }
+        assert!(
+            number_column_width(100_000) > number_column_width(14_999),
+            "a six-digit list gets more room than a five-digit one"
+        );
+    }
+
+    /// A 3-digit and a 4-digit row start their numbers at one inset and
+    /// their titles at one x, and neither number comes within the gutter.
+    #[test]
+    fn a_three_and_a_four_digit_row_align_their_numbers_and_titles() {
+        fn texts(shape: &egui::epaint::Shape, found: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => found.push((
+                    text.galley.text().to_owned(),
+                    Rect::from_min_size(text.pos, text.galley.size()),
+                )),
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| texts(shape, found));
+                }
+                _ => {}
+            }
+        }
+        let item = PlayableItem::Track(Track {
+            name: "One title".into(),
+            uri: "spotify:track:digits".into(),
+            ..Default::default()
+        });
+        let context = RowContext::Queue;
+        let mut app = test_app();
+        app.backend.shutdown();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut found = Vec::new();
+        for _ in 0..2 {
+            found.clear();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(760.0, 200.0))),
+                    events: vec![egui::Event::PointerGone],
+                    ..Default::default()
+                },
+                |ui| {
+                    for number in [999, 1623] {
+                        track_row(
+                            ui,
+                            &mut app,
+                            TrackRow {
+                                index: number - 1,
+                                number: Some(number),
+                                item: &item,
+                                context: &context,
+                                show_cover: false,
+                                show_album: false,
+                                added_at: None,
+                                added_by: None,
+                                show_added_by: false,
+                                show_plays: false,
+                                compact: false,
+                                scale: 1.0,
+                                thin: true,
+                                shift: 0.0,
+                                picked: false,
+                                picked_songs: &[],
+                                picked_positions: &[],
+                                position: None,
+                            },
+                        );
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .for_each(|clipped| texts(&clipped.shape, &mut found));
+        }
+        let drawn = |label: &str| {
+            found
+                .iter()
+                .find(|(text, _)| text == label)
+                .map(|(_, rect)| *rect)
+                .unwrap_or_else(|| panic!("{label} is not drawn: {found:?}"))
+        };
+        let three = drawn("999");
+        let four = drawn("1623");
+        assert!(
+            (three.left() - four.left()).abs() < 0.5,
+            "3-digit starts at {}, 4-digit at {}",
+            three.left(),
+            four.left()
+        );
+        let titles: Vec<Rect> = found
+            .iter()
+            .filter(|(text, _)| text == "One title")
+            .map(|(_, rect)| *rect)
+            .collect();
+        assert_eq!(titles.len(), 2, "both titles are drawn: {found:?}");
+        assert!(
+            (titles[0].left() - titles[1].left()).abs() < 0.5,
+            "titles start at {} and {}",
+            titles[0].left(),
+            titles[1].left()
+        );
+        for (digits, number) in [("3-digit", three), ("4-digit", four)] {
+            let gap = titles[0].left() - number.right();
+            assert!(
+                gap >= NUMBER_TITLE_GAP - 0.5,
+                "the {digits} number leaves {gap}, under {NUMBER_TITLE_GAP}"
+            );
+        }
     }
 
     #[test]
