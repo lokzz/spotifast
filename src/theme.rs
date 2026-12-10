@@ -461,8 +461,7 @@ fn install_fonts(ctx: &egui::Context) {
     // NotoSansBamum[wght].ttf` at commit
     // 8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5 (OFL, see
     // assets/fonts/NotoSansBamum-LICENSE.txt).
-    let bamum =
-        egui::FontData::from_static(include_bytes!("../assets/fonts/NotoSansBamum.ttf"));
+    let bamum = egui::FontData::from_static(include_bytes!("../assets/fonts/NotoSansBamum.ttf"));
     // fastframe after eef4014 draws the platform's face by default;
     // Spotifast keeps Inter.
     let mut fonts = fastframe_fonts::FontSetup::default()
