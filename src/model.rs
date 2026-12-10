@@ -1431,7 +1431,6 @@ pub enum Action {
     /// `None`) while the system is in this appearance.
     SetPairTheme(fastframe_theme::Base, Option<String>),
     ReloadThemes,
-    SetLibraryByYou(bool),
     SetLibrarySort {
         shelf: crate::settings::LibraryShelf,
         sort: crate::settings::LibrarySort,

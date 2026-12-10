@@ -464,18 +464,11 @@ Gear Lever work as well, from the update information inside it.
 
 ## Library order
 
-Select **By You** under Playlists to show only playlists owned by your signed-in
-account, alongside Liked Songs. Followed playlists and collaborative playlists
-owned by someone else are hidden, including pinned ones. The selected sort still
-applies. In text search and sorts that do not support folders, the playlists are shown 
-in a flat list. In sorts that do support folders, folders stay in place with only your
-playlists inside: folders left empty are hidden, counts show your playlists,
-and collapsed folders stay collapsed. Turn By You off to restore the full list.
-The choice is remembered on this computer and only affects the Playlists shelf.
-It uses the ownership information already loaded with your library and makes no
-additional Spotify requests.
+The Library's two menus share one row. **Show** on the left picks the section:
+Playlists, Albums, Artists or Podcasts. **Sort** on the right picks the order of
+the section shown, and offers only the orders that section supports.
 
-Since 0.8.0, the menu below the Library filters selects an order
+Since 0.8.0, the **Sort** menu selects an order
 for each section. **Name** and **Recently played** are available throughout.
 Albums and podcasts also offer **Recently added**, using their actual save
 dates. Spotify does not supply equivalent dates for followed playlists or

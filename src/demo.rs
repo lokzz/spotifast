@@ -1104,7 +1104,6 @@ fn place_skin(source: &std::path::Path, folder: &std::path::Path) -> std::io::Re
 }
 
 /// Select sample pages and UI states for deterministic, unauthenticated demos.
-/// The By You fixtures cover owned rows and an intentionally unmatched search.
 #[cfg(feature = "demo")]
 pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
     // Default screenshots to the main window regardless of saved settings.
@@ -1364,11 +1363,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 } else {
                     380.0
                 };
-            }
-            "library-by-you" => app.settings.library_by_you = true,
-            "library-by-you-empty" => {
-                app.settings.library_by_you = true;
-                app.library.filter = "No matching playlist".into();
             }
             "queue" => app.show_queue_panel = true,
             "friends" => {
@@ -2648,106 +2642,81 @@ mod tests {
         }
     }
 
-    /// Drive By You through the library menu's switch, verify owned rows
-    /// remain visible, and confirm switching shelves preserves the
-    /// remembered choice and that only Playlists offers the switch.
+    /// Show and Sort are two dropdowns on one row, each naming its own
+    /// current value, and By You no longer exists or filters anything.
     #[test]
-    fn by_you_sidebar_filter_can_be_toggled_and_survives_shelf_switches() {
+    fn sidebar_show_and_sort_menus_pick_the_shelf_and_its_order() {
         use egui::accesskit::{Action as AccessibleAction, Role};
-        let (ctx, mut app) = accessible_app("by-you");
+        let (ctx, mut app) = accessible_app("sidebar-show-sort");
         app.settings.art_expanded = false;
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        accessible_node(&tree, "Discover Weekly", Role::Button);
-        let trigger = accessible_node(&tree, "Playlists · Recent", Role::Button);
-        accessible_frame(
-            &ctx,
-            &mut app,
-            vec![accessible_action(trigger, AccessibleAction::Click, None)],
-        );
-        let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let by_you = accessible_node(&tree, "By You", Role::Switch);
-        accessible_frame(
-            &ctx,
-            &mut app,
-            vec![accessible_action(by_you, AccessibleAction::Click, None)],
-        );
-        assert!(app.settings.library_by_you);
-        let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let trigger = accessible_node(&tree, "Playlists · Recent", Role::Button);
-        accessible_frame(
-            &ctx,
-            &mut app,
-            vec![accessible_action(trigger, AccessibleAction::Click, None)],
-        );
-        let tree = accessible_frame(&ctx, &mut app, vec![]);
-        accessible_node(&tree, "Liked Songs", Role::Button);
-        accessible_node(&tree, "Late night focus", Role::Button);
+        // Exact roles: a trigger is a button, a row in an open menu is a
+        // menu item, and the two can share a name such as "Playlists".
+        let trigger = |tree: &egui::accesskit::TreeUpdate, label: &str| {
+            tree.nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some(label) && node.role() == Role::Button)
+                .unwrap_or_else(|| panic!("missing trigger {label:?}"))
+                .0
+        };
+        let menu_item = |tree: &egui::accesskit::TreeUpdate, label: &str| {
+            tree.nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.label() == Some(label)
+                        && matches!(node.role(), Role::MenuItem | Role::MenuItemCheckBox)
+                })
+                .unwrap_or_else(|| panic!("missing menu item {label:?}"))
+                .0
+        };
+        // Closed: the shelf on the left, the order on the right.
+        let show = trigger(&tree, "Playlists");
+        trigger(&tree, "Recent");
         assert!(
             !tree
                 .nodes
                 .iter()
-                .any(|(_, node)| node.label() == Some("Discover Weekly"))
+                .any(|(_, node)| node.label() == Some("By You")),
+            "By You is gone"
         );
-        let trigger = accessible_node(&tree, "Playlists · Recent", Role::Button);
+        accessible_node(&tree, "Discover Weekly", Role::Button);
         accessible_frame(
             &ctx,
             &mut app,
-            vec![accessible_action(trigger, AccessibleAction::Click, None)],
+            vec![accessible_action(show, AccessibleAction::Click, None)],
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let albums = accessible_node(&tree, "Albums", Role::Button);
+        let albums = menu_item(&tree, "Albums");
         accessible_frame(
             &ctx,
             &mut app,
             vec![accessible_action(albums, AccessibleAction::Click, None)],
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let trigger = accessible_node(&tree, "Albums · Library order", Role::Button);
+        trigger(&tree, "Albums");
+        let sort = trigger(&tree, "Library order");
         accessible_frame(
             &ctx,
             &mut app,
-            vec![accessible_action(trigger, AccessibleAction::Click, None)],
+            vec![accessible_action(sort, AccessibleAction::Click, None)],
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        assert!(
-            !tree
-                .nodes
-                .iter()
-                .any(|(_, node)| node.label() == Some("By You")),
-            "Albums has no owned playlists to filter"
-        );
-        let playlists = accessible_node(&tree, "Playlists", Role::Button);
+        let name = menu_item(&tree, "Name");
         accessible_frame(
             &ctx,
             &mut app,
-            vec![accessible_action(playlists, AccessibleAction::Click, None)],
+            vec![accessible_action(name, AccessibleAction::Click, None)],
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let trigger = accessible_node(&tree, "Playlists · Recent", Role::Button);
-        accessible_frame(
-            &ctx,
-            &mut app,
-            vec![accessible_action(trigger, AccessibleAction::Click, None)],
+        trigger(&tree, "Albums");
+        trigger(&tree, "Name");
+        assert_eq!(
+            app.settings
+                .library_sort
+                .get(&crate::settings::LibraryShelf::Albums),
+            Some(&crate::settings::LibrarySort::Name)
         );
-        let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let by_you = accessible_node(&tree, "By You", Role::Switch);
-        assert!(app.settings.library_by_you);
-        accessible_frame(
-            &ctx,
-            &mut app,
-            vec![accessible_action(by_you, AccessibleAction::Click, None)],
-        );
-        assert!(!app.settings.library_by_you);
-        let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let trigger = accessible_node(&tree, "Playlists · Recent", Role::Button);
-        accessible_frame(
-            &ctx,
-            &mut app,
-            vec![accessible_action(trigger, AccessibleAction::Click, None)],
-        );
-        let tree = accessible_frame(&ctx, &mut app, vec![]);
-        accessible_node(&tree, "Discover Weekly", Role::Button);
         app.backend.shutdown();
     }
 
@@ -2764,14 +2733,10 @@ mod tests {
             let home = accessible_node(&tree, &gettext(locale, "Home"), Role::Button);
             let search = accessible_node(&tree, &gettext(locale, "Search"), Role::Button);
             accessible_node(&tree, &gettext(locale, "Create a playlist"), Role::Button);
-            // The shelves, their sorts and By You now live in one menu,
-            // whose button names the shelf and the sort below it.
-            let trigger = crate::ui::sidebar::library_menu_label(
-                locale,
-                crate::settings::LibraryShelf::Playlists,
-                crate::settings::LibrarySort::RecentlyPlayed,
-            );
-            accessible_node(&tree, &trigger, Role::Button);
+            // Show and Sort are two dropdowns on one row: one names the
+            // shelf, the other the order it is in.
+            accessible_node(&tree, &gettext(locale, "Playlists"), Role::Button);
+            accessible_node(&tree, &gettext(locale, "Recent"), Role::Button);
             let liked = accessible_node(&tree, &gettext(locale, "Liked Songs"), Role::Button);
             accessible_frame(
                 &ctx,

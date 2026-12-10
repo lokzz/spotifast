@@ -130,11 +130,6 @@ msgstr "아티스트"
 msgid "Podcasts"
 msgstr "팟캐스트"
 
-#. Translators: Library filter for playlists created by the signed-in user.
-#: src/ui/sidebar.rs:1186
-msgid "By You"
-msgstr "내가 만든 항목"
-
 #: src/ui/sidebar.rs:1214
 msgid "Search in Your Library"
 msgstr "내 라이브러리에서 검색"

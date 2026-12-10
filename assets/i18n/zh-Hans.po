@@ -130,11 +130,6 @@ msgstr "艺人"
 msgid "Podcasts"
 msgstr "播客"
 
-#. Translators: Library filter for playlists created by the signed-in user.
-#: src/ui/sidebar.rs:1186
-msgid "By You"
-msgstr "由你创建"
-
 #: src/ui/sidebar.rs:1214
 msgid "Search in Your Library"
 msgstr "在音乐库中搜索"

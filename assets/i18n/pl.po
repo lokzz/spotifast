@@ -131,11 +131,6 @@ msgstr "Wykonawcy"
 msgid "Podcasts"
 msgstr "Podcasty"
 
-#. Translators: Library filter for playlists created by the signed-in user.
-#: src/ui/sidebar.rs:1186
-msgid "By You"
-msgstr "Twoje"
-
 #: src/ui/sidebar.rs:1214
 msgid "Search in Your Library"
 msgstr "Przeszukaj swoją bibliotekę"

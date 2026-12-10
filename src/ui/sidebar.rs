@@ -353,8 +353,8 @@ pub(crate) fn selected_sort(app: &App, shelf: Filter) -> LibrarySort {
     }
 }
 
-/// The shelf's name, as the trigger and its menu say it.
-fn shelf_label(locale: Locale, shelf: Filter) -> std::borrow::Cow<'static, str> {
+/// The shelf's name, as the Show trigger and its menu say it.
+pub(crate) fn shelf_label(locale: Locale, shelf: Filter) -> std::borrow::Cow<'static, str> {
     match shelf {
         Filter::Playlists => gettext(locale, "Playlists"),
         Filter::Albums => gettext(locale, "Albums"),
@@ -363,8 +363,8 @@ fn shelf_label(locale: Locale, shelf: Filter) -> std::borrow::Cow<'static, str> 
     }
 }
 
-/// The sort's short name, as the trigger and its menu say it.
-fn sort_label(locale: Locale, sort: LibrarySort) -> std::borrow::Cow<'static, str> {
+/// The sort's short name, as the Sort trigger and its menu say it.
+pub(crate) fn sort_label(locale: Locale, sort: LibrarySort) -> std::borrow::Cow<'static, str> {
     match sort {
         LibrarySort::Library => gettext(locale, "Library order"),
         LibrarySort::RecentlyPlayed => gettext(locale, "Recent"),
@@ -375,15 +375,6 @@ fn sort_label(locale: Locale, sort: LibrarySort) -> std::borrow::Cow<'static, st
     }
 }
 
-/// The trigger's label: the shelf, then the sort the list below it is in.
-pub(crate) fn library_menu_label(locale: Locale, shelf: Filter, sort: LibrarySort) -> String {
-    format!(
-        "{} · {}",
-        shelf_label(locale, shelf),
-        sort_label(locale, sort)
-    )
-}
-
 /// Whether a shelf's menu offers this sort, the same choices it always had.
 fn sort_offered(app: &App, shelf: Filter, sort: LibrarySort) -> bool {
     sort.supports(shelf)
@@ -391,15 +382,16 @@ fn sort_offered(app: &App, shelf: Filter, sort: LibrarySort) -> bool {
         && !(sort == LibrarySort::Local && app.settings.sidebar_order.is_empty())
 }
 
-/// One menu for the library: the shelf, the sort it is in, and By You.
-/// The trigger names both the shelf and its current sort, so the whole
-/// heading takes one row instead of a shelf row and a sort row.
-fn library_menu(app: &mut App, ui: &mut egui::Ui, shelf: &mut Filter) {
-    let locale = app.locale;
-    let palette = app.palette;
-    let selected = selected_sort(app, *shelf);
-    let label = library_menu_label(locale, *shelf, selected);
-    let response = ui.add(
+/// The library triggers' shared look: the merged control's fill, corner and
+/// height, so the Show and Sort buttons match each other and the row they
+/// replace. `width` is the room the trigger takes, natural when zero.
+fn library_trigger(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    width: f32,
+) -> egui::Response {
+    ui.add(
         egui::Button::image_and_text(
             Icon::ChevronDown.image(palette.text, 15.0),
             egui::RichText::new(label).font(theme::medium(13.0)),
@@ -407,10 +399,16 @@ fn library_menu(app: &mut App, ui: &mut egui::Ui, shelf: &mut Filter) {
         .wrap()
         .fill(palette.surface)
         .corner_radius(12)
-        .min_size(vec2(0.0, 28.0)),
-    );
+        .min_size(vec2(width, 28.0)),
+    )
+}
+
+/// The Show dropdown: the shelf whose list the Library shows. The trigger
+/// takes the room the Sort trigger leaves, so the row stays one line.
+fn show_menu(ui: &mut egui::Ui, palette: &Palette, locale: Locale, shelf: &mut Filter) {
+    let label = shelf_label(locale, *shelf);
+    let response = library_trigger(ui, palette, &label, ui.available_width());
     fastframe_ui::Menu::new().show(&response, |ui| {
-        ui.label(gettext(locale, "Show…"));
         for value in [
             Filter::Playlists,
             Filter::Albums,
@@ -427,66 +425,71 @@ fn library_menu(app: &mut App, ui: &mut egui::Ui, shelf: &mut Filter) {
                 *shelf = value;
             }
         }
-        ui.separator();
-        ui.label(gettext(locale, "Sort…"));
-        for sort in [
-            LibrarySort::Library,
-            LibrarySort::RecentlyPlayed,
-            LibrarySort::Name,
-            LibrarySort::RecentlyAdded,
-            LibrarySort::Local,
-            LibrarySort::Spotify,
-        ] {
-            if !sort_offered(app, *shelf, sort) {
-                continue;
-            }
-            let label = sort_label(locale, sort);
+    });
+}
+
+/// The Sort dropdown: the order the shelf is in, offering only the sorts
+/// that shelf supports. Returns the sort picked in the menu, if any.
+fn sort_menu(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    locale: Locale,
+    selected: LibrarySort,
+    offered: &[LibrarySort],
+) -> Option<LibrarySort> {
+    let label = sort_label(locale, selected);
+    let response = library_trigger(ui, palette, &label, 0.0);
+    let mut picked = None;
+    fastframe_ui::Menu::new().show(&response, |ui| {
+        for &sort in offered {
             if ui
-                .add(fastframe_ui::MenuItem::new(label).checked(sort == selected))
+                .add(
+                    fastframe_ui::MenuItem::new(sort_label(locale, sort)).checked(sort == selected),
+                )
                 .clicked()
             {
-                app.actions.push(Action::SetLibrarySort {
-                    shelf: *shelf,
-                    sort,
-                });
+                picked = Some(sort);
             }
         }
-        if *shelf == Filter::Playlists {
-            ui.separator();
-            let mut by_you = app.settings.library_by_you;
-            // Translators: Library filter for playlists created by the signed-in user.
-            let label = gettext(locale, "By You");
-            let inner = ui.ui();
-            // Label on the left, switch on the right, in a row only as wide
-            // as the two need: a right-to-left layout in the menu's whole
-            // width would stretch the menu across the sidebar.
-            let text_width = crate::bidi::layout_line(
-                inner.painter(),
-                &*label,
-                theme::regular(13.5),
-                palette.text,
-            )
-            .size()
-            .x;
-            inner.add_space(2.0);
-            inner.horizontal(|ui| {
-                ui.add_space(8.0);
-                ui.allocate_ui_with_layout(
-                    vec2(text_width + 54.0, 24.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        theme::text(ui, &*label, theme::regular(13.5), palette.text);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if super::widgets::switch(ui, &palette, &label, &mut by_you).changed() {
-                                app.actions.push(Action::SetLibraryByYou(by_you));
-                            }
-                        });
-                    },
-                );
-            });
-            inner.add_space(2.0);
-        }
     });
+    picked
+}
+
+/// The Library heading as one row: Show on the left, in the room the Sort
+/// trigger leaves, and Sort at the end. Each names its own current value, so
+/// the row says which shelf is shown and how it is ordered.
+fn library_controls(app: &mut App, ui: &mut egui::Ui, shelf: &mut Filter) {
+    let locale = app.locale;
+    let palette = app.palette;
+    let selected = selected_sort(app, *shelf);
+    let offered: Vec<LibrarySort> = [
+        LibrarySort::Library,
+        LibrarySort::RecentlyPlayed,
+        LibrarySort::Name,
+        LibrarySort::RecentlyAdded,
+        LibrarySort::Local,
+        LibrarySort::Spotify,
+    ]
+    .into_iter()
+    .filter(|sort| sort_offered(app, *shelf, *sort))
+    .collect();
+    let mut shown = *shelf;
+    let picked = egui::Sides::new()
+        .height(28.0)
+        .shrink_left()
+        .show(
+            ui,
+            |ui| show_menu(ui, &palette, locale, &mut shown),
+            |ui| sort_menu(ui, &palette, locale, selected, &offered),
+        )
+        .1;
+    *shelf = shown;
+    if let Some(sort) = picked {
+        app.actions.push(Action::SetLibrarySort {
+            shelf: *shelf,
+            sort,
+        });
+    }
 }
 
 fn saved_time(value: Option<&str>) -> Option<i64> {
@@ -785,10 +788,9 @@ fn paint_expanded_art(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
 }
 
 /// Project the playlist shelf without changing its saved order or pins.
-/// The Spotify order keeps the folder tree; ownership filtering then hides
-/// playlists the account does not own and folders left empty, with counts
-/// reflecting the visible rows. Text search stays flat so matches in
-/// collapsed folders remain reachable. Liked Songs belongs to the account.
+/// The Spotify order keeps the folder tree, and text search stays flat so
+/// matches in collapsed folders remain reachable. Liked Songs belongs to
+/// the account.
 fn playlist_rows(app: &App, sort: LibrarySort, needle: &str, entries: &mut Vec<Entry>) {
     let liked = liked_entry(app);
     if needle.is_empty() || liked.name.to_lowercase().contains(needle) {
@@ -809,9 +811,6 @@ fn playlist_rows(app: &App, sort: LibrarySort, needle: &str, entries: &mut Vec<E
         folder_rows(app, user_id.unwrap_or(""), entries);
     } else if let Some(playlists) = app.library.playlists.get() {
         for (index, playlist) in playlists.iter().enumerate() {
-            if app.settings.library_by_you && !user_id.is_some_and(|id| playlist.owned_by(id)) {
-                continue;
-            }
             if !needle.is_empty() && !playlist.name.to_lowercase().contains(needle) {
                 continue;
             }
@@ -829,8 +828,6 @@ fn playlist_rows(app: &App, sort: LibrarySort, needle: &str, entries: &mut Vec<E
 }
 
 /// Playlist rows in account order, including collapsible folders (#95).
-/// With the By You filter only owned playlists are shown; folders left
-/// empty are hidden and their counts reflect the visible rows.
 fn folder_rows(app: &App, user_id: &str, entries: &mut Vec<Entry>) {
     use crate::player::RootlistEntry;
     let Some(playlists) = app.library.playlists.get() else {
@@ -841,36 +838,19 @@ fn folder_rows(app: &App, user_id: &str, entries: &mut Vec<Entry>) {
         .enumerate()
         .map(|(index, playlist)| (playlist.uri.as_str(), (index, playlist)))
         .collect();
-    let by_you = app.settings.library_by_you;
-    let owner = app.user_id().filter(|id| !id.is_empty());
-    let visible = |playlist: &crate::api::models::Playlist| {
-        !by_you || owner.is_some_and(|id| playlist.owned_by(id))
-    };
     let mut depth = 0u8;
     // Rows inside a rolled-up folder stay off the list; the stack knows
     // how deep the rolled-up one sits.
     let mut hidden_from: Option<u8> = None;
-    // Folders emptied by the ownership filter are skipped with their whole
-    // subtree; the depth below remembers where the skipped folder started.
-    let mut skipped_from: Option<u8> = None;
     let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for row in &app.rootlist {
         match row {
             RootlistEntry::FolderStart { id, name } => {
-                if skipped_from.is_some() || hidden_from.is_some() {
+                if hidden_from.is_some() {
                     depth += 1;
                     continue;
                 }
-                let count = if by_you {
-                    folder_visible_playlists(&app.rootlist, &by_uri, &visible, id)
-                } else {
-                    folder_playlists(&app.rootlist, id)
-                };
-                if by_you && count == 0 {
-                    skipped_from = Some(depth);
-                    depth += 1;
-                    continue;
-                }
+                let count = folder_playlists(&app.rootlist, id);
                 let collapsed = app.collapsed_folders.contains(id);
                 entries.push(Entry {
                     image: None,
@@ -900,23 +880,14 @@ fn folder_rows(app: &App, user_id: &str, entries: &mut Vec<Entry>) {
             }
             RootlistEntry::FolderEnd => {
                 depth = depth.saturating_sub(1);
-                if skipped_from == Some(depth) {
-                    skipped_from = None;
-                }
                 if hidden_from == Some(depth) {
                     hidden_from = None;
                 }
             }
             RootlistEntry::Playlist(uri) => {
-                if skipped_from.is_some() {
-                    continue;
-                }
                 let Some((index, playlist)) = by_uri.get(uri.as_str()) else {
                     continue;
                 };
-                if !visible(playlist) {
-                    continue;
-                }
                 if !seen.insert(uri.as_str()) {
                     continue;
                 }
@@ -938,9 +909,6 @@ fn folder_rows(app: &App, user_id: &str, entries: &mut Vec<Entry>) {
     // Playlists the rootlist has not met yet, the newly followed, wait at
     // the end rather than vanish.
     for (index, playlist) in playlists.iter().enumerate() {
-        if !visible(playlist) {
-            continue;
-        }
         if !seen.contains(playlist.uri.as_str()) {
             entries.push(playlist_entry(
                 app.locale,
@@ -953,48 +921,6 @@ fn folder_rows(app: &App, user_id: &str, entries: &mut Vec<Entry>) {
             ));
         }
     }
-}
-
-/// How many playlists a folder holds that pass the ownership filter,
-/// nested ones included. Counts occurrences like `folder_playlists`.
-fn folder_visible_playlists(
-    rootlist: &[crate::player::RootlistEntry],
-    by_uri: &std::collections::HashMap<&str, (usize, &crate::api::models::Playlist)>,
-    visible: &impl Fn(&crate::api::models::Playlist) -> bool,
-    id: &str,
-) -> usize {
-    use crate::player::RootlistEntry;
-    let mut counting = false;
-    let mut depth = 0usize;
-    let mut count = 0;
-    for row in rootlist {
-        match row {
-            RootlistEntry::FolderStart { id: this, .. } => {
-                if counting {
-                    depth += 1;
-                } else if this == id {
-                    counting = true;
-                    depth = 1;
-                }
-            }
-            RootlistEntry::FolderEnd if counting => {
-                depth -= 1;
-                if depth == 0 {
-                    return count;
-                }
-            }
-            RootlistEntry::Playlist(uri)
-                if counting
-                    && by_uri
-                        .get(uri.as_str())
-                        .is_some_and(|(_, playlist)| visible(playlist)) =>
-            {
-                count += 1;
-            }
-            _ => {}
-        }
-    }
-    count
 }
 
 /// How many playlists a folder holds, nested ones included.
@@ -1238,10 +1164,11 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     });
     ui.add_space(6.0);
 
-    // The shelf, its sort and By You share one menu and one row, so the list
-    // starts higher than the two control rows it replaces.
+    // Show and Sort share one row: the shelf, then the order it is in. The
+    // row is the height the single merged control took, so the saved space
+    // stays saved.
     ui.horizontal(|ui| {
-        library_menu(app, ui, &mut filter);
+        library_controls(app, ui, &mut filter);
     });
     let sort = selected_sort(app, filter);
     ui.data_mut(|data| {
@@ -2434,228 +2361,40 @@ mod ordering_tests {
         entries
     }
 
-    /// Verify that ownership filtering composes with search and pins while
-    /// retaining source indices, sort selection, and the saved local arrangement.
+    /// Playlists of every owner stay in the shelf: By You is gone, and a
+    /// settings file that still says `library_by_you` loads and changes
+    /// nothing about what is shown.
     #[test]
-    fn by_you_uses_account_ownership_and_composes_with_search_sort_and_pins() {
-        let mut app = ownership_app("by-you");
-        app.settings.sidebar_order = [uri("b"), uri("c"), uri("a"), uri("d")].to_vec();
-        app.settings.pinned_contexts = [uri("b"), uri("a")].to_vec();
-        app.apply(Action::SetLibraryByYou(true), &egui::Context::default());
+    fn playlists_are_not_filtered_by_ownership() {
+        let app = ownership_app("no-by-you");
         let entries = projected(&app, "");
         assert!(entries.iter().any(|entry| entry.liked));
+        let shown: std::collections::HashSet<&str> = ids(&entries)
+            .into_iter()
+            .filter(|id| !id.is_empty())
+            .collect();
         assert_eq!(
-            ids(&entries)
-                .into_iter()
-                .filter(|id| !id.is_empty())
-                .collect::<Vec<_>>(),
-            ["a", "c"]
+            shown,
+            ["a", "b", "c", "d"].into_iter().collect(),
+            "every owner's playlist stays"
         );
+        let mut app = app;
+        app.settings = serde_json::from_str(r#"{"library_by_you": true}"#).unwrap();
         assert_eq!(
-            entries
-                .iter()
-                .find(|entry| entry.uri == uri("c"))
-                .unwrap()
-                .playlist_index,
-            Some(2)
-        );
-        assert_eq!(ids(&projected(&app, "alpha")), ["c"]);
-        assert!(projected(&app, "no match").is_empty());
-        app.settings
-            .library_sort
-            .insert(Filter::Playlists, LibrarySort::Name);
-        assert_eq!(ids(&projected(&app, "alpha")), ["c"]);
-        app.settings.pinned_contexts.clear();
-        let named = projected(&app, "");
-        assert_eq!(
-            named
-                .iter()
-                .filter(|entry| !entry.liked)
-                .map(|entry| entry.uri.as_str())
-                .collect::<Vec<_>>(),
-            [uri("c"), uri("a")]
-        );
-        app.apply(Action::SetLibraryByYou(false), &egui::Context::default());
-        assert_eq!(projected(&app, "").len(), 5);
-        assert_eq!(
-            app.settings.sidebar_order,
-            [uri("b"), uri("c"), uri("a"), uri("d")]
-        );
-        assert_eq!(selected_sort(&app, Filter::Playlists), LibrarySort::Name);
-        app.backend.shutdown();
-    }
-
-    /// Ensure changing accounts reevaluates ownership and that missing or empty
-    /// account identities never match playlists whose owners are unknown.
-    #[test]
-    fn by_you_rechecks_ownership_after_account_changes_and_keeps_missing_owners_out() {
-        let mut app = ownership_app("by-you-account");
-        app.settings.library_by_you = true;
-        app.user.as_mut().unwrap().id = "someone-else".into();
-        assert_eq!(ids(&projected(&app, "alpha")), ["b"]);
-        app.user = None;
-        assert!(projected(&app, "").iter().all(|entry| entry.liked));
-        app.library.playlists.get_mut().unwrap()[3].owner.id = Some(String::new());
-        assert!(projected(&app, "beta").is_empty());
-        app.backend.shutdown();
-    }
-
-    /// Ensure the owned view keeps collapsed folders collapsed, hides folders
-    /// left empty, and disabling it restores the tree without changing
-    /// folder expansion state.
-    #[test]
-    fn by_you_keeps_collapsed_folders_and_hides_emptied_ones() {
-        use crate::player::RootlistEntry;
-        let mut app = ownership_app("by-you-folders");
-        app.rootlist = vec![
-            RootlistEntry::FolderStart {
-                id: "folder".into(),
-                name: "Folder".into(),
-            },
-            RootlistEntry::Playlist(uri("c")),
-            RootlistEntry::FolderEnd,
-            RootlistEntry::FolderStart {
-                id: "empty".into(),
-                name: "Empty".into(),
-            },
-            RootlistEntry::Playlist(uri("b")),
-            RootlistEntry::FolderEnd,
-        ];
-        app.collapsed_folders = vec!["folder".into()];
-        app.settings
-            .library_sort
-            .insert(Filter::Playlists, LibrarySort::Spotify);
-        assert!(
-            projected(&app, "")
-                .iter()
-                .any(|entry| entry.folder.is_some())
-        );
-        assert!(
-            !projected(&app, "")
-                .iter()
-                .any(|entry| entry.uri == uri("c"))
-        );
-        app.settings.library_by_you = true;
-        let entries = projected(&app, "");
-        let folder = entries
-            .iter()
-            .find(|entry| {
-                entry
-                    .folder
-                    .as_ref()
-                    .is_some_and(|folder| folder.0 == "folder")
-            })
-            .expect("owned folder stays");
-        assert_eq!(folder.folder.as_ref().unwrap().2, 1);
-        assert_eq!(folder.depth, 0);
-        assert!(!entries.iter().any(|entry| {
-            entry
-                .folder
-                .as_ref()
-                .is_some_and(|folder| folder.0 == "empty")
-        }));
-        // The collapsed folder keeps hiding its owned playlist; the other
-        // owned playlist waits at the top level.
-        assert!(
-            !entries.iter().any(|entry| entry.uri == uri("c")),
-            "collapsed folders stay collapsed"
-        );
-        let top = entries
-            .iter()
-            .find(|entry| entry.uri == uri("a"))
-            .expect("owned top-level playlist stays");
-        assert_eq!(top.depth, 0);
-        assert!(entries.iter().any(|entry| entry.liked));
-        // Expanding reveals the owned playlist inside its folder.
-        app.collapsed_folders.clear();
-        let expanded = projected(&app, "");
-        let inside = expanded
-            .iter()
-            .find(|entry| entry.uri == uri("c"))
-            .expect("owned playlist in its folder");
-        assert_eq!(inside.depth, 1);
-        app.collapsed_folders = vec!["folder".into()];
-        app.settings.library_by_you = false;
-        let restored = projected(&app, "");
-        assert!(restored.iter().any(|entry| {
-            entry
-                .folder
-                .as_ref()
-                .is_some_and(|folder| folder.0 == "empty")
-        }));
-        assert_eq!(app.collapsed_folders, ["folder"]);
-        app.backend.shutdown();
-    }
-
-    /// Verify the owned Spotify order keeps folders, uses the first duplicate
-    /// rootlist entry, keeps unlisted playlists visible, and applies pins
-    /// without rewriting data.
-    #[test]
-    fn by_you_spotify_order_keeps_folders_first_occurrences_missing_rows_and_pins() {
-        use crate::player::RootlistEntry;
-        let mut app = ownership_app("by-you-rootlist-index");
-        let owner = app.user_id().unwrap().to_string();
-        app.library.playlists.get_mut().unwrap()[3].owner.id = Some(owner);
-        app.settings.library_by_you = true;
-        app.settings.liked_songs_pinned = false;
-        app.settings
-            .library_sort
-            .insert(Filter::Playlists, LibrarySort::Spotify);
-        app.rootlist = vec![
-            RootlistEntry::FolderStart {
-                id: "folder".into(),
-                name: "Folder".into(),
-            },
-            RootlistEntry::Playlist(uri("c")),
-            RootlistEntry::Playlist(uri("b")),
-            RootlistEntry::FolderEnd,
-            RootlistEntry::Playlist(uri("a")),
-            RootlistEntry::Playlist(uri("c")),
-        ];
-        let rootlist = app.rootlist.clone();
-        let entries = projected(&app, "");
-        let folder = entries
-            .iter()
-            .find(|entry| entry.folder.is_some())
-            .expect("folder stays with the filter on");
-        assert_eq!(folder.folder.as_ref().unwrap().2, 1);
-        assert_eq!(folder.depth, 0);
-        assert_eq!(
-            entries
-                .iter()
-                .find(|entry| entry.uri == uri("c"))
-                .expect("owned playlist stays in its folder")
-                .depth,
-            1
-        );
-        assert!(!entries.iter().any(|entry| entry.uri == uri("b")));
-        assert_eq!(ids(&entries), ["", "c", "a", "d", ""]);
-        app.settings.pinned_contexts = vec![uri("a")];
-        assert_eq!(ids(&projected(&app, "")), ["a", "", "c", "d", ""]);
-        assert_eq!(app.rootlist, rootlist);
-        assert_eq!(
-            app.library
-                .playlists
-                .get()
-                .unwrap()
-                .iter()
-                .map(|p| p.id.as_str())
-                .collect::<Vec<_>>(),
-            ["a", "b", "c", "d"]
+            ids(&projected(&app, "")).len(),
+            5,
+            "an old By You setting does not filter the shelf"
         );
         app.backend.shutdown();
     }
 
-    /// Check that pre-filter settings load with By You disabled and an enabled
-    /// preference survives serialization without requiring a settings migration.
+    /// An older settings file may still name `library_by_you`; it loads, and
+    /// writing the settings back drops the key.
     #[test]
-    fn by_you_defaults_off_in_older_settings_and_round_trips() {
-        let mut settings: Settings = serde_json::from_str("{}").unwrap();
-        assert!(!settings.library_by_you);
-        settings.library_by_you = true;
-        let restored: Settings =
-            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
-        assert!(restored.library_by_you);
+    fn older_settings_with_by_you_load_and_drop_the_key() {
+        let settings: Settings = serde_json::from_str(r#"{"library_by_you": true}"#).unwrap();
+        let text = serde_json::to_string(&settings).unwrap();
+        assert!(!text.contains("library_by_you"));
     }
 
     #[test]
@@ -2954,30 +2693,23 @@ mod ordering_tests {
         app.backend.shutdown();
     }
 
+    /// The two dropdowns each name their own value: the shelf on the left,
+    /// the order on the right, with no shared separator.
     #[test]
-    fn the_library_menu_label_names_the_shelf_then_its_sort() {
+    fn the_library_dropdowns_name_the_shelf_and_the_sort_separately() {
+        assert_eq!(shelf_label(Locale::English, Filter::Playlists), "Playlists");
         assert_eq!(
-            library_menu_label(
-                Locale::English,
-                Filter::Playlists,
-                LibrarySort::RecentlyPlayed
-            ),
-            "Playlists · Recent"
+            sort_label(Locale::English, LibrarySort::RecentlyPlayed),
+            "Recent"
         );
-        assert_eq!(
-            library_menu_label(Locale::English, Filter::Albums, LibrarySort::Library),
-            "Albums · Library order"
-        );
-        assert_eq!(
-            library_menu_label(Locale::English, Filter::Playlists, LibrarySort::Spotify),
-            "Playlists · Custom"
-        );
+        assert_eq!(shelf_label(Locale::English, Filter::Albums), "Albums");
+        assert_eq!(sort_label(Locale::English, LibrarySort::Spotify), "Custom");
     }
 
-    /// Each shelf keeps its own sort, and the trigger follows the shelf and
-    /// the sort together, so moving between them changes what it names.
+    /// Each shelf keeps its own sort, and each dropdown reports its own
+    /// current value as the shelf or the sort changes.
     #[test]
-    fn switching_shelf_shows_that_shelfs_own_sort_in_the_trigger() {
+    fn both_dropdowns_report_their_own_current_value() {
         let mut app = app("shelf-sort-label");
         app.settings
             .library_sort
@@ -2985,19 +2717,28 @@ mod ordering_tests {
         app.settings
             .library_sort
             .insert(Filter::Albums, LibrarySort::RecentlyAdded);
-        let label = |app: &App, shelf| {
-            library_menu_label(Locale::English, shelf, selected_sort(app, shelf))
+        let labels = |app: &App, shelf| {
+            (
+                shelf_label(Locale::English, shelf).into_owned(),
+                sort_label(Locale::English, selected_sort(app, shelf)).into_owned(),
+            )
         };
-        assert_eq!(label(&app, Filter::Playlists), "Playlists · Name");
-        assert_eq!(label(&app, Filter::Albums), "Albums · Recently added");
         assert_eq!(
-            label(&app, Filter::Artists),
-            "Artists · Library order",
+            labels(&app, Filter::Playlists),
+            ("Playlists".to_string(), "Name".to_string())
+        );
+        assert_eq!(
+            labels(&app, Filter::Albums),
+            ("Albums".to_string(), "Recently added".to_string())
+        );
+        assert_eq!(
+            labels(&app, Filter::Artists),
+            ("Artists".to_string(), "Library order".to_string()),
             "a shelf without a saved sort keeps its default"
         );
         assert_eq!(
-            label(&app, Filter::Playlists),
-            "Playlists · Name",
+            labels(&app, Filter::Playlists),
+            ("Playlists".to_string(), "Name".to_string()),
             "coming back to a shelf shows its own sort again"
         );
         app.backend.shutdown();
