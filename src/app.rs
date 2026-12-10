@@ -4908,6 +4908,16 @@ impl App {
             ctx.request_repaint_after(wait);
         }
         let now = Instant::now();
+        if !self.quick_search.open
+            && let Some(closed) = self.quick_search.closed_at
+        {
+            let remaining = crate::quick_search::RESTORE_FOR.saturating_sub(closed.elapsed());
+            if remaining.is_zero() {
+                self.quick_search.expire(now);
+            } else {
+                ctx.request_repaint_after(remaining);
+            }
+        }
         if self.winamp_level_reassert > 0 {
             self.winamp_level_reassert -= 1;
             self.push_winamp_level(ctx);
@@ -10151,6 +10161,25 @@ impl App {
                     Err(error) => self.search_failed(&gettext(self.locale, "Search"), error),
                 }
             }
+            ApiResponse::QuickSearch {
+                query,
+                serial,
+                result,
+            } => {
+                if serial != self.quick_search.serial || query != self.quick_search.committed {
+                    return;
+                }
+                self.quick_search.pending = false;
+                match result {
+                    Ok(results) => {
+                        self.quick_search.results = Some(results);
+                        self.quick_search.error = None;
+                    }
+                    Err(error) => {
+                        self.quick_search.error = Some(friendly_api_error(self.locale, &error));
+                    }
+                }
+            }
             ApiResponse::Artist { id, result } => {
                 if let Ok(artist) = &result {
                     if let Some(image) = pick_image(&artist.images, 64) {
@@ -10605,6 +10634,11 @@ impl App {
     fn close_quick_search(&mut self, ctx: &egui::Context) {
         let focus = self.quick_search.focus_before;
         self.quick_search.close(Instant::now());
+        let serial = self.quick_search.serial;
+        self.backend.api(ApiRequest::QuickSearch {
+            query: String::new(),
+            serial,
+        });
         if let Some(focus) = focus {
             ctx.memory_mut(|memory| memory.request_focus(focus));
         }
@@ -14120,6 +14154,21 @@ impl App {
             Action::FocusSearch => self.focus_search(),
             Action::OpenQuickSearch => self.open_quick_search(ctx),
             Action::CloseQuickSearch => self.close_quick_search(ctx),
+            Action::QuickSearchTyped => {
+                self.quick_search.typed(Instant::now());
+                let serial = self.quick_search.serial;
+                // An empty request only aborts the one a newer query replaces.
+                self.backend.api(ApiRequest::QuickSearch {
+                    query: String::new(),
+                    serial,
+                });
+                ctx.request_repaint_after(crate::quick_search::DEBOUNCE);
+            }
+            Action::QuickSearchCommit(query) => {
+                if let Some(serial) = self.quick_search.commit(query.clone()) {
+                    self.backend.api(ApiRequest::QuickSearch { query, serial });
+                }
+            }
             Action::FocusFilterOrSearch => {
                 if self.page_has_track_filter() {
                     self.collection_filter_focus = true;

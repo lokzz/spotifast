@@ -1,5 +1,7 @@
 //! The Ctrl/Cmd+K quick-search palette drawn over the current page.
 
+use std::time::Instant;
+
 use egui::{Color32, CornerRadius, Frame, Margin, Stroke};
 
 use crate::app::App;
@@ -59,8 +61,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 ui.available_width(),
             );
             if app.quick_search.query != before {
-                // The debounce starts on the next frame; until then the
-                // palette simply shows what is typed.
+                app.actions.push(Action::QuickSearchTyped);
+            }
+            if app.quick_search.due(Instant::now()) && !app.quick_search.query.trim().is_empty() {
+                app.actions
+                    .push(Action::QuickSearchCommit(app.quick_search.query.clone()));
             }
             ui.add_space(8.0);
             if app.quick_search.query.trim().is_empty() {
@@ -71,10 +76,16 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     &gettext(locale, "Search songs and artists"),
                     &gettext(locale, "Type a name to find it on Spotify."),
                 );
-            } else {
+            } else if let Some(error) = app.quick_search.error.clone() {
+                widgets::error_row(ui, app, &error, None);
+            } else if app.quick_search.pending || app.quick_search.results.is_none() {
+                widgets::loading_row(ui, &palette, locale);
+            } else if let Some(results) = &app.quick_search.results {
+                let songs = results.tracks.as_ref().map_or(0, |page| page.items.len());
+                let artists = results.artists.as_ref().map_or(0, |page| page.items.len());
                 ui.add(
                     egui::Label::new(
-                        egui::RichText::new(gettext(locale, "Searching…"))
+                        egui::RichText::new(format!("{songs} songs, {artists} artists"))
                             .font(theme::regular(14.0))
                             .color(palette.secondary),
                     )

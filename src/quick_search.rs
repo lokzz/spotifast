@@ -123,6 +123,11 @@ impl State {
         self.focus_field = true;
         self.nav = Nav::default();
         self.expanded = false;
+        if !self.query.trim().is_empty() && self.results.is_none() {
+            // A reopen after an answer was dropped asks again once the field
+            // settles, so the kept query is not left blank.
+            self.typed_at = Some(now);
+        }
     }
 
     /// Closes but keeps the query and results for a quick reopen.
@@ -784,6 +789,24 @@ mod tests {
         assert_eq!(nav.focus, Focus::BestBet);
         nav.up(true);
         assert_eq!(nav.focus, Focus::Field);
+    }
+
+    #[test]
+    fn a_new_query_supersedes_an_answer_still_in_flight() {
+        let now = Instant::now();
+        let mut state = State::default();
+        state.query = "portis".into();
+        state.open(now, None);
+        let first = state.commit("portis".into()).expect("a serial");
+        let typed = state.serial;
+        state.query = "portishead".into();
+        state.typed(now);
+        assert_ne!(state.serial, typed);
+        assert!(state.committed.is_empty(), "the old answer has no owner");
+        assert!(!state.due(now + Duration::from_millis(149)));
+        assert!(state.due(now + crate::quick_search::DEBOUNCE));
+        assert_eq!(state.commit("portishead".into()), Some(state.serial));
+        assert_ne!(first, state.serial);
     }
 
     #[test]

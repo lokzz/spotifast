@@ -1365,6 +1365,10 @@ pub enum Action {
     /// Ctrl/Cmd+K: open the quick search palette over the page.
     OpenQuickSearch,
     CloseQuickSearch,
+    /// A keystroke in the palette's field started a newer query.
+    QuickSearchTyped,
+    /// The palette's debounce committed a query to send.
+    QuickSearchCommit(String),
     /// Ctrl/Cmd+F: filter the page when it has a track filter, otherwise
     /// focus the search field as [`Action::FocusSearch`] does.
     FocusFilterOrSearch,

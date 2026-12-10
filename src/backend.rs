@@ -335,6 +335,11 @@ pub enum ApiRequest {
         query: String,
         serial: u64,
     },
+    /// Two kinds only for the quick palette, ten of each at most.
+    QuickSearch {
+        query: String,
+        serial: u64,
+    },
     SearchPlaylists {
         query: String,
         serial: u64,
@@ -600,6 +605,11 @@ pub enum ApiResponse {
         split: bool,
     },
     Search {
+        query: String,
+        serial: u64,
+        result: ApiResult<SearchResults>,
+    },
+    QuickSearch {
         query: String,
         serial: u64,
         result: ApiResult<SearchResults>,
@@ -1994,6 +2004,8 @@ struct Worker {
     /// Cached audio is being cleared on the disk worker.
     audio_cache_clearing: bool,
     search_tasks: Vec<tokio::task::AbortHandle>,
+    /// The single request the Ctrl+K palette has in flight.
+    quick_search_task: Option<tokio::task::AbortHandle>,
     /// A user changed engine-affecting settings while the current connection
     /// attempt was in flight. Its result is stale and must not be installed.
     engine_restart_pending: bool,
@@ -2116,6 +2128,7 @@ impl Worker {
             engine_busy: false,
             audio_cache_clearing: false,
             search_tasks: Vec::new(),
+            quick_search_task: None,
             engine_restart_pending: false,
             signed_in: false,
             premium: None,
@@ -2587,6 +2600,9 @@ impl Worker {
                     }
                 }
                 Command::Api(ApiRequest::Search { query, serial }) => self.search(query, serial),
+                Command::Api(ApiRequest::QuickSearch { query, serial }) => {
+                    self.quick_search(query, serial)
+                }
                 // A newer search cancels a page still loading for the old one.
                 Command::Api(request @ ApiRequest::SearchMore { .. }) => {
                     let task = self.dispatch(request);
@@ -5168,6 +5184,18 @@ impl Worker {
         self.search_tasks.push(self.dispatch(request));
     }
 
+    /// Run the palette's one request, aborting the one it replaces. An empty
+    /// query only aborts, which is what closing the palette asks for.
+    fn quick_search(&mut self, query: String, serial: u64) {
+        if let Some(task) = self.quick_search_task.take() {
+            task.abort();
+        }
+        if query.trim().is_empty() {
+            return;
+        }
+        self.quick_search_task = Some(self.dispatch(ApiRequest::QuickSearch { query, serial }));
+    }
+
     /// Cancel requests on sign-out and report completion under their original generation.
     fn dispatch(&self, request: ApiRequest) -> tokio::task::AbortHandle {
         let soloist = self
@@ -5330,6 +5358,7 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
             Operation::UserData
         }
         ApiRequest::SearchCatalogue { .. } => Operation::CatalogSearch,
+        ApiRequest::QuickSearch { .. } => Operation::CatalogSearch,
         ApiRequest::Search { .. } => Operation::PlaylistSearch,
         ApiRequest::PlaySearch { kind, .. } | ApiRequest::SearchMore { kind, .. }
             if kind == "playlist" =>
@@ -6070,6 +6099,11 @@ async fn handle(
                 &query,
                 &["track", "artist", "album", "show", "episode"]
             )),
+            query,
+            serial,
+        },
+        ApiRequest::QuickSearch { query, serial } => ApiResponse::QuickSearch {
+            result: routed!(search_capped(&query, &["track", "artist"], 10)),
             query,
             serial,
         },

@@ -1251,6 +1251,25 @@ impl ApiClient {
         self.get("/search", &params).await
     }
 
+    /// Search a few kinds for the quick palette, never asking for more than
+    /// `limit` of each so the request stays legal on a personal app.
+    pub async fn search_capped(
+        &self,
+        query: &str,
+        types: &[&str],
+        limit: u32,
+    ) -> Result<SearchResults> {
+        self.get(
+            "/search",
+            &[
+                ("q", query.to_string()),
+                ("type", types.join(",")),
+                ("limit", limit.min(self.search_limit).to_string()),
+            ],
+        )
+        .await
+    }
+
     pub async fn artist(&self, id: &str) -> Result<Artist> {
         self.get(&format!("/artists/{id}"), &[]).await
     }
