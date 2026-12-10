@@ -38,6 +38,28 @@ git checkout modular && git rebase main
 
 `origin` is intentionally unset: nothing is pushed anywhere.
 
+## Local dependency patch
+
+`fastframe-now-playing` (the desktop media controls: MPRIS on Linux, the
+media overlay on Windows, Now Playing on macOS) is patched from a sibling
+clone of [fastframe](https://github.com/crmne/fastframe), checked out at the
+`v0.19.0` tag:
+
+| what | where |
+| --- | --- |
+| clone | `C:\Users\user\Downloads\fastframe` |
+| crates | `crates/fastframe-now-playing` (patched), `crates/fastframe-desktop` (named by it) |
+| patched in | `Cargo.toml`, `[patch."https://github.com/crmne/fastframe"]` |
+
+The patch makes the Windows System Media Transport Controls show shuffle and
+the three repeat modes, sends their presses back to the app, and keeps the
+overlay's position following playback. souvlaki, which owns the crate's
+playback status and metadata, cannot set `ShuffleEnabled` or
+`AutoRepeatMode` or hear their change requests, so the crate's `src/smtc.rs`
+takes a second handle to the same window's controls. Until a fastframe
+release includes it, a build needs that sibling clone; `git checkout v0.19.0`
+there if it is missing. Upstream the patch when it is ready.
+
 ## Licence
 
 MIT, unchanged. See `LICENSE`.

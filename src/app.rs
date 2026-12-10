@@ -1051,6 +1051,56 @@ fn media_app() -> fastframe_now_playing::App {
     app
 }
 
+/// What the desktop's media controls show for `now`, with its cover already
+/// on disk when the system needs a file.
+///
+/// Still loading reads as paused, so Play resumes it. Under Soloist `now` is
+/// the remote snapshot, and its shuffle and repeat are the device's own.
+fn media_state(now: Option<&NowPlaying>, art_file: Option<PathBuf>) -> MediaState {
+    match now {
+        Some(now) => MediaState {
+            playback: if now.playing {
+                MediaPlayback::Playing
+            } else {
+                MediaPlayback::Paused
+            },
+            track: Some(MediaTrack {
+                id: now.uri.clone(),
+                title: now.title.clone(),
+                artists: now
+                    .artists
+                    .iter()
+                    .map(|artist| artist.name.clone())
+                    .collect(),
+                album: now.album_name.clone(),
+                duration: Some(Duration::from_millis(u64::from(now.duration_ms))),
+                art_file,
+                art_url: now
+                    .art_url
+                    .clone()
+                    .filter(|url| !url.starts_with(crate::local_tags::ART_SCHEME)),
+                url: Some(now.uri.clone()),
+                ..MediaTrack::default()
+            }),
+            position: Duration::from_millis(u64::from(now.position_ms)),
+            volume: Some(f64::from(now.volume_percent) / 100.0),
+            shuffle: Some(now.shuffle),
+            repeat: Some(match now.repeat {
+                RepeatMode::Off => MediaRepeat::Off,
+                RepeatMode::Track => MediaRepeat::Track,
+                RepeatMode::Context => MediaRepeat::Playlist,
+            }),
+            ..MediaState::default()
+        },
+        None => MediaState {
+            volume: Some(1.0),
+            shuffle: Some(false),
+            repeat: Some(MediaRepeat::Off),
+            ..MediaState::default()
+        },
+    }
+}
+
 const TRAY_SHOW: &str = "show";
 const TRAY_MAIN_WINDOW: &str = "main-window";
 const TRAY_PLAY_PAUSE: &str = "play-pause";
@@ -6312,49 +6362,7 @@ impl App {
             .now_playing()
             .and_then(|now| now.art_url)
             .and_then(|url| self.media_art_file(ctx, &url));
-        let state = match self.now_playing() {
-            Some(now) => MediaState {
-                // Still loading reads as paused: Play resumes it.
-                playback: if now.playing {
-                    MediaPlayback::Playing
-                } else {
-                    MediaPlayback::Paused
-                },
-                track: Some(MediaTrack {
-                    id: now.uri.clone(),
-                    title: now.title.clone(),
-                    artists: now
-                        .artists
-                        .iter()
-                        .map(|artist| artist.name.clone())
-                        .collect(),
-                    album: now.album_name.clone(),
-                    duration: Some(Duration::from_millis(u64::from(now.duration_ms))),
-                    art_file,
-                    art_url: now
-                        .art_url
-                        .clone()
-                        .filter(|url| !url.starts_with(crate::local_tags::ART_SCHEME)),
-                    url: Some(now.uri.clone()),
-                    ..MediaTrack::default()
-                }),
-                position: Duration::from_millis(u64::from(now.position_ms)),
-                volume: Some(f64::from(now.volume_percent) / 100.0),
-                shuffle: Some(now.shuffle),
-                repeat: Some(match now.repeat {
-                    RepeatMode::Off => MediaRepeat::Off,
-                    RepeatMode::Track => MediaRepeat::Track,
-                    RepeatMode::Context => MediaRepeat::Playlist,
-                }),
-                ..MediaState::default()
-            },
-            None => MediaState {
-                volume: Some(1.0),
-                shuffle: Some(false),
-                repeat: Some(MediaRepeat::Off),
-                ..MediaState::default()
-            },
-        };
+        let state = media_state(self.now_playing().as_ref(), art_file);
         if let Some(controls) = &mut self.media_controls {
             controls.update(state);
         }
@@ -29414,6 +29422,63 @@ mod tests {
         assert_eq!(app.media_art, None, "a path into a deleted cache");
 
         let _ = std::fs::remove_file(&file);
+    }
+
+    /// The desktop controls show the same playback, shuffle and repeat as
+    /// the window, whether that is this computer or a Soloist snapshot.
+    #[test]
+    fn the_desktop_controls_hear_the_shuffle_and_repeat_the_window_shows() {
+        let mut now = NowPlaying {
+            local: false,
+            device_name: Some("Soloist".into()),
+            device_kind: None,
+            uri: "spotify:track:1".into(),
+            id: None,
+            title: "Go".into(),
+            artists: Vec::new(),
+            subtitle: String::new(),
+            album_name: String::new(),
+            album_id: None,
+            show_id: None,
+            art_url: None,
+            art_small: None,
+            duration_ms: 200_000,
+            position_ms: 12_000,
+            playing: true,
+            loading: false,
+            shuffle: true,
+            repeat: RepeatMode::Context,
+            volume_percent: 70,
+            can_control: true,
+            can_set_volume: true,
+            is_episode: false,
+            resuming: false,
+        };
+
+        let state = media_state(Some(&now), None);
+        assert_eq!(state.playback, MediaPlayback::Playing);
+        assert_eq!(state.shuffle, Some(true));
+        assert_eq!(state.repeat, Some(MediaRepeat::Playlist));
+        assert_eq!(state.position, Duration::from_millis(12_000));
+        assert_eq!(state.volume, Some(0.7));
+        assert_eq!(
+            state.track.as_ref().map(|track| track.id.as_str()),
+            Some("spotify:track:1")
+        );
+
+        now.playing = false;
+        now.shuffle = false;
+        now.repeat = RepeatMode::Track;
+        let state = media_state(Some(&now), None);
+        assert_eq!(state.playback, MediaPlayback::Paused);
+        assert_eq!(state.shuffle, Some(false));
+        assert_eq!(state.repeat, Some(MediaRepeat::Track));
+
+        let stopped = media_state(None, None);
+        assert_eq!(stopped.playback, MediaPlayback::Stopped);
+        assert_eq!(stopped.shuffle, Some(false));
+        assert_eq!(stopped.repeat, Some(MediaRepeat::Off));
+        assert!(stopped.track.is_none());
     }
 
     /// Changes the conditions as the power reader would.
