@@ -126,6 +126,8 @@ pub enum Page {
     /// seed's URI.
     Radio(String),
     Queue,
+    /// The words of the playing track, following the song.
+    Lyrics,
     Settings,
 }
 
@@ -147,6 +149,7 @@ impl Page {
             Page::Show(id) => format!("show:{id}"),
             Page::Radio(seed) => format!("radio:{seed}"),
             Page::Queue => "queue".into(),
+            Page::Lyrics => "lyrics".into(),
             Page::Settings => "settings".into(),
         }
     }
@@ -163,6 +166,7 @@ impl Page {
             "podcasts" => Page::Podcasts,
             "episodes" => Page::Episodes,
             "queue" => Page::Queue,
+            "lyrics" => Page::Lyrics,
             "settings" => Page::Settings,
             other => {
                 let (kind, id) = other.split_once(':')?;
@@ -1397,7 +1401,7 @@ pub enum Action {
     PlayOnAnotherDevice,
     ToggleSidebar,
     ToggleQueuePanel,
-    ToggleLyricsPanel,
+    ToggleLyrics,
     /// Show or hide what friends are listening to, in the right panel.
     ToggleFriendsPanel,
     SetLyricsFullscreen(bool),

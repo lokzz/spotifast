@@ -651,11 +651,11 @@ Spotifast on Windows, macOS, or X11 again.
 
 Since 0.8.0, the top bar reserves room for the device and update
 badges beside Search. In narrow windows those badges show only their icons.
-The bar stays above the page. Library, Queue and Lyrics keep their full height.
-When the window narrows, Library, Queue and Lyrics give up width before the
+The bar stays above the page. Library and Queue keep their full height.
+When the window narrows, Library and Queue give up width before the
 top bar runs out of room, and return to the widths you chose once it widens.
-With Queue or Lyrics open, the window cannot be made narrower than the room
-they need beside the page.
+With the Queue open, the window cannot be made narrower than the room
+it needs beside the page.
 Hover to read the device name or available version; click to open the device
 picker or update window.
 
@@ -740,7 +740,7 @@ volume for Spotifast alone.
 
 The people button in the player bar, beside Queue and Lyrics, opens what the
 people you follow on Spotify are listening to. It takes the place of the
-Queue or Lyrics panel on the right, and they take its place in turn. While
+Queue panel on the right, and Queue takes its place in turn. While
 it is open it refreshes every 15 seconds.
 
 A blue dot on the avatar and bars in place of the time mean the person is
@@ -850,7 +850,8 @@ use your own Client ID, authorize it again in Settings as well.
 
 ## Lyrics
 
-Choose the microphone button in the player bar, or press **L**, to open lyrics.
+Choose the microphone button in the player bar, or press **L**, to open the
+lyrics page. A second press, or **Back**, returns to the page you came from.
 A local file from a playlist shows the words in a `.lrc` file of the same name
 beside it, or in its own tags, and the cover in its tags; otherwise lyrics come
 from LRCLIB by its artist, title, album and length.
@@ -861,7 +862,7 @@ below the sung line fill the view. Near the end, just enough room remains for
 the sung line to reach its follow position about a fifth of the way down.
 Untimed lyrics stop with only a small margin below the last line.
 
-The expand button in the lyrics panel or at the right of the player bar, or
+The expand button on the lyrics page or at the right of the player bar, or
 **F** when no text field has focus, opens lyrics in full screen. A narrow
 window has no room for the player bar's button. Press **F** or **Esc**, or
 choose the shrink button, to return to your previous window size. Full-screen lyrics

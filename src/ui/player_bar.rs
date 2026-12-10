@@ -1115,7 +1115,7 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         ui,
         Icon::Mic,
         18.0,
-        if app.show_lyrics_panel {
+        if matches!(app.page(), Page::Lyrics) || app.lyrics_fullscreen.is_some() {
             palette.accent
         } else {
             palette.secondary
@@ -1125,7 +1125,7 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     )
     .clicked()
     {
-        app.actions.push(Action::ToggleLyricsPanel);
+        app.actions.push(Action::ToggleLyrics);
     }
     // The Listening activity button is the first to go in a narrow window,
     // so it never crowds the transport.

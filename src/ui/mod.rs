@@ -102,9 +102,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if app.show_queue_panel {
             queue::side_panel(app, ui);
         }
-        if app.show_lyrics_panel {
-            lyrics::side_panel(app, ui);
-        }
         if app.show_friends_panel {
             friends::side_panel(app, ui);
         }
@@ -152,7 +149,7 @@ fn keep_room_for_panels(app: &App, ctx: &Context) {
     let width = main_min_width(
         topbar::least_width(ctx),
         panels && app.settings.sidebar_visible,
-        panels && (app.show_queue_panel || app.show_lyrics_panel || app.show_friends_panel),
+        panels && (app.show_queue_panel || app.show_friends_panel),
     )
     .round();
     let id = Id::unique("main-min-width");
@@ -359,6 +356,25 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
             let page_key = page.encode();
+            // The lyrics page makes its own scroll area so the words fill
+            // the room under the top bar, and follow the song.
+            if page == Page::Lyrics {
+                Frame::new()
+                    .inner_margin(Margin {
+                        left: widgets::PAGE_PADDING as i8,
+                        right: widgets::PAGE_PADDING as i8,
+                        top: 4,
+                        bottom: 12,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        lyrics::page(app, ui);
+                        if app.dialog.is_none() && !app.show_devices {
+                            keys::scroll_page(ui);
+                        }
+                    });
+                return;
+            }
             let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
             if let Some((_, offset)) = app.restore_scroll.take().filter(|(at, _)| *at == page_key) {
                 area = area.vertical_scroll_offset(offset);
@@ -393,6 +409,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 Page::Show(id) => show::show(app, ui, &id),
                                 Page::Radio(seed) => radio::radio(app, ui, &seed),
                                 Page::Queue => queue::page(app, ui),
+                                Page::Lyrics => {}
                                 Page::Settings => settings::show(app, ui),
                             }
                         });
@@ -625,31 +642,26 @@ pub(super) struct WindowControlsReservation {
     pub topbar_width: f32,
     pub topbar_top: f32,
     pub queue_top: f32,
-    pub lyrics_top: f32,
 }
 
 /// The caption buttons on the right belong to the outermost header: the
-/// queue's or the lyrics' when either panel is open, otherwise the top bar,
-/// beside its controls or above them when the page is too narrow.
+/// queue's when its panel is open, otherwise the top bar, beside its controls
+/// or above them when the page is too narrow.
 fn controls_reservation(
     footprint: fastframe_titlebar::Footprint,
     queue: bool,
-    lyrics: bool,
     topbar_width: f32,
 ) -> WindowControlsReservation {
     let mut space = WindowControlsReservation {
         topbar_width: 0.0,
         topbar_top: 0.0,
         queue_top: 0.0,
-        lyrics_top: 0.0,
     };
     if footprint.right <= 0.0 {
         return space;
     }
     if queue {
         space.queue_top = footprint.height;
-    } else if lyrics {
-        space.lyrics_top = footprint.height;
     } else {
         let reserve = footprint.reserve(topbar_width, TOPBAR_MIN_CONTENT);
         space.topbar_width = reserve.inline_width;
@@ -674,13 +686,11 @@ pub(super) fn linux_left_controls_inset(ctx: &egui::Context) -> f32 {
 pub(super) fn window_controls_reservation(
     ctx: &egui::Context,
     queue: bool,
-    lyrics: bool,
     topbar_width: f32,
 ) -> WindowControlsReservation {
     controls_reservation(
         fastframe_titlebar::footprint(ctx, theme::CUSTOM_TOP_BAR_HEIGHT),
         queue,
-        lyrics,
         topbar_width,
     )
 }
@@ -799,40 +809,32 @@ mod window_chrome_tests {
 
     #[test]
     fn caption_space_belongs_to_the_outermost_header() {
-        let values = |footprint, queue, lyrics| {
-            let space = controls_reservation(footprint, queue, lyrics, f32::INFINITY);
-            [
-                space.topbar_width,
-                space.topbar_top,
-                space.queue_top,
-                space.lyrics_top,
-            ]
+        let values = |footprint, queue| {
+            let space = controls_reservation(footprint, queue, f32::INFINITY);
+            [space.topbar_width, space.topbar_top, space.queue_top]
         };
         let [width, height] = [BUTTONS.right, BUTTONS.height];
-        assert_eq!(values(BUTTONS, false, false), [width, 0.0, 0.0, 0.0]);
-        assert_eq!(values(BUTTONS, true, false), [0.0, 0.0, height, 0.0]);
-        assert_eq!(values(BUTTONS, false, true), [0.0, 0.0, 0.0, height]);
-        assert_eq!(values(BUTTONS, true, true), [0.0, 0.0, height, 0.0]);
+        assert_eq!(values(BUTTONS, false), [width, 0.0, 0.0]);
+        assert_eq!(values(BUTTONS, true), [0.0, 0.0, height]);
         // No buttons on the right: full screen, the native frame, macOS's
         // traffic lights, or a GNOME layout with them all on the left.
         let none = Footprint {
             left: 50.0,
             ..Footprint::default()
         };
-        for (queue, lyrics) in [(false, false), (true, false), (false, true)] {
-            assert_eq!(values(none, queue, lyrics), [0.0; 4]);
+        for queue in [false, true] {
+            assert_eq!(values(none, queue), [0.0; 3]);
         }
     }
 
     #[test]
     fn minimum_windows_window_stacks_caption_space_above_the_topbar() {
         let available = 760.0 - 250.0;
-        let space = controls_reservation(BUTTONS, false, false, available);
+        let space = controls_reservation(BUTTONS, false, available);
         assert_eq!(space.topbar_width, 0.0);
         assert_eq!(space.topbar_top, BUTTONS.height);
 
-        let inline =
-            controls_reservation(BUTTONS, false, false, TOPBAR_MIN_CONTENT + BUTTONS.right);
+        let inline = controls_reservation(BUTTONS, false, TOPBAR_MIN_CONTENT + BUTTONS.right);
         assert_eq!(inline.topbar_width, BUTTONS.right);
         assert_eq!(inline.topbar_top, 0.0);
     }

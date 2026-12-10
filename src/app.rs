@@ -751,9 +751,8 @@ pub struct App {
     /// Successful uploads stay visible while Spotify propagates the new image.
     uploaded_covers: std::collections::HashMap<String, crate::playlist_cover::PendingCover>,
     pub show_queue_panel: bool,
-    pub show_lyrics_panel: bool,
     /// Friend activity takes the right panel's place, so at most one of the
-    /// Queue, Lyrics and Friend activity is open.
+    /// Queue and Friend activity is open.
     pub show_friends_panel: bool,
     /// What friends last played. A refresh keeps the last answer on screen.
     pub friends: Loadable<Vec<crate::session_reads::FriendActivity>>,
@@ -1574,7 +1573,6 @@ impl App {
             cover_uploads: HashMap::new(),
             uploaded_covers: Default::default(),
             show_queue_panel: session.queue_open.unwrap_or(false),
-            show_lyrics_panel: false,
             show_friends_panel: false,
             friends: Loadable::NotLoaded,
             friends_in_flight: false,
@@ -3830,7 +3828,9 @@ impl App {
                         }
                         if matches!(self.lyrics, Loadable::Loaded(None) | Loadable::Failed(_)) {
                             self.lyrics = Loadable::NotLoaded;
-                            if self.show_lyrics_panel || self.lyrics_fullscreen.is_some() {
+                            if matches!(self.page(), Page::Lyrics)
+                                || self.lyrics_fullscreen.is_some()
+                            {
                                 self.request_lyrics();
                             }
                         }
@@ -4039,6 +4039,11 @@ impl App {
             Page::Queue => {
                 if self.queue.needs_load() {
                     self.refresh_queue(true);
+                }
+            }
+            Page::Lyrics => {
+                if self.lyrics.needs_load() {
+                    self.request_lyrics();
                 }
             }
             Page::Settings => {}
@@ -4749,9 +4754,9 @@ impl App {
         {
             self.refresh_queue(true);
         }
-        if self.show_lyrics_panel || self.lyrics_fullscreen.is_some() {
-            // Fullscreen shows lyrics without the panel flag when the
-            // queue column is open; a track change must refresh them.
+        if matches!(self.page(), Page::Lyrics) || self.lyrics_fullscreen.is_some() {
+            // Fullscreen shows lyrics without the page being open; a track
+            // change must refresh them.
             self.request_lyrics();
         }
     }
@@ -7000,6 +7005,11 @@ impl App {
             Page::Queue => {
                 if self.network_reachable {
                     self.refresh_queue(true);
+                }
+            }
+            Page::Lyrics => {
+                if self.lyrics.needs_load() {
+                    self.request_lyrics();
                 }
             }
             Page::Settings => self.refresh_autostart(),
@@ -13241,6 +13251,20 @@ impl App {
         }
     }
 
+    /// Leaves full screen and shows the lyrics page in the normal layout,
+    /// the way the lyrics panel used to be left open. A trip from a skin
+    /// keeps its own window instead.
+    fn leave_lyrics_fullscreen_to_page(&mut self, ctx: &egui::Context) {
+        if self.lyrics_fullscreen.is_none() {
+            return;
+        }
+        let trip = self.skin_return;
+        self.leave_lyrics_fullscreen(ctx);
+        if !trip && !matches!(self.page(), Page::Lyrics) {
+            self.open(Page::Lyrics);
+        }
+    }
+
     /// Apply one queued UI action after drawing, updating optimistic local state
     /// and scheduling any backend work or preference persistence it requires.
     pub(crate) fn apply(&mut self, action: Action, ctx: &egui::Context) {
@@ -14197,18 +14221,25 @@ impl App {
             Action::ToggleQueuePanel => {
                 self.show_queue_panel = !self.show_queue_panel;
                 if self.show_queue_panel {
-                    self.show_lyrics_panel = false;
                     self.show_friends_panel = false;
                     self.refresh_queue(true);
                 }
             }
-            Action::ToggleLyricsPanel => {
+            Action::ToggleLyrics => {
+                let was_fullscreen = self.lyrics_fullscreen.is_some();
                 self.leave_lyrics_fullscreen(ctx);
-                self.show_lyrics_panel = !self.show_lyrics_panel;
-                if self.show_lyrics_panel {
-                    self.show_queue_panel = false;
-                    self.show_friends_panel = false;
+                if matches!(self.page(), Page::Lyrics) && !was_fullscreen {
+                    // A second press used to close the panel, so it steps
+                    // back to the page lyrics were opened from.
+                    if self.can_go_back() {
+                        self.actions.push(Action::Back);
+                    } else {
+                        self.open(Page::Home);
+                    }
+                } else {
+                    self.open(Page::Lyrics);
                     self.lyrics_following = true;
+                    self.lyrics_line_shown = None;
                     self.request_lyrics();
                 }
             }
@@ -14216,7 +14247,6 @@ impl App {
                 self.show_friends_panel = !self.show_friends_panel;
                 if self.show_friends_panel {
                     self.show_queue_panel = false;
-                    self.show_lyrics_panel = false;
                     self.refresh_friends();
                 }
             }
@@ -14240,23 +14270,19 @@ impl App {
                     }
                     self.lyrics_fullscreen_seen = false;
                     // The queue flag is preserved: an open side panel becomes
-                    // the fullscreen queue column instead of vanishing. The
-                    // lyrics panel yields, so normal mode never shows both.
-                    if !self.show_queue_panel {
-                        self.show_lyrics_panel = true;
-                    }
+                    // the fullscreen queue column instead of vanishing.
                     self.show_friends_panel = false;
                     self.lyrics_following = true;
                     self.lyrics_line_shown = None;
                     self.request_lyrics();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
                 } else if !fullscreen {
-                    self.leave_lyrics_fullscreen(ctx);
+                    self.leave_lyrics_fullscreen_to_page(ctx);
                 }
             }
             Action::LyricsLineShown(line) => {
                 // Escape or navigation may already have left the view earlier
-                // in this frame. The returning panel still needs to reposition.
+                // in this frame. The returning page still needs to reposition.
                 if self.lyrics_fullscreen.is_some() {
                     self.lyrics_line_shown = Some(line);
                 }
@@ -15814,7 +15840,7 @@ impl App {
             if ctx.input(|input| input.viewport().fullscreen.unwrap_or(false)) {
                 self.lyrics_fullscreen_seen = true;
             } else if self.lyrics_fullscreen_seen {
-                self.leave_lyrics_fullscreen(ctx);
+                self.leave_lyrics_fullscreen_to_page(ctx);
             }
         }
         // Switch to the main window when sign-in is required.
@@ -17173,7 +17199,7 @@ mod tests {
         app.attach(&ctx);
         crate::demo::populate(&mut app);
         app.settings.sidebar_visible = true;
-        app.show_lyrics_panel = true;
+        app.show_queue_panel = true;
 
         let panels = draw(&ctx, &mut app, false).expect("the panels raise the minimum");
         assert!(panels > crate::window::MAIN_MIN_SIZE[0], "{panels}");
@@ -17408,7 +17434,9 @@ mod tests {
             crate::demo::populate(&mut app);
             app.settings.middle_click_autoscroll = chosen;
             app.show_queue_panel = false;
-            app.show_lyrics_panel = !skinned;
+            if !skinned {
+                app.open(Page::Lyrics);
+            }
             app.settings.winamp_window = skinned;
             app.settings.playlist_open = skinned;
             app.settings.skin_scale = Some(2);
@@ -17459,7 +17487,7 @@ mod tests {
                     .rect
                     .center()
             } else {
-                egui::pos2(1120.0, 100.0)
+                egui::pos2(1120.0, 300.0)
             };
             let press = |button, pressed| egui::Event::PointerButton {
                 pos: anchor,
@@ -18339,29 +18367,26 @@ mod tests {
         );
     }
 
-    /// Entering fullscreen never leaves both side panels open: the
-    /// queue wins when it is already showing, otherwise lyrics opens.
+    /// Entering fullscreen keeps the page on screen and an open queue as
+    /// its column; it no longer opens anything of its own.
     #[test]
-    fn entering_fullscreen_keeps_a_single_panel() {
+    fn entering_fullscreen_keeps_the_page_and_queue() {
         let mut app = headless_app();
         let ctx = egui::Context::default();
+        app.open(Page::Home);
         app.show_queue_panel = true;
-        app.show_lyrics_panel = false;
         app.apply(Action::SetLyricsFullscreen(true), &ctx);
         assert!(app.show_queue_panel);
-        assert!(
-            !app.show_lyrics_panel,
-            "an open queue yields the lyrics panel"
+        assert_eq!(
+            app.page(),
+            &Page::Home,
+            "fullscreen leaves the page as it was"
         );
         app.lyrics_fullscreen = None;
         app.show_queue_panel = false;
-        app.show_lyrics_panel = false;
         app.apply(Action::SetLyricsFullscreen(true), &ctx);
-        assert!(
-            app.show_lyrics_panel,
-            "without a queue, entering still opens lyrics"
-        );
         assert!(!app.show_queue_panel);
+        assert_eq!(app.page(), &Page::Home);
     }
 
     /// Narrowing the fullscreen queue column survives leaving fullscreen:
@@ -18479,10 +18504,6 @@ mod tests {
         app.on_now_playing_changed();
         app.show_queue_panel = true;
         app.apply(Action::SetLyricsFullscreen(true), &ctx);
-        assert!(
-            !app.show_lyrics_panel,
-            "the queue column leaves the lyrics panel off"
-        );
         app.local.track = Some(crate::player::LocalTrack {
             uri: "spotify:track:b".into(),
             ..Default::default()
@@ -25999,10 +26020,9 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// Friend activity takes the right panel's place: opening it closes the
-    /// Queue and Lyrics, and opening either of them closes it.
+    /// Friend activity swaps places with the queue on the right.
     #[test]
-    fn friend_activity_swaps_places_with_the_queue_and_lyrics() {
+    fn friend_activity_swaps_places_with_the_queue() {
         let ctx = egui::Context::default();
         let mut app = test_app("friends-panel-swap");
         app.show_queue_panel = true;
@@ -26011,12 +26031,9 @@ mod tests {
         app.apply(Action::ToggleQueuePanel, &ctx);
         assert!(app.show_queue_panel && !app.show_friends_panel);
         app.apply(Action::ToggleFriendsPanel, &ctx);
-        app.apply(Action::ToggleLyricsPanel, &ctx);
-        assert!(app.show_lyrics_panel && !app.show_friends_panel);
+        assert!(app.show_friends_panel && !app.show_queue_panel);
         app.apply(Action::ToggleFriendsPanel, &ctx);
-        assert!(app.show_friends_panel && !app.show_lyrics_panel);
-        app.apply(Action::ToggleFriendsPanel, &ctx);
-        assert!(!app.show_friends_panel && !app.show_queue_panel && !app.show_lyrics_panel);
+        assert!(!app.show_friends_panel && !app.show_queue_panel);
         app.backend.shutdown();
     }
 
@@ -29863,12 +29880,10 @@ mod tests {
                 .fullscreen = Some(was_fullscreen);
             let mut output = ctx.run_ui(input, |ui| {
                 app.apply(Action::SetLyricsFullscreen(true), ui.ctx());
-                assert!(app.show_lyrics_panel);
                 assert_eq!(app.lyrics_fullscreen, Some(was_fullscreen));
                 app.apply(Action::SetLyricsFullscreen(true), ui.ctx());
                 assert_eq!(app.lyrics_fullscreen, Some(was_fullscreen));
                 app.apply(Action::SetLyricsFullscreen(false), ui.ctx());
-                assert!(app.show_lyrics_panel);
                 assert_eq!(app.lyrics_fullscreen, None);
             });
             output.textures_delta.clear();
@@ -30140,16 +30155,84 @@ mod tests {
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(Default::default(), |ui| {
             app.apply(Action::SetLyricsFullscreen(true), ui.ctx());
-            app.apply(Action::ToggleLyricsPanel, ui.ctx());
+            app.apply(Action::ToggleLyrics, ui.ctx());
         });
         output.textures_delta.clear();
-        assert!(!app.show_lyrics_panel);
+        assert_eq!(
+            app.page(),
+            &Page::Lyrics,
+            "L leaves full screen on the page"
+        );
         assert_eq!(app.lyrics_fullscreen, None);
         assert!(
             output.viewport_output[&egui::ViewportId::ROOT]
                 .commands
                 .contains(&egui::ViewportCommand::Fullscreen(false))
         );
+    }
+
+    #[test]
+    fn opening_lyrics_shows_a_page_without_touching_playback() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        crate::demo::populate(&mut app);
+        app.open(Page::Home);
+        let playing = app.now_playing().map(|now| now.uri);
+        app.apply(Action::ToggleLyrics, &ctx);
+        assert_eq!(app.page(), &Page::Lyrics);
+        assert_eq!(app.now_playing().map(|now| now.uri), playing);
+        assert!(app.dialog.is_none(), "lyrics open as a page, not a dialog");
+        assert_eq!(app.lyrics_fullscreen, None);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn history_walks_back_from_the_lyrics_page() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.open(Page::Search);
+        app.apply(Action::ToggleLyrics, &ctx);
+        assert_eq!(app.page(), &Page::Lyrics);
+        app.apply(Action::Back, &ctx);
+        assert_eq!(app.page(), &Page::Search);
+        app.apply(Action::Forward, &ctx);
+        assert_eq!(app.page(), &Page::Lyrics);
+        app.backend.shutdown();
+    }
+
+    /// Lyrics have no right-hand panel any more: the page fills the central
+    /// view and no panel is laid out.
+    #[test]
+    fn the_lyrics_page_draws_no_side_panel() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut app = test_app("lyrics-page-no-panel");
+        app.attach(&ctx);
+        crate::demo::populate(&mut app);
+        app.open(Page::Lyrics);
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+        }
+        assert!(
+            egui::containers::panel::PanelState::load(
+                &ctx,
+                crate::ui::root_panel_id("lyrics-panel")
+            )
+            .is_none(),
+            "the lyrics panel is gone"
+        );
+        assert_eq!(app.page(), &Page::Lyrics);
+        app.backend.shutdown();
     }
 
     fn headless_app() -> App {

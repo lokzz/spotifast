@@ -444,6 +444,8 @@ pub struct Settings {
     /// Show the Library as responsive cover cards instead of rows.
     pub sidebar_grid: bool,
     pub sidebar_width: f32,
+    /// The old lyrics side panel's width. Lyrics are a page now, so nothing
+    /// reads this; it stays so settings written by older versions load.
     pub lyrics_width: f32,
     pub queue_width: f32,
     /// The queue's row size, 1.0 at the ordinary height.

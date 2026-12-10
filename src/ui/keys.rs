@@ -140,7 +140,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             if !queue_key_is_the_lists {
                 key(Modifiers::NONE, Key::Q, Action::ToggleQueuePanel);
             }
-            key(Modifiers::NONE, Key::L, Action::ToggleLyricsPanel);
+            key(Modifiers::NONE, Key::L, Action::ToggleLyrics);
             key(Modifiers::NONE, Key::Slash, Action::FocusSearch);
             key(
                 Modifiers::NONE,
@@ -547,7 +547,7 @@ mod tests {
             (Key::S, Modifiers::NONE, Action::ToggleShuffle),
             (Key::R, Modifiers::NONE, Action::CycleRepeat),
             (Key::Q, Modifiers::NONE, Action::ToggleQueuePanel),
-            (Key::L, Modifiers::NONE, Action::ToggleLyricsPanel),
+            (Key::L, Modifiers::NONE, Action::ToggleLyrics),
             (Key::Slash, Modifiers::NONE, Action::FocusSearch),
             (Key::F, Modifiers::NONE, Action::SetLyricsFullscreen(true)),
             (

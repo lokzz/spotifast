@@ -1496,7 +1496,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             | "lyrics-error"
             | "lyrics-instrumental"
             | "lyrics-no-playback" => {
-                app.show_lyrics_panel = true;
+                app.open(Page::Lyrics);
                 app.lyrics_uri = app.now_playing().map(|now| now.uri);
                 app.lyrics_following = false;
                 app.lyrics = match surface {
@@ -1936,7 +1936,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.lyrics_uri = app.now_playing().map(|now| now.uri);
                 app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
                 app.lyrics_following = true;
-                app.show_lyrics_panel = true;
+                app.open(Page::Lyrics);
                 if surface == "lyrics-fullscreen" {
                     app.actions.push(Action::SetLyricsFullscreen(true));
                 }
@@ -1949,7 +1949,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 lyrics.instrumental = surface == "lyrics-fullscreen-instrumental";
                 app.lyrics = Loadable::Loaded(Some(lyrics));
                 app.lyrics_following = true;
-                app.show_lyrics_panel = true;
                 app.lyrics_fullscreen = Some(false);
             }
             // Emoji in titles, artists, playlist names and lyrics: joined
@@ -2091,9 +2090,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
     }
     // Fixtures assign panel flags directly, bypassing the toggles' mutual
     // exclusion: the queue wins, so staged states never show both panels.
-    if app.show_queue_panel {
-        app.show_lyrics_panel = false;
-    }
 }
 
 #[cfg(test)]
@@ -3107,7 +3103,7 @@ mod tests {
         for &locale in Locale::value_variants() {
             let (ctx, mut app) = accessible_app(&format!("translated-lyrics-{locale:?}"));
             app.locale = locale;
-            app.show_lyrics_panel = true;
+            app.open(Page::Lyrics);
             app.lyrics_uri = app.now_playing().map(|now| now.uri);
             app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
             app.lyrics_following = false;
@@ -3166,14 +3162,6 @@ mod tests {
                 assert!(matches!(app.lyrics, Loadable::Loaded(None)));
             }
             app.lyrics_fullscreen = None;
-            let tree = accessible_frame(&ctx, &mut app, vec![]);
-            let close = accessible_node(&tree, &gettext(locale, "Close"), Role::Button);
-            accessible_frame(
-                &ctx,
-                &mut app,
-                vec![accessible_action(close, AccessibleAction::Click, None)],
-            );
-            assert!(!app.show_lyrics_panel);
             app.backend.shutdown();
         }
     }
@@ -3185,7 +3173,7 @@ mod tests {
         for &locale in Locale::value_variants() {
             let (ctx, mut app) = accessible_app(&format!("translated-panel-states-{locale:?}"));
             app.locale = locale;
-            app.show_lyrics_panel = true;
+            app.open(Page::Lyrics);
             app.lyrics_uri = app.now_playing().map(|now| now.uri);
             for fullscreen in [false, true] {
                 app.lyrics_fullscreen = fullscreen.then_some(false);
@@ -5458,7 +5446,6 @@ mod tests {
         let (ctx, mut app) = accessible_app(name);
         app.backend.set_offline(true);
         populate(&mut app);
-        app.show_lyrics_panel = true;
         app.lyrics_fullscreen = Some(false);
         app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
         app.lyrics_following = false;
@@ -5538,7 +5525,6 @@ mod tests {
         let (ctx, mut app) = accessible_app("lyrics-backdrop-click");
         app.backend.set_offline(true);
         populate(&mut app);
-        app.show_lyrics_panel = true;
         app.lyrics_fullscreen = Some(false);
         app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
         app.lyrics_following = false;
@@ -9171,7 +9157,6 @@ mod tests {
         app.attach(&ctx);
         populate(&mut app);
         app.settings.queue_width = crate::theme::SIDE_PANEL_MIN_WIDTH;
-        app.settings.lyrics_width = crate::theme::SIDE_PANEL_MIN_WIDTH;
         app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
         app.lyrics_following = false;
 
@@ -9223,17 +9208,17 @@ mod tests {
             );
         };
 
-        for (queue, lyrics) in [(false, false), (true, false), (false, true), (true, true)] {
+        for queue in [false, true] {
             app.show_queue_panel = queue;
-            app.show_lyrics_panel = lyrics;
             let placed = drawn(&mut app);
             if queue {
                 assert_same_row(&placed, "Queue", "Recent");
             }
-            if lyrics {
-                assert_same_row(&placed, "Lyrics", "Follow");
-            }
         }
+        // The lyrics page keeps its title and Follow on one row too.
+        app.open(Page::Lyrics);
+        let placed = drawn(&mut app);
+        assert_same_row(&placed, "Lyrics", "Follow");
         app.backend.shutdown();
     }
 
@@ -9346,11 +9331,11 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// Staged fixture combinations never leave both side panels open,
-    /// no matter the surface order: the queue wins.
+    /// Staged fixture combinations keep the queue panel and open the lyrics
+    /// as the page, whatever the surface order.
     #[cfg(feature = "demo")]
     #[test]
-    fn demo_surfaces_keep_a_single_panel() {
+    fn demo_surfaces_show_lyrics_as_a_page_beside_the_queue() {
         for (i, show) in [
             "lyrics,queue",
             "queue,lyrics",
@@ -9362,22 +9347,20 @@ mod tests {
         {
             let (_ctx, mut app) = accessible_app(&format!("single-panel-{i}"));
             apply_flags(&mut app, None, Some(show));
-            assert!(
-                !(app.show_queue_panel && app.show_lyrics_panel),
-                "{show} leaves both panels open"
-            );
             assert!(app.show_queue_panel, "{show} keeps the queue");
         }
     }
 
     /// The line being sung sits high in the lyrics, a fifth of the way
-    /// down, in the panel and in full screen, so the lines to come fill
+    /// down, on the page and in full screen, so the lines to come fill
     /// the view.
     #[test]
     fn the_sung_line_sits_high_in_the_lyrics() {
         for fullscreen in [false, true] {
             let (ctx, mut app) = accessible_app(&format!("sung-line-{fullscreen}"));
-            app.show_lyrics_panel = true;
+            if !fullscreen {
+                app.open(Page::Lyrics);
+            }
             app.lyrics_fullscreen = Some(fullscreen);
             app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
             app.lyrics_following = true;
@@ -9541,7 +9524,6 @@ mod tests {
         );
         app.attach(&ctx);
         populate(&mut app);
-        app.show_lyrics_panel = true;
         app.lyrics_fullscreen = Some(false);
         app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
         app.lyrics_following = false;
@@ -10410,6 +10392,7 @@ mod tests {
             Page::Album("alb0".into()),
             Page::Artist("art0".into()),
             Page::Show("sh0".into()),
+            Page::Lyrics,
             Page::Queue,
             Page::Settings,
         ];
@@ -10436,12 +10419,12 @@ mod tests {
         app.manual_queue.clear();
         app.lyrics_uri = app.now_playing().map(|now| now.uri);
         app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
-        app.show_lyrics_panel = true;
+        app.open(Page::Lyrics);
         frame(&ctx, &mut app);
         app.lyrics_fullscreen = Some(false);
         frame(&ctx, &mut app);
         app.lyrics_fullscreen = None;
-        app.show_lyrics_panel = false;
+        app.open(Page::Home);
         for dialog in [
             Dialog::Shortcuts,
             Dialog::CreatePlaylist {
@@ -13482,9 +13465,8 @@ mod tests {
         const FIELD_RIGHT_INSET: f32 = 30.0;
         let (ctx, mut app) = accessible_app("topbar-badges");
         app.open(Page::Playlist("pl1".into()));
-        for panel in [None, Some("queue"), Some("lyrics")] {
+        for panel in [None, Some("queue")] {
             app.show_queue_panel = panel == Some("queue");
-            app.show_lyrics_panel = panel == Some("lyrics");
             for (label, state) in [
                 (None, DownloadState::Idle),
                 (Some("Update to 9.9.9"), DownloadState::Idle),
@@ -13855,9 +13837,8 @@ mod tests {
                 crate::settings::ThemeChoice::Dark
             };
             app.actions.push(Action::SettingsChanged);
-            for panel in ["queue", "lyrics"] {
+            for panel in ["queue"] {
                 app.show_queue_panel = panel == "queue";
-                app.show_lyrics_panel = panel == "lyrics";
                 for width in [760.0, 1080.0, 1600.0] {
                     for _ in 0..3 {
                         let mut output = ctx.run_ui(
