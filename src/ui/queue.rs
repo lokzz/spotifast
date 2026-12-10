@@ -367,14 +367,16 @@ fn size_control(
         .close_on_click_outside(true)
         .show(&response, |menu| {
             let ui = menu.ui();
-            changed[0] = scale_stepper(ui, palette, locale, &gettext(locale, "Rows"), rows);
-            changed[1] = scale_stepper(
-                ui,
-                palette,
-                locale,
-                &gettext(locale, "Now playing"),
-                playing,
-            );
+            widgets::settings_popup(ui, |ui| {
+                changed[0] = scale_stepper(ui, palette, locale, &gettext(locale, "Rows"), rows);
+                changed[1] = scale_stepper(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Now playing"),
+                    playing,
+                );
+            });
         });
     changed
 }
@@ -387,41 +389,15 @@ fn scale_stepper(
     label: &str,
     value: f32,
 ) -> Option<f32> {
-    let mut next = value;
-    ui.horizontal(|ui| {
-        theme::text(ui, label, theme::semibold(13.0), palette.text);
-        ui.add_space(6.0);
-        if theme::icon_button(
-            ui,
-            Icon::Minus,
-            14.0,
-            palette.secondary,
-            palette.text,
-            &gettext(locale, "Smaller"),
-        )
-        .clicked()
-        {
-            next -= 0.1;
-        }
-        theme::text(
-            ui,
-            &format!("{:.0}%", next * 100.0),
-            theme::regular(13.0),
-            palette.secondary,
-        );
-        if theme::icon_button(
-            ui,
-            Icon::Plus,
-            14.0,
-            palette.secondary,
-            palette.text,
-            &gettext(locale, "Larger"),
-        )
-        .clicked()
-        {
-            next += 0.1;
-        }
-    });
+    let (minus, plus) = widgets::popup_stepper(
+        ui,
+        palette,
+        label,
+        &format!("{:.0}%", value * 100.0),
+        &gettext(locale, "Smaller"),
+        &gettext(locale, "Larger"),
+    );
+    let next = value + f32::from(i8::from(plus) - i8::from(minus)) * 0.1;
     let next = crate::settings::clamp_queue_scale(next);
     (next != value).then_some(next)
 }

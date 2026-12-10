@@ -3748,6 +3748,83 @@ pub fn credit(ui: &mut Ui, palette: &Palette, locale: Locale) -> bool {
     clicked
 }
 
+/// How much more room a settings popup keeps inside its own edge than the
+/// menu's padding, on each side.
+const POPUP_EDGE: i8 = 3;
+
+/// The gap between a settings popup row's label and its control: wide enough
+/// that the two never touch when the popup runs out of width.
+const POPUP_ROW_GAP: f32 = 14.0;
+
+/// The room a stepper's value readout keeps whatever its digits, so every
+/// row's minus, value and plus line up in one column.
+const POPUP_VALUE_WIDTH: f32 = 40.0;
+
+/// The body of a settings popup: fastframe-ui's menu with a little more air
+/// at the edge, in which [`popup_stepper`] draws its rows. The grid gives
+/// every row the same label and control columns, so labels stay left and
+/// controls right however long a translated label gets.
+pub fn settings_popup(ui: &mut Ui, rows: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .inner_margin(Margin::symmetric(i8::from(POPUP_EDGE), 0))
+        .show(ui, |ui| {
+            egui::Grid::new(ui.scope_id().with("settings-popup-rows"))
+                .num_columns(2)
+                .spacing(vec2(POPUP_ROW_GAP, 6.0))
+                .show(ui, rows);
+        });
+}
+
+/// One row of a [`settings_popup`]: its label against the left edge, and
+/// minus, the value readout and plus against the right, all centred on the
+/// same line. Returns whether minus or plus was pressed.
+pub fn popup_stepper(
+    ui: &mut Ui,
+    palette: &Palette,
+    label: &str,
+    readout: &str,
+    minus_tip: &str,
+    plus_tip: &str,
+) -> (bool, bool) {
+    // Not `theme::text`: a truncating label reports only the room its cell
+    // had, and the grid would shrink the label column to that. Laid out
+    // whole, it sets the column, and the popup's width with it.
+    let label = crate::bidi::layout_line(ui.painter(), label, theme::semibold(13.0), palette.text);
+    ui.add(egui::Label::new(label).selectable(false));
+    let mut minus = false;
+    let mut plus = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        minus = theme::icon_button(
+            ui,
+            Icon::Minus,
+            14.0,
+            palette.secondary,
+            palette.text,
+            minus_tip,
+        )
+        .clicked();
+        ui.allocate_ui_with_layout(
+            vec2(POPUP_VALUE_WIDTH, 18.0),
+            Layout::centered_and_justified(egui::Direction::LeftToRight),
+            |ui| {
+                theme::text(ui, readout, theme::regular(13.0), palette.secondary);
+            },
+        );
+        plus = theme::icon_button(
+            ui,
+            Icon::Plus,
+            14.0,
+            palette.secondary,
+            palette.text,
+            plus_tip,
+        )
+        .clicked();
+    });
+    ui.end_row();
+    (minus, plus)
+}
+
 /// The width a settings row keeps for its control: switches, fields and
 /// most choices fit in it, and a wider control asks for more
 /// ([`setting_row_sized`]).
@@ -4483,6 +4560,71 @@ mod tests {
         let (rect, _) = draw(&ctx, None);
         let (_, cursor) = draw(&ctx, Some(rect.center()));
         assert_eq!(cursor, egui::CursorIcon::PointingHand);
+    }
+
+    /// Every row of a settings popup shares one label column and one control
+    /// column: labels sit against the left edge, controls end against the
+    /// right, and the gap column between them stays clear. Both columns are
+    /// centred on the same line.
+    #[test]
+    fn a_settings_popup_keeps_labels_left_and_controls_right() {
+        let ctx = egui::Context::default();
+        let size = vec2(360.0, 240.0);
+        let clip = Rect::from_min_size(pos2(0.0, 0.0), size);
+        let mut rows: Vec<(Rect, Rect)> = Vec::new();
+        // A grid settles its column widths on the frame after it measures.
+        for _ in 0..2 {
+            rows.clear();
+            let rows = &mut rows;
+            run_on(&ctx, size, clip, Vec::new(), |ui| {
+                ui.set_max_width(300.0);
+                settings_popup(ui, |ui| {
+                    for (label, control_width) in [
+                        ("Text size", 120.0),
+                        ("Line spacing", 120.0),
+                        ("Position", 120.0),
+                    ] {
+                        let label = ui.label(label).rect;
+                        let control = ui
+                            .allocate_exact_size(vec2(control_width, 24.0), Sense::hover())
+                            .0;
+                        ui.end_row();
+                        rows.push((label, control));
+                    }
+                });
+            });
+        }
+        let (first, _) = rows[0];
+        let control_right = rows
+            .iter()
+            .map(|(_, control)| control.right())
+            .fold(f32::MIN, f32::max);
+        let control_left = rows
+            .iter()
+            .map(|(_, control)| control.left())
+            .fold(f32::MAX, f32::min);
+        for (label, control) in &rows {
+            assert!(
+                (label.left() - first.left()).abs() < 0.5,
+                "a label did not start at the left edge: {label:?}"
+            );
+            assert!(
+                (control.right() - control_right).abs() < 0.5,
+                "a control did not end at the right edge: {control:?}"
+            );
+            assert!(
+                (control.left() - control_left).abs() < 0.5,
+                "a control did not share the control column: {control:?}"
+            );
+            assert!(
+                control.left() - label.right() >= POPUP_ROW_GAP - 0.5,
+                "the gap column shrank: {label:?} {control:?}"
+            );
+            assert!(
+                (label.center().y - control.center().y).abs() < 1.0,
+                "a row is not centred: {label:?} {control:?}"
+            );
+        }
     }
 
     #[test]

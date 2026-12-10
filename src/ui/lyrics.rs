@@ -635,15 +635,19 @@ fn design_control(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
         .close_on_click_outside(true)
         .show(&response, |menu| {
             let ui = menu.ui();
-            text_size = scale_stepper(ui, palette, locale, &gettext(locale, "Text size"), scale);
-            line_spacing = spacing_stepper(
-                ui,
-                palette,
-                locale,
-                &gettext(locale, "Line spacing"),
-                spacing,
-            );
-            position = anchor_stepper(ui, palette, locale, &gettext(locale, "Position"), anchor);
+            widgets::settings_popup(ui, |ui| {
+                text_size =
+                    scale_stepper(ui, palette, locale, &gettext(locale, "Text size"), scale);
+                line_spacing = spacing_stepper(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Line spacing"),
+                    spacing,
+                );
+                position =
+                    anchor_stepper(ui, palette, locale, &gettext(locale, "Position"), anchor);
+            });
         });
     if let Some(scale) = text_size {
         app.actions.push(Action::SetLyricsTextScale(scale));
@@ -665,41 +669,15 @@ fn scale_stepper(
     label: &str,
     value: f32,
 ) -> Option<f32> {
-    let mut next = value;
-    ui.horizontal(|ui| {
-        theme::text(ui, label, theme::semibold(13.0), palette.text);
-        ui.add_space(6.0);
-        if theme::icon_button(
-            ui,
-            Icon::Minus,
-            14.0,
-            palette.secondary,
-            palette.text,
-            &gettext(locale, "Smaller text"),
-        )
-        .clicked()
-        {
-            next -= 0.1;
-        }
-        theme::text(
-            ui,
-            &format!("{:.0}%", next * 100.0),
-            theme::regular(13.0),
-            palette.secondary,
-        );
-        if theme::icon_button(
-            ui,
-            Icon::Plus,
-            14.0,
-            palette.secondary,
-            palette.text,
-            &gettext(locale, "Larger text"),
-        )
-        .clicked()
-        {
-            next += 0.1;
-        }
-    });
+    let (minus, plus) = widgets::popup_stepper(
+        ui,
+        palette,
+        label,
+        &format!("{:.0}%", value * 100.0),
+        &gettext(locale, "Smaller text"),
+        &gettext(locale, "Larger text"),
+    );
+    let next = value + step(minus, plus, 0.1);
     let next = crate::settings::clamp_lyrics_text_scale(next);
     (next != value).then_some(next)
 }
@@ -713,41 +691,15 @@ fn spacing_stepper(
     label: &str,
     value: f32,
 ) -> Option<f32> {
-    let mut next = value;
-    ui.horizontal(|ui| {
-        theme::text(ui, label, theme::semibold(13.0), palette.text);
-        ui.add_space(6.0);
-        if theme::icon_button(
-            ui,
-            Icon::Minus,
-            14.0,
-            palette.secondary,
-            palette.text,
-            &gettext(locale, "Less space"),
-        )
-        .clicked()
-        {
-            next -= 1.0;
-        }
-        theme::text(
-            ui,
-            &format!("{next:.0} pt"),
-            theme::regular(13.0),
-            palette.secondary,
-        );
-        if theme::icon_button(
-            ui,
-            Icon::Plus,
-            14.0,
-            palette.secondary,
-            palette.text,
-            &gettext(locale, "More space"),
-        )
-        .clicked()
-        {
-            next += 1.0;
-        }
-    });
+    let (minus, plus) = widgets::popup_stepper(
+        ui,
+        palette,
+        label,
+        &format!("{value:.0} pt"),
+        &gettext(locale, "Less space"),
+        &gettext(locale, "More space"),
+    );
+    let next = value + step(minus, plus, 1.0);
     let next = crate::settings::clamp_lyrics_line_spacing(next);
     (next != value).then_some(next)
 }
@@ -761,43 +713,23 @@ fn anchor_stepper(
     label: &str,
     value: f32,
 ) -> Option<f32> {
-    let mut next = value;
-    ui.horizontal(|ui| {
-        theme::text(ui, label, theme::semibold(13.0), palette.text);
-        ui.add_space(6.0);
-        if theme::icon_button(
-            ui,
-            Icon::Minus,
-            14.0,
-            palette.secondary,
-            palette.text,
-            &gettext(locale, "Higher on the page"),
-        )
-        .clicked()
-        {
-            next -= 5.0;
-        }
-        theme::text(
-            ui,
-            &format!("{next:.0}%"),
-            theme::regular(13.0),
-            palette.secondary,
-        );
-        if theme::icon_button(
-            ui,
-            Icon::Plus,
-            14.0,
-            palette.secondary,
-            palette.text,
-            &gettext(locale, "Lower on the page"),
-        )
-        .clicked()
-        {
-            next += 5.0;
-        }
-    });
+    let (minus, plus) = widgets::popup_stepper(
+        ui,
+        palette,
+        label,
+        &format!("{value:.0}%"),
+        &gettext(locale, "Higher on the page"),
+        &gettext(locale, "Lower on the page"),
+    );
+    let next = value + step(minus, plus, 5.0);
     let next = crate::settings::clamp_lyrics_anchor(next);
     (next != value).then_some(next)
+}
+
+/// How far a stepper moved this frame: `by` down for minus, up for plus, and
+/// nowhere when neither was pressed.
+fn step(minus: bool, plus: bool, by: f32) -> f32 {
+    f32::from(i8::from(plus) - i8::from(minus)) * by
 }
 
 fn track_heading(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
@@ -1088,7 +1020,17 @@ fn body(
 
 #[cfg(test)]
 mod tests {
-    use super::{fullscreen_content_width, preferred_backdrop_art};
+    use super::{fullscreen_content_width, preferred_backdrop_art, step};
+
+    /// A stepper moves one step each way, and not at all when neither of its
+    /// buttons was pressed.
+    #[test]
+    fn a_stepper_moves_only_the_button_it_got() {
+        assert_eq!(step(false, false, 5.0), 0.0);
+        assert_eq!(step(true, false, 5.0), -5.0);
+        assert_eq!(step(false, true, 5.0), 5.0);
+        assert_eq!(step(true, true, 0.1), 0.0);
+    }
 
     /// A line jumps to its moment only when the lyrics are synced and the
     /// line is timed, so only that line points a hand.
