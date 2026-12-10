@@ -446,7 +446,7 @@ librespot-protocol = { git = "https://github.com/crmne/librespot", rev = "460531
 # this checkout; FORK.md says where and why. Drop this when a fastframe
 # release ships the change.
 [patch."https://github.com/crmne/fastframe"]
-fastframe-now-playing = { path = "C:/Users/user/Downloads/fastframe/crates/fastframe-now-playing" }
+fastframe-now-playing = { path = "../fastframe/crates/fastframe-now-playing" }
 # The patched crate names this by path; patching it too keeps one copy in
 # the build instead of a second, identical one beside the git release.
-fastframe-desktop = { path = "C:/Users/user/Downloads/fastframe/crates/fastframe-desktop" }
+fastframe-desktop = { path = "../fastframe/crates/fastframe-desktop" }

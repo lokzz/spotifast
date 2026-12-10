@@ -47,7 +47,7 @@ clone of [fastframe](https://github.com/crmne/fastframe), checked out at the
 
 | what | where |
 | --- | --- |
-| clone | `C:\Users\user\Downloads\fastframe` |
+| clone | `..\fastframe` (a sibling of this checkout) |
 | crates | `crates/fastframe-now-playing` (patched), `crates/fastframe-desktop` (named by it) |
 | patched in | `Cargo.toml`, `[patch."https://github.com/crmne/fastframe"]` |
 
