@@ -13358,6 +13358,7 @@ impl App {
                 | Action::OpenSongRadio { .. }
                 | Action::OpenUri(_)
                 | Action::OpenLink(_)
+                | Action::OpenTrackInAlbum { .. }
                 | Action::FocusSearch
                 | Action::FocusFilterOrSearch
                 | Action::Back
@@ -13421,6 +13422,21 @@ impl App {
                 self.pending_link = Some(uri);
                 self.open_pending_link();
                 self.actions.push(Action::ShowWindow);
+            }
+            Action::OpenTrackInAlbum {
+                album_id,
+                uri,
+                playing_uri,
+            } => {
+                if album_id.is_empty() {
+                    // Without an album, the link path finds what it can.
+                    self.pending_link = Some(uri);
+                    self.open_pending_link();
+                } else {
+                    let page = Page::Album(album_id);
+                    self.open(page.clone());
+                    self.linked_song = Some((page, [uri, playing_uri]));
+                }
             }
             Action::Back => {
                 if self.can_go_back() {
@@ -14169,6 +14185,7 @@ impl App {
                     self.backend.api(ApiRequest::QuickSearch { query, serial });
                 }
             }
+            Action::SetQuickSearchExpanded(expanded) => self.quick_search.expanded = expanded,
             Action::FocusFilterOrSearch => {
                 if self.page_has_track_filter() {
                     self.collection_filter_focus = true;

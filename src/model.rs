@@ -1167,6 +1167,12 @@ pub enum Action {
     /// A Spotify link from outside the app: its page opens and the window
     /// comes forward, once the account is signed in.
     OpenLink(String),
+    /// Open a song's album and pick that song on it, as a link does.
+    OpenTrackInAlbum {
+        album_id: String,
+        uri: String,
+        playing_uri: String,
+    },
     Back,
     Forward,
     PlayContext {
@@ -1369,6 +1375,8 @@ pub enum Action {
     QuickSearchTyped,
     /// The palette's debounce committed a query to send.
     QuickSearchCommit(String),
+    /// Fold or unfold the songs too narrow to read.
+    SetQuickSearchExpanded(bool),
     /// Ctrl/Cmd+F: filter the page when it has a track filter, otherwise
     /// focus the search field as [`Action::FocusSearch`] does.
     FocusFilterOrSearch,
