@@ -2241,9 +2241,7 @@ pub(crate) fn title_cell(
         line.text(row.item.name(), theme::medium(14.0 * scale), title_color);
         match row.item {
             PlayableItem::Track(track) => {
-                if track.explicit {
-                    explicit_badge(&mut line, &palette);
-                }
+                explicit_badge(&mut line, &palette, scale, track.explicit);
                 line.text(
                     "•",
                     theme::regular(12.0 * scale),
@@ -2308,14 +2306,16 @@ pub(crate) fn title_cell(
         let mut line = Line::new(ui, id.with(0), line_rect(top), 6.0);
         line.set_max_width(width);
         line.text(row.item.name(), theme::medium(14.5 * scale), title_color);
+        // The badge follows the title, never the artists: the line under
+        // the title starts at one x whether the song carries a mark or not.
+        if let PlayableItem::Track(track) = row.item {
+            explicit_badge(&mut line, &palette, scale, track.explicit);
+        }
         let top = line.bottom() + scale;
         let mut line = Line::new(ui, id.with(1), line_rect(top), 6.0);
         line.set_max_width(width);
         match row.item {
             PlayableItem::Track(track) => {
-                if track.explicit {
-                    explicit_badge(&mut line, &palette);
-                }
                 artist_links(
                     &mut line,
                     app,
@@ -2853,15 +2853,28 @@ pub fn drag_ghost(ctx: &egui::Context, palette: &Palette, locale: Locale) {
         });
 }
 
-pub(crate) fn explicit_badge(line: &mut Line<'_>, palette: &Palette) {
-    let rect = line.square(15.0);
+/// The side of the explicit badge's square at row scale 1.0. It scales
+/// with the row, as the title beside it does.
+pub(crate) const EXPLICIT_BADGE_SIZE: f32 = 15.0;
+
+/// An explicit marker after a song's title. The square is always laid
+/// out, whether or not the song is explicit, so the artist after it keeps
+/// one x on every row; only the mark itself is painted when `explicit`.
+/// It is centred on the row, which is where the title's capitals centre,
+/// and both grow with the row's scale.
+pub(crate) fn explicit_badge(line: &mut Line<'_>, palette: &Palette, scale: f32, explicit: bool) {
+    let rect = line.square(EXPLICIT_BADGE_SIZE * scale);
+    if !explicit {
+        return;
+    }
     let painter = line.ui().painter();
-    painter.rect_filled(rect, CornerRadius::same(2), palette.secondary);
+    let radius = (2.0 * scale).round().clamp(0.0, 255.0) as u8;
+    painter.rect_filled(rect, CornerRadius::same(radius), palette.secondary);
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         "E",
-        theme::bold(9.5),
+        theme::bold(9.5 * scale),
         palette.window,
     );
 }
@@ -5305,6 +5318,158 @@ mod tests {
             assert!(
                 gap >= NUMBER_TITLE_GAP - 0.5,
                 "the {digits} number leaves {gap}, under {NUMBER_TITLE_GAP}"
+            );
+        }
+    }
+
+    /// The explicit badge grows with the row, centres on the title's line,
+    /// and its reserved slot leaves the artist at one x whether the song
+    /// carries the mark or not.
+    #[test]
+    fn the_explicit_badge_scales_and_keeps_the_artist_at_one_x() {
+        fn walk(
+            shape: &egui::epaint::Shape,
+            texts: &mut Vec<(String, Rect)>,
+            fills: &mut Vec<(Rect, egui::Color32)>,
+        ) {
+            match shape {
+                egui::epaint::Shape::Text(text) => texts.push((
+                    text.galley.text().to_owned(),
+                    Rect::from_min_size(text.pos, text.galley.size()),
+                )),
+                egui::epaint::Shape::Rect(rect) => fills.push((rect.rect, rect.fill)),
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| walk(shape, texts, fills));
+                }
+                _ => {}
+            }
+        }
+        let item = |explicit: bool| {
+            PlayableItem::Track(Track {
+                name: "Broken".into(),
+                explicit,
+                uri: format!("spotify:track:badge-{explicit}"),
+                artists: vec![ArtistRef {
+                    name: "Garelyhuman".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+        };
+        let context = RowContext::Queue;
+        let mut app = test_app();
+        app.backend.shutdown();
+        let palette = app.palette;
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let items = [item(true), item(false)];
+        for scale in [1.0_f32, 1.1, 3.0] {
+            let mut texts = Vec::new();
+            let mut fills = Vec::new();
+            for _ in 0..2 {
+                texts.clear();
+                fills.clear();
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(1800.0, 900.0),
+                        )),
+                        events: vec![egui::Event::PointerGone],
+                        ..Default::default()
+                    },
+                    |ui| {
+                        for (index, item) in items.iter().enumerate() {
+                            track_row(
+                                ui,
+                                &mut app,
+                                TrackRow {
+                                    index,
+                                    number: Some(index + 1),
+                                    item,
+                                    context: &context,
+                                    show_cover: false,
+                                    show_album: false,
+                                    added_at: None,
+                                    added_by: None,
+                                    show_added_by: false,
+                                    show_plays: false,
+                                    compact: false,
+                                    scale,
+                                    thin: true,
+                                    shift: 0.0,
+                                    picked: false,
+                                    picked_songs: &[],
+                                    picked_positions: &[],
+                                    position: None,
+                                },
+                            );
+                        }
+                    },
+                );
+                output.textures_delta.clear();
+                output
+                    .shapes
+                    .iter()
+                    .for_each(|clipped| walk(&clipped.shape, &mut texts, &mut fills));
+            }
+            let badge = fills
+                .iter()
+                .find(|(_, fill)| *fill == palette.secondary)
+                .map(|(rect, _)| *rect)
+                .unwrap_or_else(|| panic!("at {scale} the badge is drawn: {fills:?}"));
+            let size = EXPLICIT_BADGE_SIZE * scale;
+            assert!(
+                (badge.width() - size).abs() < 0.5 && (badge.height() - size).abs() < 0.5,
+                "at {scale} the badge is {}x{}, not {size}",
+                badge.width(),
+                badge.height()
+            );
+            let e = texts
+                .iter()
+                .find(|(text, _)| text == "E")
+                .map(|(_, rect)| *rect)
+                .expect("the mark is drawn");
+            assert!(
+                (e.center() - badge.center()).length() < 0.5,
+                "at {scale} the letter is off centre: {:?} in {badge:?}",
+                e.center()
+            );
+            let titles: Vec<Rect> = texts
+                .iter()
+                .filter(|(text, _)| text == "Broken")
+                .map(|(_, rect)| *rect)
+                .collect();
+            assert_eq!(titles.len(), 2, "at {scale}: {texts:?}");
+            assert!(
+                (titles[0].center().y - badge.center().y).abs() < 0.5,
+                "at {scale} the badge centres at {}, the title at {}",
+                badge.center().y,
+                titles[0].center().y
+            );
+            assert!(
+                badge.left() >= titles[0].right() + 5.5,
+                "at {scale} the badge starts at {}, the title ends at {}",
+                badge.left(),
+                titles[0].right()
+            );
+            let artists: Vec<Rect> = texts
+                .iter()
+                .filter(|(text, _)| text == "Garelyhuman")
+                .map(|(_, rect)| *rect)
+                .collect();
+            assert_eq!(artists.len(), 2, "at {scale}: {texts:?}");
+            assert!(
+                (artists[0].left() - artists[1].left()).abs() < 0.5,
+                "at {scale} the artists start at {} and {}",
+                artists[0].left(),
+                artists[1].left()
+            );
+            assert!(
+                artists[0].left() > badge.right() + 5.5,
+                "at {scale} the artist starts at {}, the badge ends at {}",
+                artists[0].left(),
+                badge.right()
             );
         }
     }
