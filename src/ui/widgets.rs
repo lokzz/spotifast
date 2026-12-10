@@ -2982,8 +2982,10 @@ pub fn card(
     }
     crate::autoscroll::row(ui, &response);
     theme::focus_ring(ui, &response);
+    let clicked = response.clicked() && !play;
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     CardResponse {
-        clicked: response.clicked() && !play,
+        clicked,
         response,
         play,
     }
@@ -4367,6 +4369,46 @@ mod tests {
             f(ui);
         });
         output.textures_delta.clear();
+    }
+
+    /// A card is one big clickable surface, so its cover, title and subtitle
+    /// all point.
+    #[test]
+    fn a_card_shows_the_hand_cursor() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let size = vec2(400.0, 400.0);
+        let clip = Rect::from_min_size(pos2(0.0, 0.0), size);
+        let mut app = test_app();
+        let mut draw = |ctx: &egui::Context, pointer: Option<egui::Pos2>| {
+            let mut rect = Rect::NOTHING;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
+                events: pointer
+                    .map(|at| vec![egui::Event::PointerMoved(at)])
+                    .unwrap_or_default(),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.set_clip_rect(clip);
+                rect = card(
+                    ui,
+                    &mut app,
+                    None,
+                    "A song",
+                    "An artist",
+                    CardCover::square(false),
+                )
+                .response
+                .rect;
+            });
+            output.textures_delta.clear();
+            (rect, output.platform_output.cursor_icon)
+        };
+        draw(&ctx, None);
+        let (rect, _) = draw(&ctx, None);
+        let (_, cursor) = draw(&ctx, Some(rect.center()));
+        assert_eq!(cursor, egui::CursorIcon::PointingHand);
     }
 
     #[test]

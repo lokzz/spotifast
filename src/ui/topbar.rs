@@ -151,7 +151,7 @@ fn badge(
             palette.accent,
         );
     }
-    response
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn nav_button(
@@ -188,7 +188,9 @@ fn nav_button(
     }
     theme::focus_ring(ui, &response);
     if enabled {
-        response.on_hover_text(tooltip)
+        response
+            .on_hover_text(tooltip)
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
         response
     }

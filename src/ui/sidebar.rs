@@ -276,6 +276,9 @@ fn finish_entry_interaction(
         }
     }
     theme::focus_ring(ui, response);
+    let _ = response
+        .clone()
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.clicked() && !cover_took_click {
         if let Some((folder_id, _, _)) = &entry.folder {
             app.actions
@@ -1052,7 +1055,7 @@ fn nav_row(
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, label)
     });
     theme::focus_ring(ui, &response);
-    response
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Draw Library navigation, shelf controls, search, and the visible rows.

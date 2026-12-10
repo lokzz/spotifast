@@ -20,6 +20,17 @@ const SUNG_LINE_AT: f32 = 0.2;
 /// How much bigger the line being sung is in full screen.
 const SUNG_LINE_GROWTH: f32 = 1.15;
 
+/// A lyric line jumps to its moment only when the lyrics are synced and the
+/// line is timed; untimed words are still clickable so the click does not
+/// reach the backdrop, but they have nowhere to go.
+fn lyric_line_cursor(response: &egui::Response, synced: bool, at_ms: Option<u32>) {
+    if synced && at_ms.is_some() {
+        let _ = response
+            .clone()
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+}
+
 /// How far the top of a `line_height` row sits from the top of the view when
 /// it is scrolled to where a sung line sits. A row too tall to rise that far
 /// sits at the top instead.
@@ -361,6 +372,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                     )
                 };
                 crate::autoscroll::row(ui, &response);
+                lyric_line_cursor(&response, lyrics.synced, line.at_ms);
                 let rect = response.rect;
                 if is_active {
                     sung_center = Some(rect.center().y);
@@ -1081,6 +1093,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                         ui.add(egui::Label::new(galley).sense(sense))
                     })
                     .inner;
+                lyric_line_cursor(&response, lyrics.synced, line.at_ms);
                 let rect = response.rect;
                 if is_active {
                     sung_center = Some(rect.center().y);
@@ -1147,6 +1160,42 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::{fullscreen_content_width, preferred_backdrop_art};
+
+    /// A line jumps to its moment only when the lyrics are synced and the
+    /// line is timed, so only that line points a hand.
+    #[test]
+    fn only_timed_lyric_lines_point_their_hand() {
+        let ctx = egui::Context::default();
+        let draw = |ctx: &egui::Context, pointer: Option<egui::Pos2>| {
+            let mut rects = (egui::Rect::NOTHING, egui::Rect::NOTHING);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(300.0, 120.0),
+                )),
+                events: pointer
+                    .map(|at| vec![egui::Event::PointerMoved(at)])
+                    .unwrap_or_default(),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let timed = ui.add(egui::Label::new("Timed line").sense(egui::Sense::click()));
+                super::lyric_line_cursor(&timed, true, Some(1_000));
+                rects.0 = timed.rect;
+                let untimed = ui.add(egui::Label::new("Untimed line").sense(egui::Sense::click()));
+                super::lyric_line_cursor(&untimed, true, None);
+                rects.1 = untimed.rect;
+            });
+            output.textures_delta.clear();
+            (rects, output.platform_output.cursor_icon)
+        };
+        draw(&ctx, None);
+        let ((timed, untimed), _) = draw(&ctx, None);
+        let (_, over_timed) = draw(&ctx, Some(timed.center()));
+        assert_eq!(over_timed, egui::CursorIcon::PointingHand);
+        let (_, over_untimed) = draw(&ctx, Some(untimed.center()));
+        assert_ne!(over_untimed, egui::CursorIcon::PointingHand);
+    }
 
     /// The room past the last line is only what the centre of the line being
     /// sung still needs to reach its place: none when the lines below already

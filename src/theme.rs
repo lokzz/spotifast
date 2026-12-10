@@ -723,6 +723,7 @@ fn show_icon_button(
 /// Names an icon button by its tooltip and shows the tooltip.
 fn name_icon_button(ui: &egui::Ui, response: Response, tooltip: &str) -> Response {
     // fastframe-ui names an icon-only button by its label, which it has none of.
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tooltip));
     if response.gained_focus() {
@@ -861,6 +862,7 @@ fn paint_circle_button(
 ) -> Response {
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tooltip));
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered();
         let grow = if hovered { 1.05 } else { 1.0 };
@@ -923,6 +925,7 @@ pub fn pill_button(ui: &mut egui::Ui, _palette: &Palette, label: &str, primary: 
             .size(fastframe_ui::Size::Medium)
             .style(&fastframe_ui::button_styles::Pill),
     )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A muted button with an icon and label, for row and header actions.
@@ -942,6 +945,7 @@ pub fn soft_button(
         button = button.icon(icon.image(Color32::WHITE, 15.0));
     }
     ui.add(button)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A [`soft_button`] whose icon turns into a cross on hover, allowing the
@@ -981,6 +985,7 @@ fn soft_button_inner(
     let padding = Vec2::new(12.0, 7.0);
     let size = Vec2::new(galley.size().x + icon_width, galley.size().y) + padding * 2.0;
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     let icon_rect = egui::Rect::from_center_size(
         egui::pos2(rect.left() + padding.x + icon_size / 2.0, rect.center().y),
@@ -1000,7 +1005,7 @@ fn soft_button_inner(
                 format!("Remove {label}"),
             )
         });
-        dismiss
+        dismiss.on_hover_cursor(egui::CursorIcon::PointingHand)
     });
     let dismissed = dismiss.as_ref().is_some_and(Response::clicked);
     let over_dismiss = dismiss
@@ -1504,8 +1509,10 @@ pub(crate) mod tests {
         assert_eq!(sides, [(28.0, 28.0), (38.0, 38.0)]);
     }
 
+    /// The fork points on everything it can click, not only on links: a
+    /// control says it can be used, and plain text stays an arrow.
     #[test]
-    fn only_links_show_the_hand_cursor() {
+    fn every_clickable_surface_shows_the_hand_cursor() {
         let ctx = egui::Context::default();
         install(&ctx);
         let palette = Palette::dark();
@@ -1514,11 +1521,12 @@ pub(crate) mod tests {
                 egui::Rect::NOTHING,
                 egui::Rect::NOTHING,
                 egui::Rect::NOTHING,
+                egui::Rect::NOTHING,
             );
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(400.0, 200.0),
+                    egui::vec2(400.0, 240.0),
                 )),
                 events: pointer
                     .map(|at| vec![egui::Event::PointerMoved(at)])
@@ -1537,18 +1545,21 @@ pub(crate) mod tests {
                     "Save",
                 )
                 .rect;
+                rects.3 = text(ui, "Plain words", regular(14.0), palette.text).rect;
             });
             output.textures_delta.clear();
             (rects, output.platform_output.cursor_icon)
         };
         draw(&ctx, None);
-        let ((button, link_rect, icon), _) = draw(&ctx, None);
+        let ((button, link_rect, icon, plain), _) = draw(&ctx, None);
         let (_, over_button) = draw(&ctx, Some(button.center()));
-        assert_eq!(over_button, egui::CursorIcon::Default);
+        assert_eq!(over_button, egui::CursorIcon::PointingHand);
         let (_, over_icon) = draw(&ctx, Some(icon.center()));
-        assert_eq!(over_icon, egui::CursorIcon::Default);
+        assert_eq!(over_icon, egui::CursorIcon::PointingHand);
         let (_, over_link) = draw(&ctx, Some(link_rect.center()));
         assert_eq!(over_link, egui::CursorIcon::PointingHand);
+        let (_, over_plain) = draw(&ctx, Some(plain.center()));
+        assert_eq!(over_plain, egui::CursorIcon::Default);
     }
 
     #[test]

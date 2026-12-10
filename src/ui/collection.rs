@@ -1380,6 +1380,15 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
             response.request_focus();
             self.pending_focus = None;
         }
+        // Placeholders and unavailable slots have nothing to act on; every
+        // real song row can be picked, played or opened from its menu.
+        let clickable = (self.view.item_index)(row)
+            .is_some_and(|index| !self.view.table.items[index].0.uri().is_empty());
+        if clickable {
+            let _ = response
+                .clone()
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
         self.response = Some((row, response.clone()));
     }
 
@@ -5016,6 +5025,8 @@ mod tests {
         items_revision: u64,
         /// Whether the page animates its scrolling, as the app's pages do.
         animated: bool,
+        /// The cursor the last frame asked the window to show.
+        cursor: egui::CursorIcon,
     }
 
     impl KeyboardTable {
@@ -5033,6 +5044,7 @@ mod tests {
                 editable: false,
                 items_revision: 0,
                 animated: false,
+                cursor: egui::CursorIcon::Default,
             }
         }
 
@@ -5089,6 +5101,7 @@ mod tests {
                 },
             );
             output.textures_delta.clear();
+            self.cursor = output.platform_output.cursor_icon;
             output.platform_output.accesskit_update.unwrap()
         }
 
@@ -5146,6 +5159,31 @@ mod tests {
                 .unwrap()
                 .to_string()
         }
+    }
+
+    /// A song row is clickable across its width, so the pointer is a hand
+    /// over it, not the arrow.
+    #[test]
+    fn a_song_row_shows_the_hand_cursor() {
+        let mut table = KeyboardTable::new();
+        let tree = table.frame(vec![]);
+        let bounds = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.label()
+                    .is_some_and(|label| label.starts_with("Play Bohemian Rhapsody,"))
+            })
+            .expect("first song row")
+            .1
+            .bounds()
+            .expect("row bounds");
+        let at = pos2(
+            ((bounds.x0 + bounds.x1) / 2.0) as f32,
+            ((bounds.y0 + bounds.y1) / 2.0) as f32,
+        );
+        table.frame(vec![egui::Event::PointerMoved(at)]);
+        assert_eq!(table.cursor, egui::CursorIcon::PointingHand);
     }
 
     /// Selection is kept by display row, so a plays sort drops it when its
