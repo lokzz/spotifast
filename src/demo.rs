@@ -1349,6 +1349,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 }
             }
             "library-list"
+            | "library-list-min"
             | "library-list-narrow"
             | "library-list-wide"
             | "library-grid"
@@ -1356,7 +1357,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             | "library-grid-wide" => {
                 app.settings.sidebar_grid = surface.starts_with("library-grid");
                 app.settings.art_expanded = false;
-                app.settings.sidebar_width = if surface.ends_with("-narrow") {
+                app.settings.sidebar_width = if surface.ends_with("-min") {
+                    crate::ui::SIDEBAR_MIN_WIDTH
+                } else if surface.ends_with("-narrow") {
                     230.0
                 } else if surface.ends_with("-wide") {
                     600.0
