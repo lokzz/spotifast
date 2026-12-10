@@ -403,11 +403,12 @@ fn library_trigger(
     )
 }
 
-/// The Show dropdown: the shelf whose list the Library shows. The trigger
-/// takes the room the Sort trigger leaves, so the row stays one line.
+/// The Show dropdown: the shelf whose list the Library shows. Its trigger is
+/// as wide as its caret and label, so the two read as one group; the row's
+/// remaining width stays empty between it and Sort.
 fn show_menu(ui: &mut egui::Ui, palette: &Palette, locale: Locale, shelf: &mut Filter) {
     let label = shelf_label(locale, *shelf);
-    let response = library_trigger(ui, palette, &label, ui.available_width());
+    let response = library_trigger(ui, palette, &label, 0.0);
     fastframe_ui::Menu::new().show(&response, |ui| {
         for value in [
             Filter::Playlists,
@@ -455,9 +456,9 @@ fn sort_menu(
     picked
 }
 
-/// The Library heading as one row: Show on the left, in the room the Sort
-/// trigger leaves, and Sort at the end. Each names its own current value, so
-/// the row says which shelf is shown and how it is ordered.
+/// The Library heading as one row: Show at the left, Sort at the end, and
+/// the room between them empty. Each trigger is as wide as its own caret
+/// and label, and names its own current value.
 fn library_controls(app: &mut App, ui: &mut egui::Ui, shelf: &mut Filter) {
     let locale = app.locale;
     let palette = app.palette;
