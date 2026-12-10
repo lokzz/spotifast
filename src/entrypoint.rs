@@ -52,6 +52,7 @@ struct Cli {
     /// Extra demo surfaces: a comma-separated list of `queue`, `playing-next`,
     /// `devices`, `sonos-idle`, `sonos-active`, `cast-idle`, `cast-connecting`, `phone-playing`,
     /// `shortcuts`, `create`, `light`, `system-light`, `system-dark`, `focus`, `update`, `personal-app`,
+    /// `palette`, `palette-expanded`,
     /// `windows-taskbar`, `start-in-tray`, `german`, `lyrics`, `lyrics-fullscreen`, `collection-loading`,
     /// `shuffle-selected`, `shuffle-started`, `undated-mix`, `signed-out`, `connecting`, `library-list`,
     /// `library-list-min`, `library-list-narrow`, `library-list-wide`, `library-grid`,

@@ -334,6 +334,7 @@ Winamp skins do not yet have equivalent accessibility coverage.
 | `V` | Full screen lyrics: MilkDrop or the cover's art behind the words |
 | `N` / `P` | Full screen lyrics: next or previous MilkDrop preset |
 | `Ctrl+F` or `/` | Search |
+| `Ctrl+K` | Quick search over the current page |
 | `Ctrl+B` | Show or hide the sidebar |
 | `Alt+←` / `Alt+→` | Back or forward |
 | `Page Up` / `Page Down` | Scroll the main page one page |
@@ -350,6 +351,11 @@ Winamp skins do not yet have equivalent accessibility coverage.
 | `Ctrl+,` | Settings |
 | `Ctrl+/` or `?` | All shortcuts |
 | `Ctrl+Q` | Quit |
+
+`Ctrl+K` (`Cmd+K` on macOS) opens a quick search over whatever page is
+showing. It finds songs and artists, puts its best guess first, and closes
+with `Esc` or a click outside it. `↓` moves into the songs, `→` reaches the
+artists, and `Enter` opens the chosen row. `Shift+Enter` plays a song.
 
 On macOS, `Cmd` replaces `Ctrl`. A focused text field keeps its usual keys
 for its own text.

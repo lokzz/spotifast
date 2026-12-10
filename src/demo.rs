@@ -1694,6 +1694,18 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     ..Default::default()
                 }));
             }
+            "palette" | "palette-expanded" => {
+                app.quick_search.open = true;
+                app.quick_search.query = "Bonobo".into();
+                app.quick_search.committed = "Bonobo".into();
+                app.quick_search.focus_field = true;
+                app.quick_search.expanded = surface == "palette-expanded";
+                app.quick_search.results = Some(SearchResults {
+                    tracks: Some(crate::demo::page((0..10).map(track).collect())),
+                    artists: Some(crate::demo::page((0..6).map(artist).collect())),
+                    ..Default::default()
+                });
+            }
             "shortcuts" => app.dialog = Some(Dialog::Shortcuts),
             "premium" => app.dialog = Some(Dialog::PremiumNeeded),
             "edit" => {
