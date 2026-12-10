@@ -15,7 +15,7 @@ use egui::{
 };
 
 use crate::app::{App, NowPlaying};
-use crate::i18n::{Locale, gettext, pgettext};
+use crate::i18n::{Locale, gettext};
 use crate::model::{Action, Page};
 use crate::player::RepeatMode;
 use crate::settings::VisMode;
@@ -1060,42 +1060,16 @@ fn clutter_bar(app: &mut App, view: &mut View, now: Option<&NowPlaying>) {
         let next = if scale >= MAX_SCALE { 1 } else { scale + 1 };
         app.actions.push(Action::SetSkinScale(next as u8));
     }
-    // V opened Winamp's visualisation menu; this one has the display's
-    // three looks.
-    let vis = view
-        .lamp_button(
-            layout::CLUTTER_V,
-            sprites::CLUTTER_V_LIT,
-            app.settings.milkdrop_open,
-            "clutter-v",
-        )
-        .on_hover_text(gettext(app.locale, "Visualisation").as_ref());
-    let locale = app.locale;
-    menu(egui::Popup::menu(&vis), view.skin, unit, |ui| {
-        for (mode, label) in [
-            (VisMode::Bars, gettext(locale, "Spectrum analyser")),
-            (VisMode::Scope, gettext(locale, "Oscilloscope")),
-            // Translators: The visualiser choice that shows no visualisation.
-            (VisMode::Off, pgettext(locale, "visualiser", "Nothing")),
-        ] {
-            if ui
-                .selectable_label(app.settings.vis == mode, label.as_ref())
-                .clicked()
-            {
-                app.actions.push(Action::SetVisualiser(mode));
-            }
-        }
-    });
+    // V opened Winamp's visualisation menu; the mini player no longer
+    // offers a way to switch the visualiser on.
 }
 
 /// The full or rolled-up display: the spectrum analyser, the oscilloscope,
-/// or nothing, in the skin's own colours. A click goes to the next.
-/// Only sound from this computer passes the tap; a device across the room
-/// leaves the bars flat. Returns whether anything is still moving.
+/// or nothing, in the skin's own colours. It draws what the settings say
+/// and is not a control of its own. Only sound from this computer passes the
+/// tap; a device across the room leaves the bars flat. Returns whether
+/// anything is still moving.
 fn visualiser(app: &mut App, view: &mut View, now: Option<&NowPlaying>, area: Area) -> bool {
-    if view.interact(area, "visualiser", Sense::click()).clicked() {
-        app.actions.push(Action::CycleVisualiser);
-    }
     let mode = app.settings.vis;
     if mode == VisMode::Off {
         return false;

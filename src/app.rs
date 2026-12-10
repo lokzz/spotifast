@@ -5741,20 +5741,6 @@ impl App {
                     self.actions.push(Action::SetEqBand(band, 0.0));
                 }
             }
-            Command::Effect(by) => {
-                // With MilkDrop showing, a skin's Next moves through presets.
-                #[cfg(feature = "milkdrop")]
-                if self
-                    .milkdrop_pane
-                    .as_ref()
-                    .is_some_and(|stream| stream.step(by))
-                {
-                    return;
-                }
-                #[cfg(not(feature = "milkdrop"))]
-                let _ = by;
-                self.actions.push(Action::CycleVisualiser);
-            }
             Command::BackToMain => {
                 if self.settings.winamp_window {
                     self.actions.push(Action::ToggleWinampWindow);
@@ -14902,18 +14888,6 @@ impl App {
             Action::CyclePlayerBarVis => {
                 self.settings.player_bar_vis = self.settings.player_bar_vis.next();
                 self.settings_dirty = true;
-            }
-            Action::CycleVisualiser => {
-                self.settings.vis = self.settings.vis.next();
-                self.settings_dirty = true;
-                self.winamp.analyser.reset();
-            }
-            Action::SetVisualiser(mode) => {
-                if self.settings.vis != mode {
-                    self.settings.vis = mode;
-                    self.settings_dirty = true;
-                    self.winamp.analyser.reset();
-                }
             }
             Action::OpenSkinsFolder => self.open_folder(self.dirs.skins_dir()),
             Action::ChooseLocalFilesFolder => self.backend.choose_local_files_folder(),
@@ -29252,18 +29226,6 @@ mod tests {
         app.settings.winamp_window = true;
         app.settings.milkdrop_open = false;
         assert!(!app.milkdrop_framed(), "and closed is closed");
-    }
-
-    /// A skin's next-visualisation button goes through the bars and the wave
-    /// while no MilkDrop picture is on show.
-    #[test]
-    fn a_skins_effect_command_cycles_the_bars_without_a_picture() {
-        let mut app = test_app("wmp-effect");
-        app.wmp_command(
-            crate::skin::wmp::deck::Command::Effect(1),
-            &crate::skin::wmp::deck::Deck::default(),
-        );
-        assert!(matches!(app.actions.as_slice(), [Action::CycleVisualiser]));
     }
 
     /// MilkDrop playback keys produce the same actions as the main window.

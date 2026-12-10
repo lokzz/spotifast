@@ -547,14 +547,6 @@ impl Bridge<'_> {
                 _ => {}
             },
             Kind::Effects => match name {
-                "next" | "nextpreset" | "nexteffect" => {
-                    self.command(Command::Effect(1));
-                    return Ok(Value::Undefined);
-                }
-                "previous" | "previouspreset" | "previouseffect" => {
-                    self.command(Command::Effect(-1));
-                    return Ok(Value::Undefined);
-                }
                 "effecttitle" | "effecttype" => {
                     let at = arg_number(args, 0) as usize;
                     return Ok(text(EFFECTS.get(at).copied().unwrap_or("")));

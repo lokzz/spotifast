@@ -149,8 +149,6 @@ pub enum Command {
     SetEqPreset(usize),
     /// Reset all bands.
     ResetEq,
-    /// Move the visualisation on or back.
-    Effect(i32),
     /// The skin closed itself, or asked for the full player.
     BackToMain,
 }

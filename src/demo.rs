@@ -3620,7 +3620,7 @@ mod tests {
         let saved = app.settings.sidebar_order.clone();
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let trigger = accessible_node(&tree, "Playlists · Your order", Role::Button);
+        let trigger = accessible_node(&tree, "Your order", Role::Button);
         accessible_frame(
             &ctx,
             &mut app,
@@ -3650,7 +3650,7 @@ mod tests {
         );
         assert_eq!(app.settings.sidebar_order, saved);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let trigger = accessible_node(&tree, "Playlists · Name", Role::Button);
+        let trigger = accessible_node(&tree, "Name", Role::Button);
         accessible_frame(
             &ctx,
             &mut app,
@@ -3805,7 +3805,7 @@ mod tests {
         view_frame(&ctx, &mut app, vec![], view);
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let trigger = accessible_node(&tree, "Playlists · Recent", Role::Button);
+        let trigger = accessible_node(&tree, "Playlists", Role::Button);
         accessible_frame(
             &ctx,
             &mut app,
@@ -4269,7 +4269,7 @@ mod tests {
             let painted = view_frame(&ctx, &mut app, vec![], view);
             let filter = painted
                 .iter()
-                .find(|(text, _)| text.starts_with("Playlists · "))
+                .find(|(text, _)| text == "Playlists")
                 .unwrap()
                 .1
                 .center();
@@ -8808,7 +8808,7 @@ mod tests {
 
     #[cfg(feature = "demo")]
     #[test]
-    fn clicking_the_collapsed_visualizer_cycles_without_unshading_or_seeking() {
+    fn clicking_the_collapsed_visualizer_does_not_change_the_visualizer() {
         use crate::settings::VisMode;
         let (ctx, mut app) = accessible_app("winamp-shade-vis-click");
         app.backend.set_offline(true);
@@ -8827,7 +8827,6 @@ mod tests {
             );
             output.textures_delta.clear();
         };
-        // The hit target scales with the skin, and remains active when off.
         for scale in 1..=4 {
             app.settings.skin_scale = Some(scale);
             for mode in [VisMode::Bars, VisMode::Scope, VisMode::Off] {
@@ -8837,8 +8836,7 @@ mod tests {
                 app.actions.clear();
                 let at = egui::pos2(98.0, 7.0) * f32::from(scale);
                 draw(&mut app, pointer_click(at, egui::PointerButton::Primary));
-                assert!(matches!(app.actions.as_slice(), [Action::CycleVisualiser]));
-                assert!(app.settings.winamp_shaded);
+                assert_eq!(app.settings.vis, mode);
                 assert!(!app.winamp.time_remaining);
             }
         }
@@ -9499,10 +9497,13 @@ mod tests {
             placed
         };
         let assert_same_row = |placed: &[(String, egui::Rect)], left: &str, right: &str| {
+            // The sidebar's own Sort trigger can share a word with a panel
+            // header ("Recent"); the header is the rightmost one.
             let at = |label: &str| {
                 placed
                     .iter()
-                    .find(|(text, _)| text == label)
+                    .filter(|(text, _)| text == label)
+                    .max_by(|(_, a), (_, b)| a.left().total_cmp(&b.left()))
                     .unwrap_or_else(|| panic!("{label} was never drawn: {placed:?}"))
                     .1
             };
