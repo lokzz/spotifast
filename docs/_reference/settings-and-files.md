@@ -603,8 +603,8 @@ songs for your account, which takes some listening, Home leaves the shelf out.
 ## Queue row sizes
 
 The queue panel's heading has a size control with two steppers, **Rows** and
-**Now playing**. Each changes one multiplier from 0.8 to 1.6; 1.0 is the
-ordinary size. The control writes `queue_row_scale` and
+**Now playing**. Each changes one multiplier from 0.3 to 3.0 in 0.1 steps;
+1.0 is the ordinary size. The control writes `queue_row_scale` and
 `queue_playing_scale` to `settings.json` as soon as either changes. The row
 multiplier applies to the queue's rows and its Recent list; the now-playing
 row follows its own, so it can stand out from the list. A value outside the

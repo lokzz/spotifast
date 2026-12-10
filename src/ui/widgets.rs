@@ -1590,9 +1590,9 @@ struct Columns {
 /// The play count column's width, in rows and in the header alike.
 const PLAYS_WIDTH: f32 = 120.0;
 
-/// Whether a list `width` wide has room for play counts.
-fn plays_fit(width: f32) -> bool {
-    width > 560.0
+/// Whether a list `width` wide has room for play counts at `scale`.
+fn plays_fit(width: f32, scale: f32) -> bool {
+    width > 560.0 * scale
 }
 
 /// The height a song row takes. Virtual lists must use the same value the
@@ -1610,39 +1610,51 @@ pub fn track_row_height(thin: bool, compact: bool, scale: f32) -> f32 {
 
 fn columns(width: f32, row: &TrackRow<'_>) -> Columns {
     let scale = row.scale;
-    let extra_wide = width > 920.0;
-    let wide = width > 760.0;
-    let medium = width > 560.0;
+    // A scaled row shows a column only where the width still has room for it
+    // at that scale, and the album gives way before the title does.
+    let extra_wide = width > 920.0 * scale;
+    let wide = width > 760.0 * scale;
+    let number = if row.compact { 0.0 } else { 44.0 * scale };
+    let cover = if row.show_cover {
+        (if row.compact { 44.0 } else { 52.0 }) * scale
+    } else {
+        0.0
+    };
+    let added_by = if row.show_added_by && extra_wide {
+        130.0 * scale
+    } else {
+        0.0
+    };
+    let added = if row.added_at.is_some() && wide {
+        120.0 * scale
+    } else {
+        0.0
+    };
+    let plays = if row.show_plays && !row.compact && plays_fit(width, scale) {
+        PLAYS_WIDTH * scale
+    } else {
+        0.0
+    };
+    let heart = if row.compact { 0.0 } else { 36.0 * scale };
+    let duration = (if row.compact { 44.0 } else { 56.0 }) * scale;
+    let more = if row.compact { 0.0 } else { 36.0 * scale };
+    // The widest the album may be while the title keeps a readable column.
+    let fixed = 8.0 + number + cover + added_by + added + plays + heart + duration + more;
+    let album = if row.show_album && width - fixed >= 280.0 {
+        ((width * 0.28).clamp(140.0, 360.0) * scale).min((width - fixed - 140.0).max(0.0))
+    } else {
+        0.0
+    };
     Columns {
-        number: if row.compact { 0.0 } else { 44.0 * scale },
-        cover: if row.show_cover {
-            (if row.compact { 44.0 } else { 52.0 }) * scale
-        } else {
-            0.0
-        },
-        album: if row.show_album && medium {
-            (width * 0.28).clamp(140.0, 360.0) * scale
-        } else {
-            0.0
-        },
-        added_by: if row.show_added_by && extra_wide {
-            130.0 * scale
-        } else {
-            0.0
-        },
-        added: if row.added_at.is_some() && wide {
-            120.0 * scale
-        } else {
-            0.0
-        },
-        plays: if row.show_plays && !row.compact && plays_fit(width) {
-            PLAYS_WIDTH * scale
-        } else {
-            0.0
-        },
-        heart: if row.compact { 0.0 } else { 36.0 * scale },
-        duration: (if row.compact { 44.0 } else { 56.0 }) * scale,
-        more: if row.compact { 0.0 } else { 36.0 * scale },
+        number,
+        cover,
+        album,
+        added_by,
+        added,
+        plays,
+        heart,
+        duration,
+        more,
     }
 }
 
@@ -4929,7 +4941,7 @@ mod tests {
         app.backend.shutdown();
         let ctx = egui::Context::default();
         theme::install(&ctx);
-        for scale in [1.0, 1.25, 0.8] {
+        for scale in [0.3, 0.8, 1.0, 1.25, 3.0] {
             let mut drawn = Rect::NOTHING;
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -4948,6 +4960,52 @@ mod tests {
                 "the row draws at the virtualized height at {scale}"
             );
         }
+
+        // At either end of the range the columns stay inside the list and
+        // the cover keeps its share of the row.
+        for scale in [0.3, 3.0] {
+            let mut with_album = row(scale, false);
+            with_album.show_album = true;
+            for width in [760.0, 1600.0] {
+                let cols = columns(width, &with_album);
+                let used = 8.0
+                    + cols.number
+                    + cols.cover
+                    + cols.album
+                    + cols.added_by
+                    + cols.added
+                    + cols.plays
+                    + cols.heart
+                    + cols.duration
+                    + cols.more;
+                assert!(
+                    used <= width,
+                    "at {scale} the columns take {used} of {width}"
+                );
+                assert_eq!(cols.cover, 52.0 * scale, "the cover at {scale}");
+                assert!(
+                    width - used >= 20.0,
+                    "at {scale} the title keeps a column: {}",
+                    width - used
+                );
+            }
+            assert_eq!(
+                track_row_height(false, false, scale),
+                theme::ROW_HEIGHT * scale,
+                "the virtualized height at {scale}"
+            );
+            assert_eq!(
+                track_row_height(false, true, scale),
+                theme::COMPACT_ROW_HEIGHT * scale,
+                "the compact height at {scale}"
+            );
+        }
+        // A 3.0 row on a narrow list gives up the album rather than the
+        // title; on a wide one it still has room for both.
+        let mut narrow = row(3.0, false);
+        narrow.show_album = true;
+        assert_eq!(columns(760.0, &narrow).album, 0.0);
+        assert!(columns(1600.0, &narrow).album > 0.0);
     }
 
     #[test]

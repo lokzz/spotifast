@@ -11761,6 +11761,53 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The queue's rows and now-playing row keep their virtualized height at
+    /// both ends of the 0.3 to 3.0 range, so drop targets and scrolled slots
+    /// still line up with what is drawn.
+    #[test]
+    fn queue_rows_keep_their_height_at_the_scale_extremes() {
+        for (rows, playing) in [(0.3, 3.0), (3.0, 0.3)] {
+            let (ctx, mut app) = accessible_app(&format!("queue-row-extremes-{rows}-{playing}"));
+            app.show_queue_panel = true;
+            seed_queued_songs(&mut app);
+            app.settings.queue_row_scale = rows;
+            app.settings.queue_playing_scale = playing;
+            let now_playing = app
+                .now_playing_item()
+                .expect("a demo track is playing")
+                .name()
+                .to_string();
+            for _ in 0..3 {
+                frame_events(&ctx, &mut app, vec![]);
+            }
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let height = |name: &str| {
+                let prefix = format!("Play {name},");
+                tree.nodes
+                    .iter()
+                    .filter(|(_, node)| {
+                        node.role() == egui::accesskit::Role::Button
+                            && node.label().is_some_and(|text| text.starts_with(&prefix))
+                    })
+                    .filter_map(|(_, node)| node.bounds())
+                    .max_by(|a, b| a.x0.total_cmp(&b.x0))
+                    .map(|bounds| (bounds.y1 - bounds.y0) as f32)
+                    .unwrap_or_else(|| panic!("missing row {name}"))
+            };
+            let playing_height = height(&now_playing);
+            let row_height = height("Queued 0");
+            assert!(
+                (playing_height - crate::theme::COMPACT_ROW_HEIGHT * playing).abs() < 0.6,
+                "the now-playing row at {playing}: {playing_height}"
+            );
+            assert!(
+                (row_height - crate::theme::COMPACT_ROW_HEIGHT * rows).abs() < 0.6,
+                "queue rows at {rows}: {row_height}"
+            );
+            app.backend.shutdown();
+        }
+    }
+
     /// Dragging a shelf's grip moves the shelf and saves the order without
     /// opening the shelf's title.
     #[test]

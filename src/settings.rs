@@ -73,8 +73,8 @@ impl Default for HomeShelfSettings {
 }
 
 /// How far the queue's rows and its now-playing row can be scaled.
-pub const QUEUE_ROW_SCALE_MIN: f32 = 0.8;
-pub const QUEUE_ROW_SCALE_MAX: f32 = 1.6;
+pub const QUEUE_ROW_SCALE_MIN: f32 = 0.3;
+pub const QUEUE_ROW_SCALE_MAX: f32 = 3.0;
 
 /// Keep a queue row scale inside the range the control offers, and treat a
 /// broken value in a hand-edited file as the default size.
