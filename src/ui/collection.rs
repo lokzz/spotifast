@@ -1454,11 +1454,15 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 freed += before - widths.width(at);
             }
         }
+        // Only the room the shrink actually freed goes back to the title:
+        // giving it all of `freed` would put the total back where it was.
+        let slack = (available - total(widths)).max(0.0);
         if freed > 0.0
+            && slack > 0.0
             && let Some(title) = (0..widths.len()).find(|&at| widths.key(at) == column::TITLE)
             && !widths.set_by_person(title)
         {
-            widths.set(title, widths.width(title) + freed);
+            widths.set(title, widths.width(title) + slack);
         }
     }
 
