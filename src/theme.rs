@@ -294,7 +294,7 @@ pub fn titlebar_inset(ctx: &egui::Context) -> f32 {
 
 /// How much smaller the interface's own text draws than the size a call
 /// site asks for.
-pub const UI_TEXT_SCALE: f32 = 0.75;
+pub const UI_TEXT_SCALE: f32 = 0.9;
 
 /// The size interface text is actually drawn at: `size` at
 /// [`UI_TEXT_SCALE`], rounded down to a whole even number of points.
@@ -1674,43 +1674,43 @@ pub(crate) mod tests {
         }
     }
 
-    /// Every requested size is drawn at three quarters, rounded down to a
+    /// Every requested size is drawn at nine tenths, rounded down to a
     /// whole even number of points, through the four weights and the style
     /// table alike.
     #[test]
-    fn interface_text_draws_at_three_quarters_rounded_down_to_even() {
+    fn interface_text_draws_at_nine_tenths_rounded_down_to_even() {
         for (requested, drawn) in [
-            (9.0, 6.0),
-            (9.5, 6.0),
+            (9.0, 8.0),
+            (9.5, 8.0),
             (11.0, 8.0),
-            (11.5, 8.0),
-            (12.0, 8.0),
-            (12.5, 8.0),
-            (13.0, 8.0),
-            (13.5, 10.0),
-            (14.0, 10.0),
-            (15.0, 10.0),
-            (16.0, 12.0),
-            (18.0, 12.0),
-            (20.0, 14.0),
-            (22.0, 16.0),
-            (30.0, 22.0),
+            (11.5, 10.0),
+            (12.0, 10.0),
+            (12.5, 10.0),
+            (13.0, 10.0),
+            (13.5, 12.0),
+            (14.0, 12.0),
+            (15.0, 12.0),
+            (16.0, 14.0),
+            (18.0, 16.0),
+            (20.0, 18.0),
+            (22.0, 18.0),
+            (30.0, 26.0),
         ] {
             assert_eq!(text_size(requested), drawn, "at {requested}");
         }
-        assert_eq!(regular(14.0).size, 10.0);
-        assert_eq!(medium(13.0).size, 8.0);
-        assert_eq!(semibold(14.0).size, 10.0);
-        assert_eq!(bold(22.0).size, 16.0);
+        assert_eq!(regular(14.0).size, 12.0);
+        assert_eq!(medium(13.0).size, 10.0);
+        assert_eq!(semibold(14.0).size, 12.0);
+        assert_eq!(bold(22.0).size, 18.0);
         let ctx = egui::Context::default();
         apply(&ctx, &Palette::dark());
         let style = ctx.global_style();
         let styles = &style.text_styles;
-        assert_eq!(styles[&egui::TextStyle::Small].size, 8.0);
-        assert_eq!(styles[&egui::TextStyle::Body].size, 10.0);
-        assert_eq!(styles[&egui::TextStyle::Button].size, 10.0);
-        assert_eq!(styles[&egui::TextStyle::Heading].size, 16.0);
-        assert_eq!(styles[&egui::TextStyle::Monospace].size, 8.0);
+        assert_eq!(styles[&egui::TextStyle::Small].size, 10.0);
+        assert_eq!(styles[&egui::TextStyle::Body].size, 12.0);
+        assert_eq!(styles[&egui::TextStyle::Button].size, 12.0);
+        assert_eq!(styles[&egui::TextStyle::Heading].size, 18.0);
+        assert_eq!(styles[&egui::TextStyle::Monospace].size, 10.0);
     }
 
     /// The monochrome emoji face and the Bamum face come right after the

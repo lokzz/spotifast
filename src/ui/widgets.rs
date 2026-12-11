@@ -1598,10 +1598,10 @@ fn plays_fit(width: f32, scale: f32) -> bool {
 /// The room a song row keeps before its number: the 8 points the rows
 /// always started in.
 const NUMBER_LEADING: f32 = 8.0;
-/// One digit of the number column, at the 10-point number size the row's
+/// One digit of the number column, at the 12-point number size the row's
 /// 14-point request draws at ([`crate::theme::text_size`]): JetBrains Mono's
 /// 0.6 em advance.
-const NUMBER_DIGIT: f32 = 6.0;
+const NUMBER_DIGIT: f32 = 7.2;
 /// The narrowest slot the digits sit in, so even one digit gets the shape
 /// a four-digit list has.
 const NUMBER_SLOT_MIN: f32 = 40.0;
@@ -1612,7 +1612,7 @@ pub(crate) const NUMBER_TITLE_GAP: f32 = 9.0;
 /// The width a song table's number column takes for a list whose highest
 /// song number is `highest`: at least a 40-point slot for the digits,
 /// growing when a longer list needs more, and the gap the title starts
-/// after. A list of 1 to 4 digits keeps the minimum, so the column never
+/// after. A list of 1 to 5 digits keeps the minimum, so the column never
 /// changes under a list as it scrolls.
 pub(crate) fn number_column_width(highest: usize) -> f32 {
     let digits = highest.max(1).to_string().len() as f32;
@@ -5275,10 +5275,19 @@ mod tests {
             (99, 57.0),
             (999, 57.0),
             (14_999, 57.0),
-            (999_999, 57.0),
-            (1_000_000, 59.0),
+            (99_999, 57.0),
         ] {
             assert_eq!(number_column_width(rows), width, "{rows} rows");
+        }
+        // Six digits at 7.2 points a digit outgrow the 40-point minimum
+        // slot: 8 leading + 43.2 + 9 gap, and 50.4 at seven digits. The
+        // f32 sum is not the decimal literal exactly, so compare loosely.
+        for (rows, width) in [(999_999, 60.2), (1_000_000, 67.4)] {
+            let drawn = number_column_width(rows);
+            assert!(
+                (drawn - width).abs() < 0.01,
+                "{rows} rows: {drawn} against {width}"
+            );
         }
         assert!(
             number_column_width(10_000_000) > number_column_width(1_000_000),

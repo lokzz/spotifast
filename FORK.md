@@ -33,7 +33,7 @@ installed faces come after them for scripts it does not draw. The static
 faces are what egui picks by name; the variable font's weight axis is not
 used. `src/theme.rs` keeps fastframe-fonts' Inter family keys and fills them
 with JetBrains Mono's bytes, so every `theme::regular`, `medium`, `semibold`
-and `bold` call draws the new face unchanged. Interface text draws at 0.75 of
+and `bold` call draws the new face unchanged. Interface text draws at 0.9 of
 the size a call site asks for, rounded down to a whole even number of points
 (`theme::UI_TEXT_SCALE` and `theme::text_size`); user multipliers such as the
 lyrics text scale and row scales apply before that.
