@@ -53,11 +53,20 @@ const ROW_HEIGHT: f32 = 44.0;
 const ROW_ART: f32 = 34.0;
 /// The gap between rows, one pixel more than the modal's general spacing.
 const ROW_GAP: f32 = 7.0;
-/// Where a row's two lines sit inside it. The gap between them keeps the
-/// artist clear of the title's baseline.
+/// Where a row's title sits inside it. The artist does not sit a fixed
+/// distance under the title: its bottom anchors to the art's bottom edge,
+/// [`ROW_SUBTITLE_INSET`] above it (the art is ROW_ART tall, centred in
+/// ROW_HEIGHT, so its bottom is 39 points into the row, and a subtitle
+/// line ending 1 point above that started at 25). A taller subtitle,
+/// whatever its glyphs measure, then ends on the same y instead of
+/// hanging lower.
 const ROW_TITLE_Y: f32 = 5.0;
-const ROW_SUBTITLE_Y: f32 = 25.0;
+const ROW_SUBTITLE_INSET: f32 = 1.0;
 const BEST_ART: f32 = 56.0;
+/// The same anchor for the best bet's subtitle: the art's bottom is 62
+/// points into its 68-point card, and the subtitle that used to start at
+/// 34 ended near 47, 15 points above that edge.
+const BEST_BET_SUBTITLE_INSET: f32 = 15.0;
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
     if !app.quick_search.open {
@@ -485,8 +494,10 @@ fn best_bet_row(ui: &mut egui::Ui, app: &App, best: &BestBet, focused: bool) -> 
         text_width,
         1,
     );
+    let subtitle_y =
+        widgets::bottom_anchored_top(art.bottom(), BEST_BET_SUBTITLE_INSET, subtitle.size().y);
     ui.painter()
-        .galley(pos2(left, rect.top() + 34.0), subtitle, palette.secondary);
+        .galley(pos2(left, subtitle_y), subtitle, palette.secondary);
     if focused {
         response.scroll_to_me(None);
     }
@@ -560,11 +571,10 @@ fn row(
         text_width,
         1,
     );
-    ui.painter().galley(
-        pos2(left, rect.top() + ROW_SUBTITLE_Y),
-        subtitle,
-        palette.secondary,
-    );
+    let subtitle_y =
+        widgets::bottom_anchored_top(art.bottom(), ROW_SUBTITLE_INSET, subtitle.size().y);
+    ui.painter()
+        .galley(pos2(left, subtitle_y), subtitle, palette.secondary);
     if focused {
         response.scroll_to_me(None);
     }
@@ -658,5 +668,120 @@ mod tests {
         let tiny = geometry(window(400.0, 300.0));
         assert!(near(tiny.height(), 300.0 - TOP_OFFSET - WINDOW_MARGIN));
         assert!(tiny.bottom() <= 300.0);
+    }
+
+    fn test_app() -> App {
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-palette-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        App::new(
+            &crate::backend::Waker::default(),
+            crate::paths::AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            crate::settings::Settings::default(),
+            crate::app::AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        )
+    }
+
+    /// A palette row's subtitle ends a fixed inset above its art's bottom
+    /// edge, and the best bet's subtitle on its own art's, whatever the
+    /// title above them reads: a descender-heavy or fallback-face title
+    /// leaves both bottoms where they were.
+    #[test]
+    fn a_rows_subtitle_ends_above_the_art_whatever_the_title() {
+        fn texts(shape: &egui::epaint::Shape, found: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => found.push((
+                    text.galley.text().to_owned(),
+                    Rect::from_min_size(text.pos, text.galley.size()),
+                )),
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| texts(shape, found));
+                }
+                _ => {}
+            }
+        }
+        let artist = crate::api::models::ArtistRef {
+            name: "Probe Artist".into(),
+            ..Default::default()
+        };
+        let mut app = test_app();
+        app.backend.shutdown();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        for title in ["A", "gypsy, juicy", "夜の歌テスト"] {
+            let track = Track {
+                name: title.into(),
+                uri: "spotify:track:anchored".into(),
+                artists: vec![artist.clone()],
+                ..Default::default()
+            };
+            // (label, is the best bet, where its subtitle ends)
+            for (label, best, expected) in [
+                (
+                    "row",
+                    false,
+                    // The art's bottom is 39 points into the 44-point row.
+                    39.0 - ROW_SUBTITLE_INSET,
+                ),
+                (
+                    "best bet",
+                    true,
+                    // The art's bottom is 62 points into the 68-point card.
+                    62.0 - BEST_BET_SUBTITLE_INSET,
+                ),
+            ] {
+                let mut found = Vec::new();
+                for _ in 0..2 {
+                    found.clear();
+                    let draw = |ui: &mut egui::Ui| {
+                        if best {
+                            best_bet_row(ui, &app, &BestBet::Track(track.clone()), false);
+                        } else {
+                            row(ui, &app, title, "Probe Artist", None, Icon::Music, false);
+                        }
+                    };
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                vec2(760.0, 200.0),
+                            )),
+                            events: vec![egui::Event::PointerGone],
+                            ..Default::default()
+                        },
+                        |ui| draw(ui),
+                    );
+                    output.textures_delta.clear();
+                    output
+                        .shapes
+                        .iter()
+                        .for_each(|clipped| texts(&clipped.shape, &mut found));
+                }
+                let subtitle = found
+                    .iter()
+                    .find(|(text, _)| text == "Probe Artist")
+                    .map(|(_, rect)| *rect)
+                    .unwrap_or_else(|| panic!("{label} subtitle not drawn: {found:?}"));
+                assert!(
+                    (subtitle.bottom() - expected).abs() < 0.75,
+                    "{label} for {title:?}: subtitle bottom {}, expected {expected}",
+                    subtitle.bottom()
+                );
+            }
+        }
     }
 }

@@ -1655,6 +1655,13 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 let added_shown = view
                     .added_column
                     .is_some_and(|column| cell.is_shown(column));
+                // The cover this row carries (or would carry with no cover
+                // column), centred in the row: the artist anchors to its
+                // bottom edge, as in the song lists.
+                let image_rect = Rect::from_center_size(
+                    trimmed.center(),
+                    egui::Vec2::splat(widgets::cover_size(track_row.compact, track_row.scale)),
+                );
                 widgets::title_cell(
                     ui,
                     cell.id,
@@ -1662,6 +1669,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                     &track_row,
                     &look,
                     trimmed,
+                    image_rect,
                     !added_shown,
                     !view.show_artist,
                 );

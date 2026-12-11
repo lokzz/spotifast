@@ -52,11 +52,6 @@ impl<'u> Line<'u> {
         self.available().width()
     }
 
-    /// The bottom of what the line has used, as the child's `min_rect`.
-    pub(crate) fn bottom(&self) -> f32 {
-        self.min_rect.bottom()
-    }
-
     /// As `Ui::set_max_width`.
     pub(crate) fn set_max_width(&mut self, width: f32) {
         let rect = self.widget_space(vec2(width, 0.0));

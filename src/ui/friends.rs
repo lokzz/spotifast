@@ -11,6 +11,13 @@ use crate::theme::{self, Icon, Palette};
 use super::widgets;
 
 const AVATAR: f32 = 40.0;
+/// How far the song-and-artist line's bottom sits above the avatar's
+/// bottom edge. The name line above it is about 16 points tall and the
+/// song line about 13, 3 apart, so the song line ended near 32 into the
+/// row: 8 above the avatar's bottom at 40. Anchoring the line there,
+/// instead of stacking it under the name however tall the name's glyphs
+/// measure, keeps it on one y beside the avatar.
+const SONG_LINE_BOTTOM_INSET: f32 = 8.0;
 const ROW_GAP: f32 = 18.0;
 /// The header's title starts this far in, and the close button's glyph
 /// ends this far from the right (`theme::icon_button` pads it by half of
@@ -244,6 +251,13 @@ fn row(
                 },
             );
             let line = ui.fonts_mut(|fonts| fonts.row_height(&line_font()));
+            // The song line's bottom anchors to the avatar's bottom edge:
+            // the space above it takes up whatever the name line left, so
+            // a taller name cannot push the song and its artist down.
+            let target_top =
+                widgets::bottom_anchored_top(rect.bottom(), SONG_LINE_BOTTOM_INSET, line);
+            let gap = (target_top - ui.cursor().top() - ui.spacing().item_spacing.y).max(0.0);
+            ui.add_space(gap);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 // The song gives way to its artist only as far as half the
@@ -402,6 +416,114 @@ fn when(locale: crate::i18n::Locale, timestamp_ms: i64, now: jiff::Timestamp) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{App, AppOptions};
+    use crate::paths::AppDirs;
+    use crate::settings::Settings;
+
+    fn test_app() -> App {
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-friends-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        App::new(
+            &crate::backend::Waker::default(),
+            AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        )
+    }
+
+    /// The song-and-artist line ends a fixed inset above the avatar's
+    /// bottom edge whatever the friend's name above it reads, with or
+    /// without the context line below it: a taller name line cannot push
+    /// the song down.
+    #[test]
+    fn the_song_line_ends_above_the_avatar_whatever_the_name() {
+        fn texts(shape: &egui::epaint::Shape, found: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => found.push((
+                    text.galley.text().to_owned(),
+                    egui::Rect::from_min_size(text.pos, text.galley.size()),
+                )),
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| texts(shape, found));
+                }
+                _ => {}
+            }
+        }
+        let mut app = test_app();
+        app.backend.shutdown();
+        let palette = app.palette;
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let now = jiff::Timestamp::now();
+        let mut bottoms = Vec::new();
+        for name in ["A Friend", "gypsy fan", "夜の歌の友人"] {
+            let friend = FriendActivity {
+                user_uri: "spotify:user:probe".into(),
+                user_name: name.into(),
+                image_url: None,
+                timestamp_ms: 0,
+                playing: false,
+                track_uri: "spotify:track:probe".into(),
+                track_name: "Probe Song".into(),
+                artist_uri: None,
+                artist_name: "Probe Artist".into(),
+                album_uri: None,
+                cover_url: None,
+                context_uri: Some("spotify:playlist:probe".into()),
+                context_name: Some("Probe Playlist".into()),
+            };
+            let mut found = Vec::new();
+            for _ in 0..2 {
+                found.clear();
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(420.0, 200.0),
+                        )),
+                        events: vec![egui::Event::PointerGone],
+                        ..Default::default()
+                    },
+                    |ui| {
+                        row(&app, ui, &palette, &friend, now);
+                    },
+                );
+                output.textures_delta.clear();
+                output
+                    .shapes
+                    .iter()
+                    .for_each(|clipped| texts(&clipped.shape, &mut found));
+            }
+            let song = found
+                .iter()
+                .find(|(text, _)| text == "Probe Song")
+                .map(|(_, rect)| *rect)
+                .unwrap_or_else(|| panic!("{name}: the song is not drawn: {found:?}"));
+            bottoms.push(song.bottom());
+        }
+        let expected = AVATAR - SONG_LINE_BOTTOM_INSET;
+        for bottom in &bottoms {
+            assert!(
+                (bottom - expected).abs() < 0.75,
+                "a song line bottom at {bottom}, expected {expected}: {bottoms:?}"
+            );
+        }
+    }
 
     #[test]
     fn buddy_list_uris_open_their_pages() {

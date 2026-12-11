@@ -1830,6 +1830,13 @@ fn track_row_contents(
         x += cols.number;
     }
     // Cover.
+    // The cover this row carries, drawn or not: the artist line anchors
+    // to its bottom edge either way, so showing the cover cannot move it.
+    let image_rect = cover_rect_in(
+        Rect::from_min_size(pos2(x, rect.top()), vec2(cols.cover, row_height)),
+        row.compact,
+        row.scale,
+    );
     if cols.cover > 0.0 {
         let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.cover, row_height));
         let play = cols.number == 0.0;
@@ -1845,7 +1852,17 @@ fn track_row_contents(
         pos2((text_right - 12.0).max(x), rect.bottom()),
     );
     let id = ids.next();
-    title_cell(ui, id, app, &row, &look, title_rect, cols.added == 0.0, true);
+    title_cell(
+        ui,
+        id,
+        app,
+        &row,
+        &look,
+        title_rect,
+        image_rect,
+        cols.added == 0.0,
+        true,
+    );
     x = text_right;
 
     // Album.
@@ -2122,6 +2139,56 @@ pub(crate) fn number_cell(
 /// A song row's cover, in points.
 pub(crate) const COVER_SIZE: f32 = 40.0;
 
+/// A song row's cover size at `scale`: 36 points in a compact row, the
+/// full [`COVER_SIZE`] otherwise, both growing with the row.
+pub(crate) fn cover_size(compact: bool, scale: f32) -> f32 {
+    (if compact { 36.0 } else { COVER_SIZE }) * scale
+}
+
+/// The cover a row draws in `cell`: its size square, starting two points
+/// into the cell and centred across it, as [`cover_cell`] paints it.
+pub(crate) fn cover_rect_in(cell: Rect, compact: bool, scale: f32) -> Rect {
+    let size = cover_size(compact, scale);
+    Rect::from_center_size(
+        pos2(cell.left() + size / 2.0 + 2.0, cell.center().y),
+        Vec2::splat(size),
+    )
+}
+
+/// The height of one title or artist line's frame in a song row, at row
+/// scale 1.0. The text sits centred in it, so the frame stands a little
+/// taller than the glyphs at every scale this frame allows.
+pub(crate) const ROW_LINE_HEIGHT: f32 = 16.0;
+
+/// How far the artist line's bottom sits above the bottom of the cover
+/// beside it, at row scale 1.0. At that scale the compact queue row's
+/// artist frame ended 38.5 points into its 48-point row, 3.5 above its
+/// cover's bottom edge at 42, so the panel keeps the place it had; the
+/// regular row's artist ends 2 points lower than it did, which is the
+/// same 3.5 above its cover at 48. Anchoring there instead of under the
+/// title keeps every row's artist on one y whatever the title draws.
+pub(crate) const ARTIST_BOTTOM_INSET: f32 = 3.5;
+
+/// The top of a line of text whose bottom sits `inset` above
+/// `anchor_bottom`: the one place bottom-anchored lines are worked out.
+pub(crate) fn bottom_anchored_top(anchor_bottom: f32, inset: f32, height: f32) -> f32 {
+    anchor_bottom - inset - height
+}
+
+/// The artist line under a song row's title: as wide as the title cell,
+/// one [`ROW_LINE_HEIGHT`] frame tall at the row's scale, its bottom
+/// [`ARTIST_BOTTOM_INSET`] above the cover's bottom edge. Nothing about
+/// the title enters it, so no title, however its glyphs measure or wrap,
+/// can move the artist.
+pub(crate) fn artist_line_rect(title_rect: Rect, image_rect: Rect, scale: f32) -> Rect {
+    let height = ROW_LINE_HEIGHT * scale;
+    let bottom = image_rect.bottom() - ARTIST_BOTTOM_INSET * scale;
+    Rect::from_min_max(
+        pos2(title_rect.left(), bottom - height),
+        pos2(title_rect.right(), bottom),
+    )
+}
+
 pub(crate) fn cover_cell(
     ui: &mut Ui,
     app: &App,
@@ -2133,11 +2200,8 @@ pub(crate) fn cover_cell(
 ) {
     let palette = app.palette;
     let scale = row.scale;
-    let size = (if row.compact { 36.0 } else { COVER_SIZE }) * scale;
-    let cover_rect = Rect::from_center_size(
-        pos2(cell.left() + size / 2.0 + 2.0, cell.center().y),
-        Vec2::splat(size),
-    );
+    let size = cover_size(row.compact, scale);
+    let cover_rect = cover_rect_in(cell, row.compact, scale);
     paint_cover(
         ui,
         &palette,
@@ -2207,7 +2271,14 @@ fn inline_added(line: &mut Line<'_>, palette: &Palette, locale: Locale, added: &
 /// `with_artist` says the list has no artist column, its artists (one line
 /// in a thin row) and the date it was added. It draws into `ui` itself,
 /// its lines laid out where the child Uis it once made put them (`Line`):
-/// a child per line cost more than the text in it.
+/// a child per line cost more than the text in it. In a two-line row the
+/// artist takes [`artist_line_rect`]'s place, anchored to `image_rect`'s
+/// bottom edge (the cover beside the title, drawn or not), so the
+/// title's own height cannot move it.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a cell painter's own rects and switches, all positional"
+)]
 pub(crate) fn title_cell(
     ui: &mut Ui,
     id: egui::Id,
@@ -2215,6 +2286,7 @@ pub(crate) fn title_cell(
     row: &TrackRow<'_>,
     look: &RowLook,
     title_rect: Rect,
+    image_rect: Rect,
     added: bool,
     with_artist: bool,
 ) {
@@ -2244,7 +2316,7 @@ pub(crate) fn title_cell(
             pos2(title_rect.left(), top),
             pos2(title_rect.right(), title_rect.bottom().max(top)),
         );
-        let size = vec2(column.round_ui().width(), 16.0 * scale);
+        let size = vec2(column.round_ui().width(), ROW_LINE_HEIGHT * scale);
         let frame = egui::Align2::LEFT_TOP
             .align_size_within_rect(size, column)
             .round_ui();
@@ -2308,7 +2380,10 @@ pub(crate) fn title_cell(
         // The artists have a column of their own: the title alone sits
         // centred in the row.
         let width = title_rect.width();
-        let top = title_rect.top() + ((row_height - 16.0 * scale) / 2.0).max(0.0).round_ui();
+        let top = title_rect.top()
+            + ((row_height - ROW_LINE_HEIGHT * scale) / 2.0)
+                .max(0.0)
+                .round_ui();
         let mut line = Line::new(ui, id.with(0), line_rect(top), 6.0);
         line.set_max_width(width);
         line.text(row.item.name(), theme::medium(14.5 * scale), title_color);
@@ -2316,8 +2391,11 @@ pub(crate) fn title_cell(
             explicit_badge(&mut line, &palette, scale, track.explicit);
         }
     } else {
-        // A column, top down from `title_rect`'s top and its padding, of two
-        // `ui.horizontal` lines one point apart, each at least 16 points tall.
+        // The title a column top down from `title_rect`'s top and its
+        // padding, each line at least 16 points tall at scale 1.0. The
+        // artists are not the column's second step: they anchor to the
+        // cover's bottom edge (`artist_line_rect`), so the title's own
+        // height, whatever its glyphs measure, leaves them be.
         let width = title_rect.width();
         let vertical_pad = ((row_height - 37.0 * scale) / 2.0).max(4.0 * scale);
         let top = title_rect.top() + vertical_pad.round_ui();
@@ -2329,8 +2407,8 @@ pub(crate) fn title_cell(
         if let PlayableItem::Track(track) = row.item {
             explicit_badge(&mut line, &palette, scale, track.explicit);
         }
-        let top = line.bottom() + scale;
-        let mut line = Line::new(ui, id.with(1), line_rect(top), 6.0);
+        let artist = artist_line_rect(title_rect, image_rect, scale);
+        let mut line = Line::new(ui, id.with(1), line_rect(artist.top()), 6.0);
         line.set_max_width(width);
         match row.item {
             PlayableItem::Track(track) => {
@@ -4284,6 +4362,167 @@ mod tests {
     use crate::model::{Action, Page};
     use crate::paths::AppDirs;
     use crate::settings::Settings;
+
+    /// The artist line anchors to the cover's bottom edge whatever shape
+    /// the title above it takes: a one-letter title, a descender-heavy
+    /// one, a title in a fallback face, and a wrapped two-line title all
+    /// leave the artist's bottom at the image's bottom less the inset.
+    /// Pure rect arithmetic: the title enters only as its rect, which is
+    /// the point, since only its height and position could ever move the
+    /// artist.
+    #[test]
+    fn the_artist_rect_anchors_to_the_image_bottom_for_any_title() {
+        // (title, its rect's height at scale 1.0): the wrapped title
+        // stands two lines tall where the others stand one.
+        let titles = [
+            ("A", ROW_LINE_HEIGHT),
+            ("gypsy, juicy", ROW_LINE_HEIGHT),
+            ("夜の歌テスト", ROW_LINE_HEIGHT + 4.0),
+            ("a wrapped title on two lines", 2.0 * ROW_LINE_HEIGHT),
+        ];
+        for scale in [0.3, 0.8, 1.0, 1.3, 3.0] {
+            for compact in [true, false] {
+                let row_height = track_row_height(false, compact, scale);
+                let image = Rect::from_center_size(
+                    pos2(30.0, 100.0 + row_height / 2.0),
+                    Vec2::splat(cover_size(compact, scale)),
+                );
+                for (title, height) in titles {
+                    let title_rect = Rect::from_min_size(
+                        pos2(image.right() + 12.0, 100.0),
+                        vec2(220.0, height * scale),
+                    );
+                    let artist = artist_line_rect(title_rect, image, scale);
+                    assert_eq!(
+                        artist.bottom(),
+                        image.bottom() - ARTIST_BOTTOM_INSET * scale,
+                        "{title} at scale {scale} compact {compact}: {artist:?}"
+                    );
+                    assert_eq!(
+                        artist.top(),
+                        artist.bottom() - ROW_LINE_HEIGHT * scale,
+                        "{title} at scale {scale} compact {compact}: {artist:?}"
+                    );
+                    assert_eq!(artist.left(), title_rect.left(), "{title}");
+                    assert_eq!(artist.right(), title_rect.right(), "{title}");
+                }
+            }
+        }
+    }
+
+    /// Drawn rows: changing only the title text leaves the title where it
+    /// was and the artist's frame bottom on the cover's bottom edge less
+    /// the inset, in both the compact queue row and the regular one. The
+    /// artist's glyphs sit centred in their frame, so the frame's bottom
+    /// is the glyphs' bottom plus the slack the centring leaves.
+    #[test]
+    fn a_drawn_rows_artist_sits_on_the_cover_bottom_whatever_the_title() {
+        fn texts(shape: &egui::epaint::Shape, found: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => found.push((
+                    text.galley.text().to_owned(),
+                    Rect::from_min_size(text.pos, text.galley.size()),
+                )),
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| texts(shape, found));
+                }
+                _ => {}
+            }
+        }
+        let titles = ["A", "gypsy, juicy", "夜の歌テスト"];
+        let context = RowContext::Queue;
+        let mut app = test_app();
+        app.backend.shutdown();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        for compact in [true, false] {
+            let cover_bottom = if compact { 42.0 } else { 48.0 };
+            let mut title_tops = Vec::new();
+            let mut frame_bottoms = Vec::new();
+            for title in titles {
+                let item = PlayableItem::Track(Track {
+                    name: title.into(),
+                    uri: "spotify:track:anchored".into(),
+                    artists: vec![ArtistRef {
+                        name: "Probe Artist".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                });
+                let mut found = Vec::new();
+                for _ in 0..2 {
+                    found.clear();
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                vec2(760.0, 200.0),
+                            )),
+                            events: vec![egui::Event::PointerGone],
+                            ..Default::default()
+                        },
+                        |ui| {
+                            track_row(
+                                ui,
+                                &mut app,
+                                TrackRow {
+                                    index: 0,
+                                    number: Some(1),
+                                    item: &item,
+                                    context: &context,
+                                    show_cover: true,
+                                    show_album: false,
+                                    added_at: None,
+                                    added_by: None,
+                                    show_added_by: false,
+                                    show_plays: false,
+                                    compact,
+                                    scale: 1.0,
+                                    thin: false,
+                                    shift: 0.0,
+                                    picked: false,
+                                    picked_songs: &[],
+                                    picked_positions: &[],
+                                    position: None,
+                                },
+                            );
+                        },
+                    );
+                    output.textures_delta.clear();
+                    output
+                        .shapes
+                        .iter()
+                        .for_each(|clipped| texts(&clipped.shape, &mut found));
+                }
+                let drawn = |label: &str| {
+                    found
+                        .iter()
+                        .find(|(text, _)| text == label)
+                        .map(|(_, rect)| *rect)
+                        .unwrap_or_else(|| panic!("{label} is not drawn: {found:?}"))
+                };
+                let title_rect = drawn(title);
+                let artist_rect = drawn("Probe Artist");
+                title_tops.push(title_rect.top());
+                frame_bottoms
+                    .push(artist_rect.bottom() + (ROW_LINE_HEIGHT - artist_rect.height()) / 2.0);
+            }
+            for top in &title_tops[1..] {
+                assert!(
+                    (top - title_tops[0]).abs() < 0.5,
+                    "compact {compact}: a title top moved to {top}, was {}: {title_tops:?}",
+                    title_tops[0]
+                );
+            }
+            let expected = cover_bottom - ARTIST_BOTTOM_INSET;
+            for bottom in &frame_bottoms {
+                assert!(
+                    (bottom - expected).abs() < 0.75,
+                    "compact {compact}: an artist frame bottom at {bottom}, expected {expected}: {frame_bottoms:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn editing_a_proxy_endpoint_clears_its_password_but_password_entry_is_preserved() {
