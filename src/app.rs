@@ -828,6 +828,9 @@ pub struct App {
     /// The newest lyric generation whose final answer was accepted; an
     /// older sweep's final must not paint over a newer sweep's display.
     pub lyrics_final_generation: u64,
+    /// The live prefetch session (uri, generation), if one was sent and
+    /// not yet promoted: the next painting request for that uri joins it.
+    pub lyrics_prefetch_session: Option<(String, u64)>,
     /// The Provider Server roster and versions, once a sweep names them.
     pub lyrics_roster: Vec<crate::lyrics_server::RosterProvider>,
     pub lyrics_server_meta: Option<crate::lyrics_server::Meta>,
@@ -1672,6 +1675,7 @@ impl App {
             lyrics_tempo_cache: Vec::new(),
             lyrics_handoff: None,
             lyrics_final_generation: 0,
+            lyrics_prefetch_session: None,
             lyrics_roster: Vec::new(),
             lyrics_server_meta: None,
             lyrics_overlay: Default::default(),
@@ -4973,6 +4977,19 @@ impl App {
         }
     }
 
+    /// Takes (and clears) the recorded prefetch session for `uri`, if the
+    /// live prefetch is the one a painting request should join.
+    pub fn take_lyrics_promotion(&mut self, uri: &str) -> Option<u64> {
+        match &self.lyrics_prefetch_session {
+            Some((held_uri, generation)) if held_uri == uri => {
+                let generation = *generation;
+                self.lyrics_prefetch_session = None;
+                Some(generation)
+            }
+            _ => None,
+        }
+    }
+
     /// Whether a lyric sweep's final answer may paint: only the newest
     /// generation seen so far may, so a superseded sweep finishing late
     /// cannot overwrite a newer sweep's display (its stored results
@@ -5144,6 +5161,12 @@ impl App {
         if !prefetch {
             self.lyrics_track.last_slot = slot;
         }
+        let promote_session = if prefetch {
+            self.lyrics_prefetch_session = Some((uri.clone(), generation));
+            None
+        } else {
+            self.take_lyrics_promotion(&uri)
+        };
         self.backend.send(Command::Lyrics(Box::new(LyricsRequest {
             uri,
             query,
@@ -5154,6 +5177,7 @@ impl App {
             stop_on_hit,
             prefetch,
             generation,
+            promote_session,
         })));
     }
 
@@ -18527,6 +18551,18 @@ mod tests {
             at: Instant::now(),
         });
         assert!(app.lyrics_untried_queue(None).is_empty());
+        app.backend.shutdown();
+    }
+
+    /// A painting request joins the live prefetch session for its uri
+    /// exactly once; other uris never consume it.
+    #[test]
+    fn a_paint_request_takes_the_prefetch_promotion_once() {
+        let mut app = test_app("lyrics-promotion");
+        app.lyrics_prefetch_session = Some(("spotify:track:next".to_string(), 42));
+        assert_eq!(app.take_lyrics_promotion("spotify:track:other"), None);
+        assert_eq!(app.take_lyrics_promotion("spotify:track:next"), Some(42));
+        assert_eq!(app.take_lyrics_promotion("spotify:track:next"), None);
         app.backend.shutdown();
     }
 

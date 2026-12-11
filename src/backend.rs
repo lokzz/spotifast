@@ -1061,6 +1061,10 @@ pub struct LyricsRequest {
     /// The app-side generation of this request: sweep events carry it so
     /// the overlay can key blocks by session.
     pub generation: u64,
+    /// A still-running prefetch session for this uri to promote: the
+    /// painting request joins that overlay block (relabelled) instead of
+    /// opening a second one. `None` opens a fresh session.
+    pub promote_session: Option<u64>,
 }
 
 pub enum Event {
@@ -2087,6 +2091,10 @@ struct Worker {
     /// The user asked to set up playback and the saved grant is being tried
     /// first. Only Spotify rejecting it opens the browser.
     authorize_if_rejected: bool,
+    /// The live lyric sweep session per uri (overlay generation): a newer
+    /// request for a uri supersedes the registry entry, and the older
+    /// task's progress (except its settle) goes quiet.
+    lyrics_sessions: Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
 }
 
 /// A failed Connect probe setup must still reconcile departed provisional rows.
@@ -2191,6 +2199,7 @@ impl Worker {
             engine_retry_generation: 0,
             engine_retry_quiet: false,
             authorize_if_rejected: false,
+            lyrics_sessions: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         }
     }
 
@@ -5018,12 +5027,25 @@ impl Worker {
         let waker = self.waker.clone();
         let cache_dir = self.dirs.lyrics_cache_dir();
         let engine = self.engine.clone();
+        // Join or open this uri's overlay session: a promoted prefetch
+        // keeps its block (and session id); any other request supersedes
+        // whatever session the uri had.
+        let session = request.promote_session.unwrap_or(request.generation);
+        {
+            let mut sessions = self
+                .lyrics_sessions
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            sessions.insert(request.uri.clone(), session);
+        }
+        let live_check = Some((self.lyrics_sessions.clone(), request.uri.clone(), session));
         tokio::spawn(async move {
             let pump = LyricsPump {
                 events: events.clone(),
                 uri: request.uri.clone(),
                 generation: request.generation,
-                session: request.generation,
+                session,
+                live_check,
             };
             let prefetch = request.prefetch;
             let outcome = match (&http, request.server.enabled) {
@@ -6732,10 +6754,38 @@ struct LyricsPump {
     /// The overlay session these progress events belong to. Usually the
     /// request's generation; a promoted prefetch keeps its own block.
     session: u64,
+    /// The live-session registry this task belongs to, when it has one:
+    /// once a newer request for the uri supersedes this session, its
+    /// progress (except the settle, which a cancelled block still needs)
+    /// goes quiet.
+    live_check: Option<(
+        Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
+        String,
+        u64,
+    )>,
 }
 
 impl LyricsPump {
+    fn still_live(&self) -> bool {
+        match &self.live_check {
+            Some((registry, uri, session)) => {
+                registry
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .get(uri)
+                    .copied()
+                    == Some(*session)
+            }
+            None => true,
+        }
+    }
+
     fn progress(&self, event: crate::lyrics_view::LyricsSweepEvent) {
+        if !self.still_live()
+            && !matches!(event, crate::lyrics_view::LyricsSweepEvent::Settled { .. })
+        {
+            return;
+        }
         let _ = self.events.send(Event::LyricsProgress {
             uri: self.uri.clone(),
             generation: self.session,
@@ -6744,6 +6794,9 @@ impl LyricsPump {
     }
 
     fn stored(&self, result: crate::lyrics::FetchedLyrics, cached: bool, late: bool) {
+        if !self.still_live() {
+            return;
+        }
         let _ = self.events.send(Event::LyricsStored {
             uri: self.uri.clone(),
             generation: self.generation,
@@ -7043,8 +7096,36 @@ async fn run_server_sweep(
             });
         }
     };
+    // Finishing a promoted prefetch session: the prefetch block relabels
+    // to this painting fetch (reason-changed), its rows turn from the
+    // seed, and it settles as the live block it already is.
+    let emit_promoted_finish = |pump: &LyricsPump, stored: &[crate::lyrics::FetchedLyrics]| {
+        pump.progress(LyricsSweepEvent::ReasonChanged {
+            session,
+            reason: "fetch".to_string(),
+        });
+        for result in stored {
+            pump.progress(LyricsSweepEvent::StoredRow {
+                session,
+                id: result.source_id.clone().unwrap_or_default(),
+                slots: filled_modes(result),
+            });
+        }
+        pump.progress(LyricsSweepEvent::Settled {
+            session,
+            found_ids: stored
+                .iter()
+                .filter_map(|result| result.source_id.clone())
+                .collect(),
+        });
+    };
+    let promoted = session != request.generation;
     if seeded_fills {
-        emit_cache_block(pump, &stored);
+        if promoted {
+            emit_promoted_finish(pump, &stored);
+        } else {
+            emit_cache_block(pump, &stored);
+        }
         return LyricsFetchOutcome::Done(best_fetched(&stored, wanted));
     }
     let sweep_queue: Vec<String> = queue
@@ -7056,7 +7137,11 @@ async fn run_server_sweep(
         // Everything is conclusive and the wanted slot is still empty:
         // the server has nothing more to ask. Show what is stored; the
         // view renders the wanted slot's unavailable face.
-        emit_cache_block(pump, &stored);
+        if promoted {
+            emit_promoted_finish(pump, &stored);
+        } else {
+            emit_cache_block(pump, &stored);
+        }
         return LyricsFetchOutcome::Done(best_fetched(&stored, wanted));
     }
     let kind = if request.stop_on_hit {
@@ -7073,6 +7158,15 @@ async fn run_server_sweep(
     } else {
         "fetch"
     };
+    if promoted {
+        // The prefetch block relabels to this painting fetch; the sweep
+        // below runs under its session (the manager ignores the duplicate
+        // SessionStarted and keeps the block's rows).
+        pump.progress(LyricsSweepEvent::ReasonChanged {
+            session,
+            reason: "fetch".to_string(),
+        });
+    }
     pump.progress(LyricsSweepEvent::SessionStarted {
         session,
         kind,
@@ -7085,7 +7179,11 @@ async fn run_server_sweep(
         queue: sweep_queue.clone(),
         slot: wanted.map(|mode| mode.name().to_string()),
         stop_on_hit: request.stop_on_hit,
-        prefetch,
+        // A prefetch still asks with bodies: results land in the disk
+        // cache, so promoting the session paints from the seed with no
+        // second sweep. Only the local `prefetch` flag suppresses
+        // store/final events (see ingest_stored).
+        prefetch: false,
         budget_ms: crate::lyrics_server::BUDGET_MS,
         park_ms: crate::lyrics_server::PARK_MS,
         sweep_id: format!("{}-{session}", request.uri.len()),
@@ -7125,8 +7223,8 @@ async fn run_server_sweep(
 
 /// One `stored`/`late-stored` frame: ingest the payload into the store and
 /// the disk cache and turn its overlay row, or read it as a miss when the
-/// payload validates to nothing. Prefetch frames ingest nothing; their
-/// row still turns.
+/// payload validates to nothing. Prefetch frames disk-cache only (so a
+/// promotion can paint from the seed); their row still turns.
 #[allow(clippy::too_many_arguments)]
 fn ingest_stored(
     pump: &LyricsPump,
@@ -7144,24 +7242,65 @@ fn ingest_stored(
 ) {
     use crate::lyrics_view::LyricsSweepEvent;
     if prefetch {
-        // The server ships slot names but no body on a prefetch sweep.
-        let slots: Vec<crate::lyrics::LyricsMode> = frame_slots
-            .iter()
-            .filter_map(|slot| crate::lyrics::LyricsMode::from_name(slot))
-            .collect();
-        pump.progress(if late {
-            LyricsSweepEvent::LateRow {
-                session,
-                id: id.to_string(),
-                slots,
+        // Warm-only: validate and disk-cache the body so a promoting
+        // paint request seeds from it with no second sweep, turn the
+        // overlay row, but store and answer nothing.
+        match payload {
+            Some(payload) => {
+                match crate::lyrics::FetchedLyrics::from_server_payload(&payload, id) {
+                    Some(result) => {
+                        crate::lyrics::store_fetched(
+                            &server_cache_path(cache_dir, uri, id),
+                            &result,
+                            Some(server_version),
+                        );
+                        let slots = filled_modes(&result);
+                        stored.push(result);
+                        pump.progress(if late {
+                            LyricsSweepEvent::LateRow {
+                                session,
+                                id: id.to_string(),
+                                slots,
+                            }
+                        } else {
+                            LyricsSweepEvent::StoredRow {
+                                session,
+                                id: id.to_string(),
+                                slots,
+                            }
+                        });
+                    }
+                    None => {
+                        pump.progress(LyricsSweepEvent::MissRow {
+                            session,
+                            id: id.to_string(),
+                            reason: "no-content".to_string(),
+                        });
+                    }
+                }
             }
-        } else {
-            LyricsSweepEvent::StoredRow {
-                session,
-                id: id.to_string(),
-                slots,
+            None => {
+                // A body-less frame (a server that still ships none on
+                // prefetch): its row turns on the advertised slots.
+                let slots: Vec<crate::lyrics::LyricsMode> = frame_slots
+                    .iter()
+                    .filter_map(|slot| crate::lyrics::LyricsMode::from_name(slot))
+                    .collect();
+                pump.progress(if late {
+                    LyricsSweepEvent::LateRow {
+                        session,
+                        id: id.to_string(),
+                        slots,
+                    }
+                } else {
+                    LyricsSweepEvent::StoredRow {
+                        session,
+                        id: id.to_string(),
+                        slots,
+                    }
+                });
             }
-        });
+        }
         return;
     }
     let Some(payload) = payload else {
@@ -11555,6 +11694,7 @@ mod tests {
             uri: "spotify:track:x".to_string(),
             generation: 9,
             session: 7,
+            live_check: None,
         };
         let mut translator = SweepTranslator {
             pump: &pump,
@@ -11619,5 +11759,44 @@ mod tests {
         assert_eq!(translator.found_ids(), ["slow"]);
         assert_eq!(translator.stored.len(), 1);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Once a newer request supersedes a session, its progress goes quiet
+    /// — except the settle, which a cancelled block still needs.
+    #[test]
+    fn a_superseded_session_goes_quiet_except_its_settle() {
+        use crate::lyrics_view::LyricsSweepEvent;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let registry: Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+            Arc::new(std::sync::Mutex::new(
+                [("spotify:track:x".to_string(), 99u64)]
+                    .into_iter()
+                    .collect(),
+            ));
+        let pump = LyricsPump {
+            events: sender,
+            uri: "spotify:track:x".to_string(),
+            generation: 7,
+            session: 7,
+            live_check: Some((registry, "spotify:track:x".to_string(), 7)),
+        };
+        pump.progress(LyricsSweepEvent::Try {
+            session: 7,
+            id: "a".to_string(),
+        });
+        pump.stored(crate::lyrics::FetchedLyrics::default(), false, false);
+        pump.progress(LyricsSweepEvent::Settled {
+            session: 7,
+            found_ids: vec![],
+        });
+        let received: Vec<_> = receiver.try_iter().collect();
+        assert_eq!(received.len(), 1, "only the settle may arrive");
+        assert!(matches!(
+            received[0],
+            Event::LyricsProgress {
+                event: LyricsSweepEvent::Settled { .. },
+                ..
+            }
+        ));
     }
 }
