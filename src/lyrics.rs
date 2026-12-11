@@ -74,7 +74,420 @@ impl Lyrics {
     }
 }
 
-/// Parses Spotify's `color-lyrics` response.
+/// Whether `text` carries no words: empty, or the `♪` a timed source puts
+/// where the band plays on. Such a line is a pause the view can dot through.
+pub fn is_pause_text(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.is_empty() || trimmed == "\u{266a}"
+}
+
+/// One of the three lyric data slots a fetched result can fill. The tabs in
+/// the lyrics view select between these; which one is shown is derived from
+/// an explicit choice, a persisted lock, then this order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LyricsMode {
+    Karaoke,
+    #[default]
+    Synced,
+    Unsynced,
+}
+
+impl LyricsMode {
+    /// Every mode, in auto-derivation priority order.
+    pub const ALL: [Self; 3] = [Self::Karaoke, Self::Synced, Self::Unsynced];
+
+    /// The wire name (`slot` in server payloads and events).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Karaoke => "karaoke",
+            Self::Synced => "synced",
+            Self::Unsynced => "unsynced",
+        }
+    }
+
+    /// The mode a wire name says, if it is one of the three.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.name() == name)
+    }
+}
+
+/// One line of a synced or unsynced slot, as the lyric server sends it:
+/// timed lines carry `at_ms` (and maybe an end), plain ones do not.
+/// `original_text` is set on translation lines, where `text` is the
+/// translation and the original words belong underneath or alongside.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotLine {
+    #[serde(default)]
+    pub at_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_at_ms: Option<u32>,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub performer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_text: Option<String>,
+}
+
+/// One timed word of a karaoke line. `duration_ms` is how long the word is
+/// sung for, not when it starts: word starts accumulate from the line's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KaraokeWord {
+    pub text: String,
+    pub duration_ms: u32,
+}
+
+/// One line of the karaoke slot: words with durations, wiped as it is sung.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KaraokeLine {
+    pub at_ms: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_at_ms: Option<u32>,
+    pub words: Vec<KaraokeWord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub performer: Option<String>,
+}
+
+impl KaraokeLine {
+    /// The line's words joined: what the line says, without the timing.
+    pub fn plain_text(&self) -> String {
+        self.words.iter().map(|word| word.text.as_str()).collect()
+    }
+}
+
+/// A translation embedded in a server result (the NetEase shape): lines
+/// aligned with the slot they translate, each carrying its original text.
+/// Languages a server merely advertises (`translation_available`) have no
+/// lines here and nothing to show until the lyrics are embedded.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Translation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    pub lines: Vec<SlotLine>,
+}
+
+/// One fetched lyrics result: whatever slots the source filled, and who it
+/// came from. A slot is `None` (or defensively empty) when the source had
+/// nothing for it; a result with no slot filled is a miss, never stored.
+///
+/// `instrumental` is a result-level flag only the data fallback sets (a
+/// local file's or LRCLIB's say-so); server results leave it unset, so an
+/// all-empty server payload reads as "No lyrics", never "Instrumental".
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FetchedLyrics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub karaoke: Option<Vec<KaraokeLine>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synced: Option<Vec<SlotLine>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsynced: Option<Vec<SlotLine>>,
+    /// The provider's display name (`"Musixmatch"`), for the Providers menu.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
+    /// The provider's lowercase id (`"musixmatch"`), the store key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copyright: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub instrumental: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<Translation>,
+    /// Languages the source advertises a translation for but did not embed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub translation_available: Vec<String>,
+}
+
+impl FetchedLyrics {
+    /// Whether this result fills `mode`'s slot with at least one line.
+    pub fn fills(&self, mode: LyricsMode) -> bool {
+        let filled = match mode {
+            LyricsMode::Karaoke => self.karaoke.as_ref().is_some_and(|lines| !lines.is_empty()),
+            LyricsMode::Synced => self.synced.as_ref().is_some_and(|lines| !lines.is_empty()),
+            LyricsMode::Unsynced => self
+                .unsynced
+                .as_ref()
+                .is_some_and(|lines| !lines.is_empty()),
+        };
+        filled
+    }
+
+    /// Whether any slot has a line: the line between a result and a miss.
+    pub fn has_content(&self) -> bool {
+        LyricsMode::ALL.iter().any(|mode| self.fills(*mode))
+    }
+
+    /// This result as the one-list shape the data fallback produces, for
+    /// callers that still read a single list (the synced slot first, then
+    /// karaoke flattened, then the unsynced slot).
+    pub fn legacy(&self) -> Lyrics {
+        if self.instrumental {
+            return Lyrics {
+                instrumental: true,
+                ..Lyrics::default()
+            };
+        }
+        let from_slot = |lines: &[SlotLine], synced: bool| Lyrics {
+            lines: lines
+                .iter()
+                .map(|line| Line {
+                    at_ms: line.at_ms,
+                    text: line.text.clone(),
+                })
+                .collect(),
+            synced,
+            instrumental: false,
+        };
+        if let Some(synced) = &self.synced {
+            return from_slot(synced, true);
+        }
+        if let Some(karaoke) = &self.karaoke {
+            return Lyrics {
+                lines: karaoke
+                    .iter()
+                    .map(|line| Line {
+                        at_ms: Some(line.at_ms),
+                        text: line.plain_text(),
+                    })
+                    .collect(),
+                synced: true,
+                instrumental: false,
+            };
+        }
+        if let Some(unsynced) = &self.unsynced {
+            return from_slot(unsynced, false);
+        }
+        Lyrics::default()
+    }
+
+    /// The fallback chain's one-list answer as a fetched result, filling
+    /// whichever slot its timing fits, credited to `source_id` — or `None`
+    /// when it carries no words and is not instrumental.
+    pub fn from_legacy(legacy: &Lyrics, source_id: &str, source_name: &str) -> Option<Self> {
+        let mut result = FetchedLyrics {
+            source_id: Some(source_id.to_string()),
+            source_name: Some(source_name.to_string()),
+            instrumental: legacy.instrumental,
+            ..FetchedLyrics::default()
+        };
+        if legacy.instrumental {
+            return Some(result);
+        }
+        let lines: Vec<SlotLine> = legacy
+            .lines
+            .iter()
+            .map(|line| SlotLine {
+                at_ms: line.at_ms,
+                text: line.text.clone(),
+                ..SlotLine::default()
+            })
+            .collect();
+        if lines.is_empty() {
+            return None;
+        }
+        if legacy.synced {
+            result.synced = Some(lines);
+        } else {
+            result.unsynced = Some(lines);
+        }
+        Some(result)
+    }
+
+    /// A server payload (one provider's normalized result) as a fetched
+    /// result, validated line by line the way the reference ingest does:
+    /// arrays-or-null slots, invalid lines and negative stamps dropped,
+    /// translations kept from their embedded shape. `None` when no slot
+    /// survives, which the caller reads as a miss.
+    pub fn from_server_payload(payload: &serde_json::Value, source_id: &str) -> Option<Self> {
+        fn text<'a>(line: &'a serde_json::Value) -> Option<&'a str> {
+            line.get("text").and_then(|t| t.as_str())
+        }
+        let performer = |line: &serde_json::Value| {
+            line.get("performer")
+                .and_then(|p| p.as_str())
+                .filter(|p| !p.is_empty())
+                .map(str::to_string)
+        };
+        let karaoke = payload.get("karaoke").and_then(|slot| {
+            let lines = slot.as_array()?;
+            let kept: Vec<KaraokeLine> = lines
+                .iter()
+                .filter_map(|line| {
+                    let at_ms = stamp_ms(line.get("startTime"))?;
+                    let words: Vec<KaraokeWord> = line
+                        .get("text")
+                        .and_then(|words| words.as_array())
+                        .map(|words| {
+                            words
+                                .iter()
+                                .filter_map(|word| {
+                                    let duration = finite_ms(word.get("time"))?;
+                                    Some(KaraokeWord {
+                                        text: word.get("word")?.as_str()?.to_string(),
+                                        duration_ms: duration,
+                                    })
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if words.is_empty() {
+                        return None;
+                    }
+                    Some(KaraokeLine {
+                        at_ms,
+                        end_at_ms: stamp_ms(line.get("endTime")),
+                        words,
+                        performer: performer(line),
+                    })
+                })
+                .collect();
+            (!kept.is_empty()).then_some(kept)
+        });
+        let synced = payload.get("synced").and_then(|slot| {
+            let lines = slot.as_array()?;
+            let kept: Vec<SlotLine> = lines
+                .iter()
+                .filter_map(|line| {
+                    let text = text(line).filter(|text| !text.is_empty())?;
+                    Some(SlotLine {
+                        at_ms: Some(stamp_ms(line.get("startTime"))?),
+                        end_at_ms: stamp_ms(line.get("endTime")),
+                        text: text.to_string(),
+                        performer: performer(line),
+                        original_text: None,
+                    })
+                })
+                .collect();
+            (!kept.is_empty()).then_some(kept)
+        });
+        let unsynced = payload.get("unsynced").and_then(|slot| {
+            let lines = slot.as_array()?;
+            let kept: Vec<SlotLine> = lines
+                .iter()
+                .filter_map(|line| {
+                    let raw = match line {
+                        serde_json::Value::String(text) => Some(text.as_str()),
+                        _ => text(line),
+                    }?;
+                    (!raw.is_empty()).then(|| SlotLine {
+                        at_ms: None,
+                        end_at_ms: None,
+                        text: raw.to_string(),
+                        performer: performer(line),
+                        original_text: None,
+                    })
+                })
+                .collect();
+            (!kept.is_empty()).then_some(kept)
+        });
+        let translation = parse_translation(payload);
+        let translation_available = payload
+            .get("translationAvailable")
+            .and_then(|value| value.as_array())
+            .map(|languages| {
+                languages
+                    .iter()
+                    .filter_map(|language| language.as_str())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let result = FetchedLyrics {
+            karaoke,
+            synced,
+            unsynced,
+            source_name: Some(
+                payload
+                    .get("displayName")
+                    .and_then(|name| name.as_str())
+                    .filter(|name| !name.is_empty())
+                    .or_else(|| payload.get("provider").and_then(|name| name.as_str()))
+                    .unwrap_or(source_id)
+                    .to_string(),
+            ),
+            source_id: Some(source_id.to_lowercase()),
+            copyright: payload
+                .get("copyright")
+                .and_then(|c| c.as_str())
+                .filter(|c| !c.is_empty())
+                .map(str::to_string),
+            instrumental: false,
+            translation,
+            translation_available,
+        };
+        result.has_content().then_some(result)
+    }
+}
+
+/// A JSON timestamp in milliseconds: finite and not negative. Numbers and
+/// numeric strings both count, as the reference's coercion accepts both;
+/// anything else (missing, `null`, `""`) is no stamp at all.
+fn finite_ms(value: Option<&serde_json::Value>) -> Option<u32> {
+    let number = match value {
+        Some(serde_json::Value::Number(number)) => number.as_f64()?,
+        Some(serde_json::Value::String(text)) if !text.is_empty() => text.parse().ok()?,
+        _ => return None,
+    };
+    if !number.is_finite() || number < 0.0 {
+        return None;
+    }
+    Some(number.round().min(f64::from(u32::MAX)) as u32)
+}
+
+/// A line stamp; see [`finite_ms`].
+fn stamp_ms(value: Option<&serde_json::Value>) -> Option<u32> {
+    finite_ms(value)
+}
+
+/// The embedded translation in a server payload: `translation.lines` in the
+/// NetEase shape first, then the legacy `neteaseTranslation` array, which
+/// carries the same lines. Advertised languages without lines of their own
+/// stay absent here by design.
+fn parse_translation(payload: &serde_json::Value) -> Option<Translation> {
+    let line = |raw: &serde_json::Value| -> Option<SlotLine> {
+        Some(SlotLine {
+            at_ms: stamp_ms(raw.get("startTime")),
+            end_at_ms: stamp_ms(raw.get("endTime")),
+            text: raw.get("text")?.as_str()?.to_string(),
+            performer: None,
+            original_text: raw
+                .get("originalText")
+                .and_then(|text| text.as_str())
+                .map(str::to_string),
+        })
+    };
+    if let Some(translation) = payload.get("translation").filter(|t| !t.is_null())
+        && let Some(lines) = translation.get("lines").and_then(|lines| lines.as_array())
+    {
+        let kept: Vec<SlotLine> = lines.iter().filter_map(line).collect();
+        if !kept.is_empty() {
+            return Some(Translation {
+                language: translation
+                    .get("language")
+                    .and_then(|language| language.as_str())
+                    .map(str::to_string),
+                lines: kept,
+            });
+        }
+    }
+    if let Some(lines) = payload
+        .get("neteaseTranslation")
+        .and_then(|lines| lines.as_array())
+    {
+        let kept: Vec<SlotLine> = lines.iter().filter_map(line).collect();
+        if !kept.is_empty() {
+            return Some(Translation {
+                language: None,
+                lines: kept,
+            });
+        }
+    }
+    None
+}
+
+/// Parses Spotify's `color-lyrics` response. A timed line without words is
+/// the band playing on: it stays, as `♪`, so a long gap between verses has
+/// its pause row instead of silence the view cannot dot through. An answer
+/// of nothing but pauses still counts as no lyrics.
 pub fn from_spotify(json: &serde_json::Value) -> Option<Lyrics> {
     let lyrics = json.get("lyrics")?;
     let synced = lyrics.get("syncType").and_then(|value| value.as_str()) == Some("LINE_SYNCED");
@@ -84,9 +497,6 @@ pub fn from_spotify(json: &serde_json::Value) -> Option<Lyrics> {
         .iter()
         .filter_map(|line| {
             let text = line.get("words")?.as_str()?.trim();
-            if text.is_empty() || text == "\u{266a}" {
-                return None;
-            }
             let at_ms = line
                 .get("startTimeMs")
                 .and_then(|value| {
@@ -96,13 +506,20 @@ pub fn from_spotify(json: &serde_json::Value) -> Option<Lyrics> {
                         .or_else(|| value.as_u64().and_then(|n| u32::try_from(n).ok()))
                 })
                 .filter(|_| synced);
+            if text.is_empty() && at_ms.is_none() {
+                return None;
+            }
             Some(Line {
                 at_ms,
-                text: text.to_string(),
+                text: if text.is_empty() {
+                    "\u{266a}".to_string()
+                } else {
+                    text.to_string()
+                },
             })
         })
         .collect();
-    if lines.is_empty() {
+    if lines.is_empty() || !lines.iter().any(|line| !is_pause_text(&line.text)) {
         return None;
     }
     let synced = synced && lines.iter().all(|line| line.at_ms.is_some());
@@ -769,6 +1186,56 @@ fn write_cache(path: &Path, found: &Option<Lyrics>) {
     }
 }
 
+/// One fetched result on disk, beside the server version that produced it:
+/// when both sides name a version and they differ, the entry is dropped
+/// rather than shown, since a behavioural server change can mean the
+/// stored slots no longer match what the server would send now.
+#[derive(Serialize, Deserialize)]
+struct CachedFetched {
+    version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    server_version: Option<String>,
+    result: FetchedLyrics,
+}
+
+/// Cache format version for [`CachedFetched`].
+const FETCHED_CACHE_VERSION: u32 = 1;
+
+/// The fetched result stored at `path`, while it is fresh and from the
+/// running server's version.
+pub fn cached_fetched(path: &Path, server_version: Option<&str>) -> Option<FetchedLyrics> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    if modified.elapsed().unwrap_or(CACHE_LIFETIME) >= CACHE_LIFETIME {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    let cached: CachedFetched = serde_json::from_str(&text).ok()?;
+    if cached.version != FETCHED_CACHE_VERSION {
+        return None;
+    }
+    if let (Some(stored), Some(running)) = (&cached.server_version, server_version)
+        && stored != running
+    {
+        return None;
+    }
+    Some(cached.result)
+}
+
+/// Remember a fetched result at `path`, with the server version that
+/// produced it.
+pub fn store_fetched(path: &Path, result: &FetchedLyrics, server_version: Option<&str>) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string(&CachedFetched {
+        version: FETCHED_CACHE_VERSION,
+        server_version: server_version.map(str::to_string),
+        result: result.clone(),
+    }) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
 #[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
@@ -1096,5 +1563,146 @@ mod tests {
         assert_eq!(plain.lines.len(), 1);
         let nothing = Record::default();
         assert!(nothing.lyrics().is_none());
+    }
+
+    #[test]
+    fn spotify_pauses_stay_and_pause_only_answers_do_not() {
+        let json = serde_json::json!({
+            "lyrics": {
+                "syncType": "LINE_SYNCED",
+                "lines": [
+                    {"startTimeMs": "0", "words": ""},
+                    {"startTimeMs": "5000", "words": "A verse"},
+                    {"startTimeMs": "9000", "words": "\u{266a}"},
+                    {"startTimeMs": "20000", "words": "Next verse"},
+                ],
+            }
+        });
+        let found = from_spotify(&json).unwrap();
+        assert_eq!(found.lines.len(), 4);
+        assert!(is_pause_text(&found.lines[0].text));
+        assert!(is_pause_text(&found.lines[2].text));
+        let only_pauses = serde_json::json!({
+            "lyrics": {
+                "syncType": "LINE_SYNCED",
+                "lines": [{"startTimeMs": "0", "words": ""}],
+            }
+        });
+        assert!(from_spotify(&only_pauses).is_none());
+        // LRC keeps its empty timed lines too.
+        let timed = parse_lrc("[00:00.00]\n[00:05.00]A verse\n[00:09.00]♪\n[00:20.00]Next");
+        assert_eq!(timed.len(), 4);
+        assert!(is_pause_text(&timed[0].text));
+    }
+
+    #[test]
+    fn server_payloads_validate_to_slots_or_a_miss() {
+        let payload = serde_json::json!({
+            "karaoke": [
+                {"startTime": 1000, "endTime": 4000, "text": [
+                    {"word": "Hel", "time": 300},
+                    {"word": "lo", "time": -5},
+                    {"word": " world", "time": 700},
+                ]},
+                {"startTime": -10, "text": [{"word": "bad", "time": 100}]},
+                {"startTime": 9000, "text": [{"word": "x", "time": "soon"}]},
+            ],
+            "synced": [
+                {"startTime": 1000, "endTime": 4000, "text": "Hello world"},
+                {"startTime": 9000, "text": ""},
+                {"startTime": "oops", "text": "dropped"},
+                {"startTime": 12000.4, "text": "\u{266a}", "performer": "Ada"},
+            ],
+            "unsynced": [{"text": "Hello world"}, "plain string", {"text": ""}],
+            "copyright": "(c) Someone",
+            "displayName": "Musixmatch",
+            "translation": {
+                "language": null,
+                "lines": [{"startTime": 1000, "text": "translated", "originalText": "Hello world"}],
+            },
+            "translationAvailable": ["en", 7, "fr"],
+        });
+        let result = FetchedLyrics::from_server_payload(&payload, "Musixmatch").unwrap();
+        assert_eq!(result.source_id.as_deref(), Some("musixmatch"));
+        assert_eq!(result.source_name.as_deref(), Some("Musixmatch"));
+        assert!(!result.instrumental);
+        let karaoke = result.karaoke.as_ref().unwrap();
+        assert_eq!(karaoke.len(), 1);
+        // The negative-time word drops, the line stays.
+        assert_eq!(karaoke[0].plain_text(), "Hel world");
+        assert_eq!(karaoke[0].end_at_ms, Some(4000));
+        let synced = result.synced.as_ref().unwrap();
+        assert_eq!(synced.len(), 2);
+        assert_eq!(synced[0].end_at_ms, Some(4000));
+        assert_eq!(synced[1].at_ms, Some(12_000));
+        assert_eq!(synced[1].performer.as_deref(), Some("Ada"));
+        assert_eq!(result.unsynced.as_ref().unwrap().len(), 2);
+        assert_eq!(
+            result.translation.as_ref().unwrap().lines[0].text,
+            "translated"
+        );
+        assert_eq!(result.translation_available, ["en", "fr"]);
+        assert!(result.fills(LyricsMode::Karaoke));
+        assert!(result.has_content());
+        // An all-empty payload is a miss, never a stored success.
+        let empty = serde_json::json!({"karaoke": null, "synced": [], "unsynced": [{"text": ""}]});
+        assert!(FetchedLyrics::from_server_payload(&empty, "x").is_none());
+        assert!(FetchedLyrics::from_server_payload(&serde_json::json!(null), "x").is_none());
+    }
+
+    #[test]
+    fn legacy_answers_round_trip_through_slots() {
+        let synced = Lyrics {
+            lines: parse_lrc("[00:05]a\n[00:10]b"),
+            synced: true,
+            instrumental: false,
+        };
+        let fetched = FetchedLyrics::from_legacy(&synced, "LRCLIB", "LRCLIB").unwrap();
+        assert!(fetched.fills(LyricsMode::Synced));
+        assert_eq!(fetched.legacy(), synced);
+        let plain = Lyrics {
+            lines: vec![Line {
+                at_ms: None,
+                text: "words".to_string(),
+            }],
+            synced: false,
+            instrumental: false,
+        };
+        let fetched = FetchedLyrics::from_legacy(&plain, "local", "Local file").unwrap();
+        assert!(fetched.fills(LyricsMode::Unsynced));
+        assert_eq!(fetched.legacy(), plain);
+        let instrumental = Lyrics {
+            instrumental: true,
+            ..Lyrics::default()
+        };
+        let fetched = FetchedLyrics::from_legacy(&instrumental, "LRCLIB", "LRCLIB").unwrap();
+        assert!(fetched.instrumental && !fetched.has_content());
+        assert!(fetched.legacy().instrumental);
+        assert!(FetchedLyrics::from_legacy(&Lyrics::default(), "x", "X").is_none());
+    }
+
+    #[test]
+    fn fetched_cache_round_trips_and_honours_the_server_version() {
+        let root =
+            std::env::temp_dir().join(format!("spotifast-lyrics-fetched-{}", std::process::id()));
+        let path = root.join("fetched.json");
+        let result = FetchedLyrics {
+            synced: Some(vec![SlotLine {
+                at_ms: Some(1000),
+                text: "words".to_string(),
+                ..SlotLine::default()
+            }]),
+            source_id: Some("lrclib".to_string()),
+            ..FetchedLyrics::default()
+        };
+        store_fetched(&path, &result, Some("1.0.0"));
+        assert_eq!(cached_fetched(&path, Some("1.0.0")), Some(result.clone()));
+        assert_eq!(cached_fetched(&path, None), Some(result));
+        assert_eq!(cached_fetched(&path, Some("2.0.0")), None);
+        // An old-format cache file still reads as a legacy miss-or-hit.
+        let legacy_path = root.join("legacy.json");
+        write_cache(&legacy_path, &None);
+        assert_eq!(read_cache_contents(&legacy_path), Some(None));
+        let _ = std::fs::remove_dir_all(root);
     }
 }

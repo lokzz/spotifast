@@ -329,6 +329,30 @@ hard-coded English; do not copy that).
 11. Convert route: **native Rust libraries**, search for libraries rather
     than custom-making; **never JS — if needed, wait for the user's decision**.
 12. Fullscreen confirmed: steal state + cache.
+13. (Lead amendment, build phase) Offered tabs: **always all three**
+    (Karaoke/Synced/Unsynced), even with no data; a missing slot shows the
+    reference's unavailable face. This supersedes §13A's DECISION note.
+14. (Lead amendment) Karaoke sub-rows: a below-row **is allowed** on karaoke
+    lines, its material taken from the synced slot's converted text
+    (converted locally), never brightness-animated. This supersedes the
+    §13B DECISION note's no-sub-rows suggestion.
+15. (Lead amendment, user mockup answer **B**) Centred-stack sub-row
+    heights: **accounted spacing** — rows grow with their sub-lines, no
+    overlap with neighbours. This settles §13B's DECISION note; the
+    reference's fixed-spacing overlap is not ported.
+16. (Lead amendment) Server translations: embedded translations in replies
+    (the NetEase shape) display; advertised-but-not-embedded languages
+    (Musixmatch) leave that codepath blank until `server_v1` gains a route.
+    Nothing under `server_v1` is modified by this work.
+17. (Lead amendment) Fallback overlay: a fallback fetch synthesises a
+    one-source overlay session through the overlay manager. This settles
+    §13D's DECISION note.
+18. (Lead amendment) The fallback's Providers-menu row reads
+    `Fallback (<Source>)` with the real leg's source (e.g. LRCLIB).
+19. (Lead amendment) Instrumental: the result-level flag is preserved
+    (fallback legs set it; server results leave it unset, so an all-empty
+    server payload reads "No lyrics"). An all-empty server payload is a
+    miss, never a stored success. This settles §13G's DECISION note.
 
 ## 10. Phased plan (file level)
 
