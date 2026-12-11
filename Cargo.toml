@@ -306,6 +306,10 @@ soloist-native-audio = ["dep:cc"]
 soloist-preview = ["soloist-native-audio"]
 # Sample data and screenshot flags; never part of a release build.
 demo = []
+# The slow tests: the whole demo test module and every #[tokio::test]
+# (network, HTTP and timing). Off by default so the edit loop is
+# `cargo test --lib`; `--features full-tests,demo` runs everything.
+full-tests = []
 # MilkDrop, through libprojectM: a C++ library that CMake builds into the
 # binary at compile time, so building needs cmake, a C++ compiler, libclang,
 # and vcpkg. Not in the default build; enable it with `--features milkdrop`.
@@ -316,6 +320,12 @@ lto = "thin"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# Tests get line tables only: panic backtraces keep their file and line, and a
+# test link writes a fraction of the debug info. It is the single biggest cost
+# of `cargo test` on this crate; dev builds keep the full info they always had.
+[profile.test]
+debug = 1
 
 # Audio decoding and immediate-mode layout are too slow at opt-level 0 to
 # audition the app in development. Keep every dependency optimized while the

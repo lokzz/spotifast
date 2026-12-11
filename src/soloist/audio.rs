@@ -3189,6 +3189,7 @@ mod pipewire {
 
         /// Every client that left used to risk the route, by way of "unknown
         /// resource N op:7": any pw-cli, any app closing its connection.
+        #[cfg(feature = "full-tests")]
         #[tokio::test]
         #[ignore = "requires a private PipeWire with WirePlumber, see SOLOIST_AUDIO_TEST_OUTPUT"]
         async fn clients_leaving_leave_the_route_alone() {
@@ -3210,6 +3211,7 @@ mod pipewire {
 
         /// The stream of a running Soloist, whose target name is fixed at
         /// launch, has to come back to a route built under it.
+        #[cfg(feature = "full-tests")]
         #[tokio::test]
         #[ignore = "requires a private PipeWire with WirePlumber, see SOLOIST_AUDIO_TEST_OUTPUT"]
         async fn a_running_stream_returns_to_a_rebuilt_route() {
@@ -3224,6 +3226,7 @@ mod pipewire {
 
         /// Records the private sink for `SOLOIST_SOAK_SECONDS` and reports
         /// every break in the tone. Run it with and without CPU load.
+        #[cfg(feature = "full-tests")]
         #[tokio::test]
         #[ignore = "a measurement, requires a private PipeWire with WirePlumber"]
         async fn soak() {
@@ -3516,6 +3519,7 @@ mod pipewire {
 
         /// Run against a temporary null sink created by the caller. Captures
         /// only a synthetic tone and leaves the desktop's default unchanged.
+        #[cfg(feature = "full-tests")]
         #[tokio::test]
         #[ignore = "requires PipeWire, pw-play, pw-record, pw-dump and SOLOIST_AUDIO_TEST_OUTPUT naming a private null sink"]
         async fn native_route_volume_and_pause() {
@@ -3762,6 +3766,7 @@ mod pipewire {
 
         /// A Pulse client's test stream on the private input, as Wine opens
         /// one on every sink (#1265), gets to play and finish by itself.
+        #[cfg(feature = "full-tests")]
         #[tokio::test]
         #[ignore = "requires a private PipeWire instance with pipewire-pulse, pacat and SOLOIST_AUDIO_TEST_OUTPUT"]
         async fn a_pulse_test_stream_on_the_input_finishes() {

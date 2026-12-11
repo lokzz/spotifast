@@ -2062,6 +2062,7 @@ fn iso8601(timestamp_ms: i64) -> Option<String> {
         .map(|time| time.to_string())
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
 
@@ -2132,6 +2133,7 @@ mod tests {
 
     /// A lost reply is uncertain, including when the server accepted the write.
     /// HTTP errors and redirect responses must never resend the mutation either.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn presave_writes_are_not_replayed_after_failure_or_redirect() {
         use std::time::Duration;

@@ -421,6 +421,7 @@ pub async fn write(path: &std::path::Path, cache: &Cache) -> std::io::Result<()>
         .map_err(std::io::Error::other)?
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -666,6 +667,7 @@ mod tests {
         assert_eq!(view.total, Some(380));
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn corrupt_wrong_account_and_interrupted_cache_writes_are_harmless() {
         let root =

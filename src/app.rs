@@ -10669,6 +10669,7 @@ impl App {
         self.linked_song = Some((page, uris));
     }
 
+    #[cfg_attr(not(feature = "full-tests"), allow(dead_code))]
     #[cfg(test)]
     pub(crate) fn pending_spotify_link(&self) -> Option<&str> {
         self.pending_link.as_deref()

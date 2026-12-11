@@ -796,6 +796,7 @@ fn cast_devices(app: &mut App, connecting: bool) {
     }
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code))]
 #[cfg(any(test, feature = "demo"))]
 /// Audio outputs as fastframe-audio lists them on Windows: WASAPI endpoint
 /// ids, shown by name.
@@ -821,6 +822,7 @@ fn demo_outputs() -> Vec<fastframe_audio::DeviceInfo> {
     .collect()
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code))]
 fn sonos_devices(app: &mut App, active: bool) {
     app.show_devices = true;
     app.receivers = vec![crate::zeroconf::Receiver {
@@ -855,6 +857,7 @@ fn sonos_devices(app: &mut App, active: bool) {
 
 /// Words to go with the sample track, timed so that the one being sung
 /// sits mid-panel at the demo's playback position.
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code))]
 #[cfg(any(test, feature = "demo"))]
 fn sample_lyrics() -> crate::lyrics::Lyrics {
     let lines = [
@@ -2113,7 +2116,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
     // exclusion: the queue wins, so staged states never show both panels.
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "full-tests", feature = "demo"))]
 mod tests {
     use super::*;
     use crate::app::AppOptions;

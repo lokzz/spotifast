@@ -769,6 +769,7 @@ fn write_cache(path: &Path, found: &Option<Lyrics>) {
     }
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -824,6 +825,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn search_recovers_when_the_exact_lookup_stays_unavailable() {
         let found = answer(
@@ -838,6 +840,7 @@ mod tests {
         assert_eq!(server.await.unwrap(), ["/get", "/get", "/search"]);
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_short_503_is_retried_before_search() {
         let found = answer(r#"{"plainLyrics":"A test line"}"#);
@@ -852,6 +855,7 @@ mod tests {
         assert_eq!(server.await.unwrap(), ["/get", "/get"]);
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn an_empty_search_after_a_failed_exact_lookup_is_not_a_cached_miss() {
         let (api, server) = lrclib(vec![
@@ -877,6 +881,7 @@ mod tests {
         assert_eq!(server.await.unwrap(), ["/get", "/get", "/search"]);
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn outages_keep_old_lyrics_without_renewing_their_cache_or_reusing_old_misses() {
         let http = crate::http::plain_builder().no_proxy().build().unwrap();
@@ -917,6 +922,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_long_retry_after_is_not_shortened_or_bypassed_by_search() {
         let http = crate::http::plain_builder().no_proxy().build().unwrap();
@@ -934,6 +940,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_busy_lrclib_is_asked_again_when_it_says() {
         let found = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]";
@@ -944,6 +951,7 @@ mod tests {
         server.await.unwrap();
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_lrclib_that_stays_busy_is_an_error() {
         let answers = vec![LIMITED; RATE_LIMIT_RETRIES as usize + 1];

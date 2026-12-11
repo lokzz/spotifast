@@ -1357,11 +1357,13 @@ impl ApiClient {
     }
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// An unrelated Pathfinder request can finish while another reply is slow.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn partner_slow_request_does_not_hold_other_callers() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1420,6 +1422,7 @@ mod tests {
 
     /// Only the shared app's "too many requests" counts towards suggesting a
     /// personal app; the personal app's own limit says nothing about it.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn only_the_shared_apps_rate_limits_are_counted() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1469,6 +1472,7 @@ mod tests {
     }
 
     /// An extreme server header cannot turn a short recovery into a day-long wait.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn partner_extreme_retry_after_is_bounded() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1511,6 +1515,7 @@ mod tests {
     }
 
     /// A reply from an older in-flight request cannot erase a longer wait.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn partner_older_reply_keeps_a_later_cooldown() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1573,6 +1578,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn partner_retry_after_survives_refresh_and_is_separate_from_shared_cooldown() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1625,6 +1631,7 @@ mod tests {
     }
 
     /// Exhausting Shared background slots leaves Personal and foreground capacity usable.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn shared_background_work_cannot_starve_personal_or_foreground_work() {
         let shared = ApiClient::new(
@@ -1658,6 +1665,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn revoked_provider_cannot_return_or_persist_its_token() {
         let root =
@@ -1703,6 +1711,7 @@ mod tests {
     /// A context that forbids shuffle refuses turning it on as a violated
     /// restriction (#1346), so Shuffle Play starts first and shuffles after.
     /// Any other refusal still stops it before it starts.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn shuffle_play_starts_first_when_the_playing_context_forbids_shuffle() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1801,6 +1810,7 @@ mod tests {
         client
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_request_queued_for_a_permit_waits_out_a_cooldown_set_meanwhile() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1838,6 +1848,7 @@ mod tests {
         assert_eq!(queued.await.unwrap().unwrap(), "{}");
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_rejection_of_a_token_already_replaced_reuses_the_new_one() {
         let client = client_with_token(None, "dummy-access");
@@ -1849,6 +1860,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn queue_batch_preserves_order_and_duplicates_and_stops_on_failure() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1981,6 +1993,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn cover_upload_sends_raw_base64_jpeg_and_reports_spotify_errors() {
         use std::io::{Read, Write};
@@ -2058,6 +2071,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn oversized_cover_is_rejected_before_authentication_or_network() {
         let client = ApiClient::new(
@@ -2128,6 +2142,7 @@ mod tests {
 
     /// A background check of a grant is not activity the interface shows;
     /// any other request is, and stops being once it ends.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn unseen_requests_are_not_activity() {
         let activity = NetActivity::default();
@@ -2141,6 +2156,7 @@ mod tests {
         assert!(!activity.busy(Duration::ZERO));
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn cooldown_state_is_owned_by_one_session() {
         let activity = Arc::new(NetActivity::default());

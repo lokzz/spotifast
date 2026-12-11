@@ -369,6 +369,7 @@ impl Controller {
     }
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,6 +580,7 @@ mod tests {
         assert_eq!(command["options"]["seek_to"], 12_345);
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn queue_batches_keep_order_and_duplicates_and_stop_at_a_failed_write() {
         let controller = Controller::default();
@@ -610,6 +612,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn an_individual_queue_add_waits_for_the_whole_album() {
         let controller = Controller::default();

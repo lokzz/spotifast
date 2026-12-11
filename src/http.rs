@@ -163,6 +163,7 @@ fn user_agent() -> &'static str {
     concat!("Spotifast/", env!("CARGO_PKG_VERSION"))
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,6 +432,7 @@ mod tests {
         server.join().unwrap();
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn librespot_http_client_sends_connect_through_an_http_proxy() {
         use std::io::{Read, Write};

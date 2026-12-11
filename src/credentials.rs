@@ -1245,6 +1245,7 @@ impl Lease {
     }
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1458,6 +1459,7 @@ mod tests {
 
     /// #703: a portable folder made from the per-user state keeps the
     /// sign-in saved there, and the installed copy keeps it too.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_portable_copy_of_the_state_keeps_its_sign_in() {
         let fixture = Fixture::new();
@@ -1501,6 +1503,7 @@ mod tests {
     }
 
     /// An adoption that could not save is tried again at the next start.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_failed_adoption_is_tried_again() {
         let fixture = Fixture::new();
@@ -1539,6 +1542,7 @@ mod tests {
 
     /// A portable folder records its own profile, so its sign-in survives
     /// the folder moving to another drive, and a recorded one is kept.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_portable_folder_keeps_its_sign_in_when_it_moves() {
         let fixture = Fixture::new();
@@ -1568,6 +1572,7 @@ mod tests {
         assert!(store.lease(Slot::Shared).load().await.unwrap().grant == Some(grant));
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_recorded_credential_profile_keeps_grants_and_revocation_markers() {
         let fixture = Fixture::new();
@@ -1648,6 +1653,7 @@ mod tests {
         Grant::Proxy(password)
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn proxy_password_migration_verifies_before_removing_legacy_data() {
         for combined in [false, true] {
@@ -1668,6 +1674,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_failed_proxy_migration_retains_the_exact_original_and_can_retry() {
         for combined in [false, true] {
@@ -1694,6 +1701,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn spotify_sign_out_retains_the_network_password() {
         let f = Fixture::new();
@@ -1722,6 +1730,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_failed_proxy_delete_cannot_restore_the_forgotten_password() {
         let f = Fixture::new();
@@ -1744,6 +1753,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     #[ignore = "requires an unlocked platform credential store; uses dummy grants only"]
     async fn native_store_round_trip() {
@@ -1978,6 +1988,7 @@ mod tests {
     }
 
     /// Credential Manager refuses every write on some machines (#748).
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_refused_native_write_is_remembered_by_the_sealed_copy() {
         let f = Fixture::new();
@@ -2007,6 +2018,7 @@ mod tests {
 
     /// Credential Manager keeps the entries until Windows restarts, then
     /// drops them (#815).
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_grant_the_native_store_loses_comes_back_from_the_sealed_copy() {
         let f = Fixture::new();
@@ -2039,6 +2051,7 @@ mod tests {
 
     /// Grants saved before the sealed copy existed gain one on load, and
     /// then survive the native store losing them.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn native_only_grants_gain_a_sealed_copy_on_load() {
         let f = Fixture::new();
@@ -2074,6 +2087,7 @@ mod tests {
 
     /// A refused write must not leave the older native entry to win the
     /// next read over the newer copy.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_refused_native_write_drops_the_older_native_entry() {
         let f = Fixture::new();
@@ -2095,6 +2109,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn the_native_error_stands_when_neither_store_keeps_the_grant() {
         let f = Fixture::new();
@@ -2108,6 +2123,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn sign_out_deletes_the_sealed_copy_too() {
         let f = Fixture::new();
@@ -2147,6 +2163,7 @@ mod tests {
         assert_eq!(Dpapi.open(&sealed, b"context-b"), Err(Error::Invalid));
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn queued_deletion_cannot_erase_a_new_authorization() {
         let f = Fixture::new();
@@ -2180,6 +2197,7 @@ mod tests {
         assert!(!path.exists());
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn all_grants_migrate_and_survive_restart_without_plaintext_files() {
         let f = Fixture::new();
@@ -2209,6 +2227,7 @@ mod tests {
         assert_eq!(f.fake.lock().unwrap().values.len(), 3);
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn combined_legacy_path_migrates_to_its_client_identity() {
         for (slot, client) in [
@@ -2237,6 +2256,7 @@ mod tests {
     /// Spotifast no longer knows the client ID shared access was issued
     /// to. A grant saved for it still loads, whatever that ID, and
     /// refreshes with the ID it carries.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_shared_grant_loads_whatever_client_it_was_issued_to() {
         let f = Fixture::new();
@@ -2250,6 +2270,7 @@ mod tests {
         assert!(restarted.lease(Slot::Shared).load().await.unwrap().grant == Some(grant));
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn failed_migration_keeps_original_and_reports_warning_then_can_retry() {
         let f = Fixture::new();
@@ -2269,6 +2290,7 @@ mod tests {
         assert!(!path.exists());
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn migration_requires_read_back_before_removing_original() {
         let f = Fixture::new();
@@ -2280,6 +2302,7 @@ mod tests {
         assert!(!f.store.marker_path(Slot::Shared).exists());
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn late_write_after_signout_cannot_recreate_grant() {
         let f = Fixture::new();
@@ -2310,6 +2333,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn failed_native_deletion_remains_revoked_across_restart() {
         let f = Fixture::new();
@@ -2338,6 +2362,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn revoked_or_protected_slots_never_revive_stale_legacy_files() {
         let f = Fixture::new();
@@ -2371,6 +2396,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn signout_removes_partial_and_corrupt_legacy_files_and_can_repeat() {
         let f = Fixture::new();
@@ -2393,6 +2419,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn profiles_are_isolated_and_invalid_records_are_rejected() {
         let f = Fixture::new();

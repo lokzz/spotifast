@@ -6720,6 +6720,7 @@ struct CachedPlaylist {
     next_offset: Option<u32>,
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code))]
 #[cfg(test)]
 async fn read_cached_playlist(path: std::path::PathBuf) -> std::io::Result<CachedPlaylist> {
     tokio::task::spawn_blocking(move || read_cached_playlist_file(&path))
@@ -6766,6 +6767,7 @@ async fn read_playlist_cache(path: std::path::PathBuf) -> std::io::Result<(Cache
     .map_err(std::io::Error::other)?
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code))]
 #[cfg(test)]
 async fn write_cached_playlist(
     path: std::path::PathBuf,
@@ -6778,6 +6780,7 @@ async fn write_cached_playlist(
         .map_err(std::io::Error::other)?
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code))]
 #[cfg(test)]
 fn write_cached_playlist_file(
     path: &std::path::Path,
@@ -7194,6 +7197,7 @@ fn write_playlist_manifest(
     )
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod album_type_lookup_tests {
     use super::AlbumTypeLookup;
@@ -7309,6 +7313,7 @@ mod album_type_lookup_tests {
     }
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod playlist_header_lookup_tests {
     use super::PlaylistHeaderLookup;
@@ -7369,6 +7374,7 @@ mod playlist_header_lookup_tests {
     }
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod playlist_cache_tests {
     use super::{
@@ -7388,6 +7394,7 @@ mod playlist_cache_tests {
         assert_eq!(cached.next_offset, None);
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn cached_local_track_labels_are_normalized_on_restore() {
         let root = std::env::temp_dir().join(format!(
@@ -7538,6 +7545,7 @@ mod playlist_cache_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn incremental_cache_replaces_changed_snapshot_and_keeps_legacy_reader() {
         let root = std::env::temp_dir().join(format!(
@@ -7610,6 +7618,7 @@ mod playlist_cache_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn reopening_a_cache_removes_rows_left_by_an_interrupted_replacement() {
         let root = std::env::temp_dir().join(format!(
@@ -7676,6 +7685,7 @@ mod playlist_cache_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn the_file_reader_accepts_legacy_caches_and_ignores_unknown_fields() {
         let root = std::env::temp_dir().join(format!(
@@ -7700,6 +7710,7 @@ mod playlist_cache_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn the_file_reader_rejects_missing_corrupt_and_trailing_data() {
         let root = std::env::temp_dir().join(format!(
@@ -7726,6 +7737,7 @@ mod playlist_cache_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_new_checkpoint_atomically_replaces_the_previous_one() {
         let root = std::env::temp_dir().join(format!(
@@ -7755,6 +7767,7 @@ mod playlist_cache_tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn streaming_preserves_the_cache_bytes_and_duplicate_unavailable_rows() {
         let root = std::env::temp_dir().join(format!(
@@ -7808,6 +7821,7 @@ mod playlist_cache_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn failed_checkpoint_keeps_existing_data_and_cleans_only_its_temporary_file() {
         let root = std::env::temp_dir().join(format!(
@@ -7854,6 +7868,7 @@ fn playback_credentials(account: Option<AccountId>, access_token: String) -> Opt
     })
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod authorization_tests {
     #[test]
@@ -8138,6 +8153,7 @@ mod authorization_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test(start_paused = true)]
     async fn engine_deadline_reaches_final_access_point_after_stalled_retries() {
         let started = tokio::time::Instant::now();
@@ -9894,12 +9910,14 @@ fn playback_account_matches(credentials: &Credentials, account: Option<AccountId
         .is_some_and(|name| same_account(name, account.as_ref()))
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod session_tests {
     use super::*;
     use crate::session_reads::Failure;
 
     /// Queued Shared and session work must not delay a Personal background read.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn shared_and_session_saturation_do_not_block_personal_background_reads() {
         let api = ApiGateway::new(
@@ -10171,6 +10189,7 @@ mod session_tests {
     }
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod cover_routing_tests {
     use super::*;
@@ -10218,10 +10237,12 @@ mod cover_routing_tests {
     }
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn soloist_without_a_playback_login_can_still_use_old_spotify_lyrics() {
         let root =
@@ -10260,6 +10281,7 @@ mod tests {
 
     /// Old "none"s stop counting, old finds keep working, and a new "none"
     /// asks again after a week.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn spotify_lyrics_answers_are_versioned_and_a_none_is_short_lived() {
         let root = std::env::temp_dir().join(format!(
@@ -10299,6 +10321,7 @@ mod tests {
     }
 
     /// Avoids shared playlist search after a successful session read.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn made_for_you_uses_shared_search_only_after_session_failure() {
         let session_playlist = Playlist {
@@ -10328,6 +10351,7 @@ mod tests {
     }
 
     /// A successful shared fallback must not conceal a rejected personal grant.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn made_for_you_preserves_expiration_across_fallback_results() {
         for fallback_error in [None, Some(ApiSource::Shared), Some(ApiSource::Personal)] {
@@ -10379,6 +10403,7 @@ mod tests {
         assert!(!shared_made_for_you_match(&playlist, "Daily Mix"));
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn connect_shuffle_play_waits_for_shuffle_before_starting_playback() {
         let request = PlayRequest::context("spotify:playlist:abc");
@@ -10414,6 +10439,7 @@ mod tests {
         assert_eq!(*sent.lock().unwrap(), [shuffle, play]);
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn connect_shuffle_play_preserves_errors_and_skips_play_when_shuffle_fails() {
         let request = PlayRequest::context("spotify:playlist:abc");

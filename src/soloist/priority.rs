@@ -425,6 +425,7 @@ pub fn watch(child: impl Fn() -> u32, playing: impl Fn() -> bool, stopped: impl 
     }
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -637,6 +638,7 @@ mod tests {
     /// children have it too: the ceiling, or this computer's own hard limit
     /// where that is lower. PipeWire's module-rt can leave the test process
     /// below the ceiling once any test here has made a context.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_spawned_child_runs_under_the_realtime_limit() {
         let expected = realtime_time(std::process::id())

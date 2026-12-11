@@ -231,12 +231,33 @@ python3 packaging/test-launchers.py
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked --all-targets
+cargo test --locked --all-targets --features full-tests,demo
 cargo test --locked --all-targets --all-features
 cargo test --locked --all-features --doc
 RUSTDOCFLAGS='-D warnings' cargo doc --locked --all-features --no-deps
 (cd docs && bundle exec jekyll-vitepress build)
 ```
+
+`full-tests` is a cargo feature, off by default and with no dependencies of
+its own. It turns back on the tests the fast edit loop leaves out: the whole
+test module in `src/demo.rs`, which also needs `demo` because it drives the
+demo fixtures, and every `#[tokio::test]`, where the network, HTTP and timing
+tests live. The edit loop itself is the library suite without it:
+
+```sh
+cargo test --locked --lib
+```
+
+That one runs the smoke set a UI edit can break (quick search, settings,
+lyrics parsing and matching, playlist paging and the model) in seconds.
+Anything touching the demo or the network and HTTP paths needs the whole
+suite before it is submitted:
+
+```sh
+cargo test --locked --lib --features full-tests,demo
+```
+
+`pet.ps1 test-full` runs that same suite.
 
 Linux needs the development packages listed under
 [Build from source](https://spotifast.rocks/getting-started/#build-from-source); `nix develop`

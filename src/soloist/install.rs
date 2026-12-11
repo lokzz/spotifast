@@ -540,6 +540,7 @@ async fn saved_build_matches(build: &Build, root: &Path) -> bool {
         .is_ok_and(|bytes| format!("{:x}", Sha256::digest(bytes)) == build.digest)
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -572,6 +573,7 @@ mod tests {
     fn scratch() -> PathBuf {
         std::env::temp_dir().join(format!("soloist-archive-test-{}", rand::random::<u64>()))
     }
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn installation_identity_survives_restart_and_differs_between_computers() {
         let first = scratch();
@@ -771,6 +773,7 @@ mod tests {
         assert_eq!(other.bad.len(), BAD_LIMIT, "only the latest are kept");
         assert!(other.is_bad(&build(&format!("bad-{}", BAD_LIMIT + 2), 0).digest));
     }
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn adopting_keeps_the_replaced_build_to_go_back_to() {
         let root = scratch();
@@ -804,6 +807,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     /// Collecting at start must leave the build a crashing new one replaced.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn collect_keeps_the_previous_build_and_drops_bad_and_old_ones() {
         let root = scratch();
@@ -846,6 +850,7 @@ mod tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn corrupted_build_is_never_restored_and_updates_are_due_before_expiry() {
         let root = scratch();
@@ -869,6 +874,7 @@ mod tests {
     /// Antivirus holding the freshly run player for a moment made the install
     /// fail with "Access is denied" and left its staging folder behind.
     #[cfg(windows)]
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_briefly_held_player_still_moves_into_place() {
         use std::os::windows::fs::OpenOptionsExt;
@@ -906,6 +912,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[cfg(windows)]
+    #[cfg(feature = "full-tests")]
     #[tokio::test(start_paused = true)]
     async fn a_lasting_refusal_or_another_error_is_reported() {
         let attempts = std::cell::Cell::new(0);

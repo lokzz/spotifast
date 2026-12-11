@@ -42,6 +42,7 @@ pub async fn write<T: Serialize>(path: &std::path::Path, cache: &Cache<T>) -> st
         .map_err(std::io::Error::other)?
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,6 +56,7 @@ mod tests {
         ))
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_playlist_list_round_trips_for_its_account_only() {
         let root = root("round-trip");
@@ -82,6 +84,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn corrupt_and_other_format_snapshots_are_ignored() {
         let root = root("ignored");

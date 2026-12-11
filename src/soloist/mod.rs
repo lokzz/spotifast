@@ -1196,6 +1196,7 @@ fn exited(system: &mut sysinfo::System, pid: sysinfo::Pid) -> bool {
     }
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1264,6 +1265,7 @@ mod tests {
             Ok(None)
         ));
     }
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn soloist_output_is_redacted_and_its_signals_reported() {
         use tokio::io::AsyncWriteExt;
@@ -1355,6 +1357,7 @@ mod tests {
     }
     /// A new build crashes twice: Soloist goes back to the build it replaced,
     /// unless that one is gone too.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_build_that_keeps_crashing_falls_back_to_the_one_it_replaced() {
         let root =
@@ -1387,6 +1390,7 @@ mod tests {
     /// #1412: a build that played here once, then crashes at every start,
     /// goes back to the build that worked before it, which proving the
     /// newer one no longer deletes.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_proven_build_that_starts_crashing_falls_back_to_the_one_before() {
         let root =
@@ -1618,6 +1622,7 @@ mod tests {
 
     /// Explicit live smoke test, never run by normal tests or CI. The caller
     /// provides a personal key via a secret manager. No playback is started.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     #[ignore = "downloads and starts Spotify Soloist; requires SOLOIST_QA_KEY from a secret manager"]
     async fn native_start_and_stop() {

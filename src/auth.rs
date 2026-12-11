@@ -511,6 +511,7 @@ fn failure_page(reason: &str) -> String {
     )
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
     #[test]
@@ -543,6 +544,7 @@ mod tests {
 
     use super::*;
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn redirect_listener_can_retry_after_port_is_released() {
         // A test running alongside can be handed the port between its
@@ -579,6 +581,7 @@ mod tests {
         drop(cancel);
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test(start_paused = true)]
     async fn a_stalled_or_endless_request_does_not_hold_the_redirect_listener() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

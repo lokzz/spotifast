@@ -446,12 +446,14 @@ impl ApiGateway {
     }
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::future::Future;
 
     /// Rejects a token whose provider changed while resolution was pending.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn home_context_grant_stays_bound_to_the_playback_account() {
         let gateway = ApiGateway::new(
@@ -481,6 +483,7 @@ mod tests {
         assert!(gateway.home_context_client_matches(ApiSource::Shared, "bob", &current));
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn shared_requests_wait_while_a_personal_session_is_already_ready() {
         let gateway = ApiGateway::new(
@@ -515,6 +518,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn sign_out_cancels_waiting_requests_even_if_sign_in_finishes_before_they_wake() {
         let gateway = ApiGateway::new(
@@ -593,6 +597,7 @@ mod tests {
     /// The shared app can answer only once its sign-in is verified and
     /// while no rate limit holds it; until then the playlist library is
     /// read over the playback session instead (#698, #816).
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn the_shared_app_is_available_only_verified_and_not_cooling_down() {
         let gateway = ApiGateway::new(
@@ -689,6 +694,7 @@ mod tests {
     /// A listener with only their own app, the only way to sign in now,
     /// gets every request answered by it, including those the plan gives
     /// to shared access. A shared grant still signed in keeps its share.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn without_a_shared_grant_the_personal_app_answers_everything() {
         let gateway = ApiGateway::new(
@@ -733,6 +739,7 @@ mod tests {
     /// known whether there is a grant. A request waiting on it goes to the
     /// personal app when it turns out there is none, but a sign-out still
     /// ends it.
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_request_waiting_on_shared_access_that_never_comes_goes_to_the_personal_app() {
         let gateway = Arc::new(ApiGateway::new(

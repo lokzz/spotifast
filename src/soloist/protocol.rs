@@ -475,6 +475,7 @@ fn playback(state: &Value, mut device: Device, delay_ms: u32) -> Result<Playback
     })
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -511,6 +512,7 @@ mod tests {
         assert_eq!(got.repeat_state, "track");
         assert!(got.shuffle_state);
     }
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn unbound_or_inactive_player_does_not_replace_remote_state() {
         let client = Client::default();
@@ -614,6 +616,7 @@ mod tests {
         assert!(client.autoplay());
     }
 
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn acknowledgements_are_correlated_and_remote_errors_are_redacted() {
         for reject in [false, true] {
@@ -662,6 +665,7 @@ mod tests {
             server.await.unwrap();
         }
     }
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn event_connection_recovers_after_soloist_drops_it() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -695,6 +699,7 @@ mod tests {
         assert!(!reconnected);
         server.await.unwrap();
     }
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn command_connection_recovers_after_soloist_drops_it() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -718,6 +723,7 @@ mod tests {
         );
         server.await.unwrap();
     }
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn playlist_offsets_and_other_devices_keep_the_existing_route() {
         let client = Client::default();
@@ -755,6 +761,7 @@ mod tests {
             ]
         );
     }
+    #[cfg(feature = "full-tests")]
     #[tokio::test]
     async fn a_transfer_during_a_queue_read_leaves_the_new_devices_queue_alone() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

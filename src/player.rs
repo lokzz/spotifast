@@ -1886,6 +1886,7 @@ fn read_lyrics(bytes: &[u8]) -> (Option<serde_json::Value>, String) {
     (Some(json), outcome)
 }
 
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
     #[test]
@@ -2891,6 +2892,7 @@ mod tests {
     /// song where it got to. The pickup then stops the player, which comes
     /// back stopped and then with the song loading again, and the
     /// interface never sees it stop.
+    #[cfg(feature = "full-tests")]
     #[tokio::test(start_paused = true)]
     async fn a_simulated_network_drop_stalls_and_reloads_without_a_flicker() {
         let (sender, events) = tokio::sync::mpsc::unbounded_channel();
