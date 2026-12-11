@@ -753,10 +753,42 @@ fn rail_icon_center_x() -> f32 {
 }
 
 /// Where an icon sits between its text-mode x and its rail x, in content
-/// coordinates. `t` is egui's eased animation value: 0 at rest in the text
+/// coordinates. `t` is the glide's eased value: 0 at rest in the text
 /// sidebar, 1 fully in the rail. The line is the same both ways.
 fn icon_x_at(text_x: f32, rail_x: f32, t: f32) -> f32 {
     egui::lerp(text_x..=rail_x, t.clamp(0.0, 1.0))
+}
+
+/// One leg of the glide, eased out: `from` is where the leg starts, `target`
+/// where it ends, and `raw` egui's linear progress between the leg's own
+/// start `raw_start` and the target. Cubic ease-out leaves fast and lands
+/// slowly, in whichever direction the leg runs.
+fn eased_glide(from: f32, target: f32, raw_start: f32, raw: f32) -> f32 {
+    if (target - raw_start).abs() < f32::EPSILON {
+        return target;
+    }
+    let progress = ((raw - raw_start) / (target - raw_start)).clamp(0.0, 1.0);
+    from + (target - from) * egui::emath::easing::cubic_out(progress)
+}
+
+/// The eased icon value, 0 in the text sidebar and 1 in the rail. Each time
+/// the target flips, a fresh leg starts from where the icon is on that frame,
+/// so a reversal mid-flight never jumps; the new leg eases out too.
+fn icon_glide(ctx: &egui::Context, rail: bool) -> f32 {
+    let target = if rail { 1.0 } else { 0.0 };
+    let id = egui::Id::unique("sidebar-rail-icons");
+    let raw =
+        ctx.animate_value_with_time(id, target, crate::motion::seconds(ctx, ICON_ANIMATION_TIME));
+    let leg_id = id.with("leg");
+    let previous = ctx.data(|data| data.get_temp::<(f32, f32, f32, f32)>(leg_id));
+    let (from, raw_start) = match previous {
+        Some((leg_target, from, raw_start, _)) if leg_target == target => (from, raw_start),
+        Some((_, _, _, last_eased)) => (last_eased, raw),
+        None => (raw, raw),
+    };
+    let eased = eased_glide(from, target, raw_start, raw);
+    ctx.data_mut(|data| data.insert_temp(leg_id, (target, from, raw_start, eased)));
+    eased
 }
 
 /// The two header buttons, right-aligned in the text sidebar: hide, then
@@ -1387,11 +1419,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let rail = app.settings.sidebar_collapsed;
     // One eased value drives every icon's glide: 0 in the text sidebar, 1 in
     // the rail.
-    let icon_t = ui.ctx().animate_value_with_time(
-        egui::Id::unique("sidebar-rail-icons"),
-        if rail { 1.0 } else { 0.0 },
-        crate::motion::seconds(ui.ctx(), ICON_ANIMATION_TIME),
-    );
+    let icon_t = icon_glide(ui.ctx(), rail);
     ui.add_space(4.0);
     if nav_row(
         ui,
@@ -2090,6 +2118,41 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Each glide leg is cubic ease-out: fast at the start, slow at the
+    /// landing, in both directions, with a reversal continuing from where
+    /// the icon was rather than jumping.
+    #[test]
+    fn the_glide_eases_out_in_both_directions() {
+        // Endpoints are untouched.
+        assert_eq!(eased_glide(0.0, 1.0, 0.0, 0.0), 0.0);
+        assert_eq!(eased_glide(0.0, 1.0, 0.0, 1.0), 1.0);
+        // A quarter of the time covers more than half the distance: the
+        // fast start. Halfway covers seven eighths: the slow landing.
+        let quarter = eased_glide(0.0, 1.0, 0.0, 0.25);
+        let half = eased_glide(0.0, 1.0, 0.0, 0.5);
+        assert!(quarter > 0.5, "fast start, got {quarter}");
+        assert!(half > 0.8, "slow landing, got {half}");
+        // Monotone all the way.
+        let mut previous = 0.0;
+        for step in 0..=20 {
+            let eased = eased_glide(0.0, 1.0, 0.0, step as f32 / 20.0);
+            assert!(eased >= previous);
+            previous = eased;
+        }
+        // The return trip starts from the point the collapse reached and
+        // eases out too: its first quarter covers over half of what is left.
+        let turn = eased_glide(0.0, 1.0, 0.0, 0.25);
+        assert_eq!(eased_glide(turn, 0.0, 0.25, 0.25), turn, "no jump");
+        let back = eased_glide(turn, 0.0, 0.25, 0.25 * 0.75);
+        assert!(
+            turn - back > turn * 0.5,
+            "the way back must leave fast, moved {} of {}",
+            turn - back,
+            turn
+        );
+        assert_eq!(eased_glide(turn, 0.0, 0.25, 0.0), 0.0);
     }
 
     /// The hide and create buttons share one baseline in both layouts.
