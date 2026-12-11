@@ -1043,8 +1043,24 @@ pub struct LyricsRequest {
     pub uri: String,
     pub query: crate::lyrics::Query,
     /// The local file a `spotify:local:` track plays from, whose own
-    /// lyrics come before LRCLIB's.
+    /// lyrics lead the data fallback chain.
     pub local_file: Option<std::path::PathBuf>,
+    /// The lyric-server settings snapshot for this fetch.
+    pub server: crate::lyrics_server::ServerConfig,
+    /// The provider queue to sweep, or `None` to merge the full roster
+    /// from the preferred queue in `server`.
+    pub queue: Option<Vec<String>>,
+    /// The slot this fetch is for (a tab switch or find-more), or `None`
+    /// for auto.
+    pub slot: Option<crate::lyrics::LyricsMode>,
+    /// Stop the sweep at the first hit filling the wanted slot.
+    pub stop_on_hit: bool,
+    /// Warm only: results tick the overlay but ingest nothing and answer
+    /// nothing.
+    pub prefetch: bool,
+    /// The app-side generation of this request: sweep events carry it so
+    /// the overlay can key blocks by session.
+    pub generation: u64,
 }
 
 pub enum Event {
@@ -1135,10 +1151,34 @@ pub enum Event {
         manual: bool,
         result: Result<Option<crate::updates::Release>, String>,
     },
-    /// Track lyrics, or `None` when unavailable.
+    /// A lyric sweep's final answer for one track, or `None` when no
+    /// source has its words. Stored and late results arrive separately
+    /// as they land; this settles the request itself.
     Lyrics {
         uri: String,
-        result: Result<Option<crate::lyrics::Lyrics>, String>,
+        generation: u64,
+        result: Result<Option<crate::lyrics::FetchedLyrics>, String>,
+    },
+    /// One sweep event for the fetch overlay, in arrival order.
+    LyricsProgress {
+        uri: String,
+        generation: u64,
+        event: crate::lyrics_view::LyricsSweepEvent,
+    },
+    /// A result landed (or was seeded from the disk cache): it belongs in
+    /// the track's store whether or not it ends up displayed.
+    LyricsStored {
+        uri: String,
+        generation: u64,
+        result: crate::lyrics::FetchedLyrics,
+        cached: bool,
+        late: bool,
+    },
+    /// The lyric server's roster and versions, for the settings surface
+    /// and queue merges. Global, not per-track.
+    LyricsRoster {
+        roster: Vec<crate::lyrics_server::RosterProvider>,
+        meta: crate::lyrics_server::Meta,
     },
     /// The account's playlist tree, folders and all, and which of its
     /// playlists take songs from this account.
@@ -4977,33 +5017,31 @@ impl Worker {
         let cache_dir = self.dirs.lyrics_cache_dir();
         let engine = self.engine.clone();
         tokio::spawn(async move {
-            // A local file's own words go first, then Spotify's: they
-            // follow the recording exactly. Everything else, a signed-out
-            // session included, falls back to LRCLIB.
-            let own = match request.local_file {
-                Some(file) => tokio::task::spawn_blocking(move || crate::local_tags::lyrics(&file))
-                    .await
-                    .ok()
-                    .flatten(),
-                None => None,
+            let pump = LyricsPump {
+                events: events.clone(),
+                uri: request.uri.clone(),
+                generation: request.generation,
             };
-            let exact = match own {
-                Some(found) => Some(found),
-                None => spotify_lyrics(engine, &request.uri, &cache_dir).await,
+            let prefetch = request.prefetch;
+            let outcome = match (&http, request.server.enabled) {
+                (Ok(client), true) => run_server_sweep(&pump, client, &request, &cache_dir).await,
+                _ => LyricsFetchOutcome::Fallback,
             };
-            let result = match exact {
-                Some(found) => Ok(Some(found)),
-                None => match http {
-                    Ok(http) => crate::lyrics::fetch(&http, &cache_dir, &request.query)
-                        .await
-                        .map_err(|error| format!("{error:#}")),
-                    Err(error) => Err(error),
-                },
+            let result = match outcome {
+                LyricsFetchOutcome::Done(found) => Ok(found),
+                LyricsFetchOutcome::Fallback if prefetch => Ok(None),
+                LyricsFetchOutcome::Fallback => {
+                    run_lyrics_fallback(&pump, &http, engine, &request, &cache_dir).await
+                }
             };
-            let _ = events.send(Event::Lyrics {
-                uri: request.uri,
-                result,
-            });
+            // A prefetch sweep only warms: it answers nothing.
+            if !prefetch {
+                let _ = events.send(Event::Lyrics {
+                    uri: request.uri.clone(),
+                    generation: request.generation,
+                    result,
+                });
+            }
             waker.wake();
         });
     }
@@ -6665,6 +6703,532 @@ fn settle<T>(result: Result<T, session_reads::Failure>) -> Option<ApiResult<T>> 
         Err(session_reads::Failure::Retry(error)) => {
             log::debug!("session read failed: {error}; asking the Web API");
             None
+        }
+    }
+}
+
+/// Sends one lyric request's events: sweep progress for the overlay,
+/// stored results for the track store, and the final answer. The
+/// generation ties every event to its request (and overlay session), so
+/// the app can drop what a newer request superseded.
+struct LyricsPump {
+    events: std::sync::mpsc::Sender<Event>,
+    uri: String,
+    generation: u64,
+}
+
+impl LyricsPump {
+    fn progress(&self, event: crate::lyrics_view::LyricsSweepEvent) {
+        let _ = self.events.send(Event::LyricsProgress {
+            uri: self.uri.clone(),
+            generation: self.generation,
+            event,
+        });
+    }
+
+    fn stored(&self, result: crate::lyrics::FetchedLyrics, cached: bool, late: bool) {
+        let _ = self.events.send(Event::LyricsStored {
+            uri: self.uri.clone(),
+            generation: self.generation,
+            result,
+            cached,
+            late,
+        });
+    }
+}
+
+/// How a server sweep ended: with an answer (maybe `None` when every
+/// provider missed), or with the server unreachable and the data fallback
+/// to run instead.
+enum LyricsFetchOutcome {
+    Done(Option<crate::lyrics::FetchedLyrics>),
+    Fallback,
+}
+
+/// The disk-cache path for one provider's result for `uri` (keyed by a
+/// hash of both, so odd URIs stay filesystem-safe).
+fn server_cache_path(cache_dir: &std::path::Path, uri: &str, provider: &str) -> std::path::PathBuf {
+    use sha1::{Digest, Sha1};
+    let digest = Sha1::digest(format!("{uri}|{provider}").as_bytes());
+    let key: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    cache_dir.join(format!("server-{key}.json"))
+}
+
+/// Which stored result a sweep settles on: the first filling the wanted
+/// slot (or, for auto, karaoke then synced then unsynced), else the first
+/// stored at all.
+fn best_fetched(
+    results: &[crate::lyrics::FetchedLyrics],
+    slot: Option<crate::lyrics::LyricsMode>,
+) -> Option<crate::lyrics::FetchedLyrics> {
+    use crate::lyrics::LyricsMode;
+    let order: Vec<LyricsMode> = match slot {
+        Some(mode) => vec![mode],
+        None => LyricsMode::ALL.to_vec(),
+    };
+    for mode in &order {
+        if let Some(found) = results.iter().find(|result| result.fills(*mode)) {
+            return Some(found.clone());
+        }
+    }
+    results.first().cloned()
+}
+
+/// The modes a result fills, for overlay slot letters.
+fn filled_modes(result: &crate::lyrics::FetchedLyrics) -> Vec<crate::lyrics::LyricsMode> {
+    crate::lyrics::LyricsMode::ALL
+        .into_iter()
+        .filter(|mode| result.fills(*mode))
+        .collect()
+}
+
+/// Runs the server fetch for one request: meta and roster, a disk-cache
+/// seed, then the SSE sweep over whatever is left. Transport failure is
+/// not an answer: with nothing stored it reports `Fallback` so the data
+/// chain gets its turn, and the overlay still sees honest miss rows for
+/// the queued providers first.
+async fn run_server_sweep(
+    pump: &LyricsPump,
+    http: &reqwest::Client,
+    request: &LyricsRequest,
+    cache_dir: &std::path::Path,
+) -> LyricsFetchOutcome {
+    use crate::lyrics_server::WireEvent;
+    use crate::lyrics_view::{LyricsSweepEvent, OverlaySessionKind};
+    let config = &request.server;
+    let session = request.generation;
+    let prefetch = request.prefetch;
+    let meta = match crate::lyrics_server::fetch_meta(http, config).await {
+        Ok(meta) => meta,
+        Err(error) => {
+            log::debug!("lyric server meta unavailable: {error:#}");
+            return LyricsFetchOutcome::Fallback;
+        }
+    };
+    if meta.protocol_version != 0 && meta.protocol_version != crate::lyrics_server::PROTOCOL_VERSION
+    {
+        log::warn!(
+            "lyric server protocol {} is not understood (this client speaks {})",
+            meta.protocol_version,
+            crate::lyrics_server::PROTOCOL_VERSION
+        );
+        return LyricsFetchOutcome::Fallback;
+    }
+    let roster = match crate::lyrics_server::fetch_roster(http, config).await {
+        Ok(roster) => roster,
+        Err(error) => {
+            log::debug!("lyric server roster unavailable: {error:#}");
+            return LyricsFetchOutcome::Fallback;
+        }
+    };
+    let _ = pump.events.send(Event::LyricsRoster {
+        roster: roster.clone(),
+        meta: meta.clone(),
+    });
+    let queue = request
+        .queue
+        .clone()
+        .unwrap_or_else(|| config.merged_queue(&roster));
+    if queue.is_empty() {
+        return LyricsFetchOutcome::Fallback;
+    }
+    // Best effort: tell the server our values so its cache follows them.
+    let _ = crate::lyrics_server::push_config(http, config, &queue).await;
+
+    let wanted = request.slot;
+    let fills_wanted = |result: &crate::lyrics::FetchedLyrics| match wanted {
+        Some(mode) => result.fills(mode),
+        None => result.has_content(),
+    };
+    // Seed from the disk cache: a provider with a stored result is
+    // conclusive and never re-queued.
+    let mut stored: Vec<crate::lyrics::FetchedLyrics> = Vec::new();
+    let mut conclusive: Vec<String> = Vec::new();
+    for provider in &queue {
+        if let Some(hit) = crate::lyrics::cached_fetched(
+            &server_cache_path(cache_dir, &request.uri, provider),
+            Some(&meta.server_version),
+        ) {
+            conclusive.push(provider.clone());
+            if !prefetch {
+                pump.stored(hit.clone(), true, false);
+            }
+            stored.push(hit);
+        }
+    }
+    let seeded_fills = stored.iter().any(fills_wanted);
+    let emit_cache_block = |pump: &LyricsPump, stored: &[crate::lyrics::FetchedLyrics]| {
+        pump.progress(LyricsSweepEvent::SessionStarted {
+            session,
+            kind: OverlaySessionKind::CacheHit,
+            queue_size: stored.len(),
+            reason: "cache".to_string(),
+        });
+        for result in stored {
+            pump.progress(LyricsSweepEvent::StoredRow {
+                session,
+                id: result.source_id.clone().unwrap_or_default(),
+                slots: filled_modes(result),
+            });
+        }
+    };
+    if seeded_fills {
+        emit_cache_block(pump, &stored);
+        return LyricsFetchOutcome::Done(best_fetched(&stored, wanted));
+    }
+    let sweep_queue: Vec<String> = queue
+        .iter()
+        .filter(|provider| !conclusive.contains(provider))
+        .cloned()
+        .collect();
+    if sweep_queue.is_empty() {
+        // Everything is conclusive and the wanted slot is still empty:
+        // the server has nothing more to ask. Show what is stored; the
+        // view renders the wanted slot's unavailable face.
+        emit_cache_block(pump, &stored);
+        return LyricsFetchOutcome::Done(best_fetched(&stored, wanted));
+    }
+    let kind = if request.stop_on_hit {
+        OverlaySessionKind::Live
+    } else {
+        OverlaySessionKind::More
+    };
+    let reason = if prefetch {
+        "prefetch"
+    } else if !request.stop_on_hit {
+        "find-all"
+    } else if wanted.is_some() {
+        "find-more"
+    } else {
+        "fetch"
+    };
+    pump.progress(LyricsSweepEvent::SessionStarted {
+        session,
+        kind,
+        queue_size: sweep_queue.len(),
+        reason: reason.to_string(),
+    });
+    let body = crate::lyrics_server::SweepBody {
+        uri: request.uri.clone(),
+        info: crate::lyrics_server::track_info(&request.uri, &request.query),
+        queue: sweep_queue.clone(),
+        slot: wanted.map(|mode| mode.name().to_string()),
+        stop_on_hit: request.stop_on_hit,
+        prefetch,
+        budget_ms: crate::lyrics_server::BUDGET_MS,
+        park_ms: crate::lyrics_server::PARK_MS,
+        sweep_id: format!("{}-{session}", request.uri.len()),
+    };
+    let mut seen_try: Vec<String> = Vec::new();
+    let mut seen_outcome: Vec<String> = Vec::new();
+    let mut sweep_stored: Vec<crate::lyrics::FetchedLyrics> = stored;
+    let chunk_timeout =
+        std::time::Duration::from_millis(u64::from(crate::lyrics_server::PARK_MS) + 5000);
+    let transport_failure = {
+        let cache_dir = cache_dir.to_path_buf();
+        let server_version = meta.server_version.clone();
+        let uri = request.uri.clone();
+        let outcome =
+            crate::lyrics_server::sweep(http, config, &body, chunk_timeout, |event: WireEvent| {
+                // An outcome must never reach the overlay before its try.
+                if event.is_outcome()
+                    && let Some(id) = event.id()
+                    && !seen_try.iter().any(|seen| seen == id)
+                {
+                    seen_try.push(id.to_string());
+                    pump.progress(LyricsSweepEvent::Try {
+                        session,
+                        id: id.to_string(),
+                    });
+                }
+                match event {
+                    WireEvent::Try { id } => {
+                        if !seen_try.contains(&id) {
+                            seen_try.push(id.clone());
+                        }
+                        pump.progress(LyricsSweepEvent::Try { session, id });
+                    }
+                    WireEvent::Stage { id, n, total, name } => {
+                        pump.progress(LyricsSweepEvent::Stage {
+                            session,
+                            id,
+                            n,
+                            total,
+                            name,
+                        });
+                    }
+                    WireEvent::Stored {
+                        id,
+                        slots,
+                        cached,
+                        payload,
+                    } => {
+                        seen_outcome.push(id.clone());
+                        ingest_stored(
+                            pump,
+                            session,
+                            &id,
+                            payload,
+                            &slots,
+                            false,
+                            cached,
+                            prefetch,
+                            &uri,
+                            &cache_dir,
+                            &server_version,
+                            &mut sweep_stored,
+                        );
+                    }
+                    WireEvent::LateStored { id, slots, payload } => {
+                        seen_outcome.push(id.clone());
+                        ingest_stored(
+                            pump,
+                            session,
+                            &id,
+                            payload,
+                            &slots,
+                            true,
+                            false,
+                            prefetch,
+                            &uri,
+                            &cache_dir,
+                            &server_version,
+                            &mut sweep_stored,
+                        );
+                    }
+                    WireEvent::Miss { id, reason } => {
+                        seen_outcome.push(id.clone());
+                        pump.progress(LyricsSweepEvent::MissRow {
+                            session,
+                            id,
+                            reason,
+                        });
+                    }
+                    WireEvent::LateDropped { id, reason } => {
+                        seen_outcome.push(id.clone());
+                        pump.progress(LyricsSweepEvent::MissRow {
+                            session,
+                            id,
+                            reason,
+                        });
+                    }
+                    WireEvent::Parked { id } => {
+                        pump.progress(LyricsSweepEvent::Parked { session, id });
+                    }
+                    WireEvent::Done { hits } => {
+                        pump.progress(LyricsSweepEvent::Settled {
+                            session,
+                            found_ids: hits,
+                        });
+                    }
+                    WireEvent::Unknown(_) => {}
+                }
+            })
+            .await;
+        match outcome {
+            Ok(outcome) if outcome.done_seen => false,
+            Ok(_) => true,
+            Err(error) => {
+                log::debug!("lyric server sweep failed: {error:#}");
+                true
+            }
+        }
+    };
+    if transport_failure {
+        // Every queued provider the stream never answered reads as a miss,
+        // so the overlay finishes instead of spinning rows forever.
+        let found_ids: Vec<String> = sweep_stored
+            .iter()
+            .filter_map(|result| result.source_id.clone())
+            .collect();
+        for id in &sweep_queue {
+            if !seen_outcome.contains(id) && !found_ids.contains(id) {
+                if !seen_try.contains(id) {
+                    pump.progress(LyricsSweepEvent::Try {
+                        session,
+                        id: id.clone(),
+                    });
+                }
+                pump.progress(LyricsSweepEvent::MissRow {
+                    session,
+                    id: id.clone(),
+                    reason: "server unreachable".to_string(),
+                });
+            }
+        }
+        pump.progress(LyricsSweepEvent::Settled { session, found_ids });
+        if sweep_stored.is_empty() {
+            return LyricsFetchOutcome::Fallback;
+        }
+    }
+    LyricsFetchOutcome::Done(best_fetched(&sweep_stored, wanted))
+}
+
+/// One `stored`/`late-stored` frame: ingest the payload into the store and
+/// the disk cache and turn its overlay row, or read it as a miss when the
+/// payload validates to nothing. Prefetch frames ingest nothing; their
+/// row still turns.
+#[allow(clippy::too_many_arguments)]
+fn ingest_stored(
+    pump: &LyricsPump,
+    session: u64,
+    id: &str,
+    payload: Option<serde_json::Value>,
+    frame_slots: &[String],
+    late: bool,
+    cached: bool,
+    prefetch: bool,
+    uri: &str,
+    cache_dir: &std::path::Path,
+    server_version: &str,
+    stored: &mut Vec<crate::lyrics::FetchedLyrics>,
+) {
+    use crate::lyrics_view::LyricsSweepEvent;
+    if prefetch {
+        // The server ships slot names but no body on a prefetch sweep.
+        let slots: Vec<crate::lyrics::LyricsMode> = frame_slots
+            .iter()
+            .filter_map(|slot| crate::lyrics::LyricsMode::from_name(slot))
+            .collect();
+        pump.progress(if late {
+            LyricsSweepEvent::LateRow {
+                session,
+                id: id.to_string(),
+                slots,
+            }
+        } else {
+            LyricsSweepEvent::StoredRow {
+                session,
+                id: id.to_string(),
+                slots,
+            }
+        });
+        return;
+    }
+    let Some(payload) = payload else {
+        pump.progress(LyricsSweepEvent::MissRow {
+            session,
+            id: id.to_string(),
+            reason: "no-content".to_string(),
+        });
+        return;
+    };
+    match crate::lyrics::FetchedLyrics::from_server_payload(&payload, id) {
+        Some(result) => {
+            crate::lyrics::store_fetched(
+                &server_cache_path(cache_dir, uri, id),
+                &result,
+                Some(server_version),
+            );
+            let slots = filled_modes(&result);
+            pump.stored(result.clone(), cached, late);
+            stored.push(result);
+            pump.progress(if late {
+                LyricsSweepEvent::LateRow {
+                    session,
+                    id: id.to_string(),
+                    slots,
+                }
+            } else {
+                LyricsSweepEvent::StoredRow {
+                    session,
+                    id: id.to_string(),
+                    slots,
+                }
+            });
+        }
+        None => {
+            pump.progress(LyricsSweepEvent::MissRow {
+                session,
+                id: id.to_string(),
+                reason: "no-content".to_string(),
+            });
+        }
+    }
+}
+
+/// The data fallback: today's chain (local tags, then Spotify, then
+/// LRCLIB) answering as a one-source sweep through the overlay, its result
+/// credited to the leg that found it and marked as a fallback. Data only:
+/// the new view renders it, never the old page.
+async fn run_lyrics_fallback(
+    pump: &LyricsPump,
+    http: &Result<reqwest::Client, String>,
+    engine: Option<Arc<Engine>>,
+    request: &LyricsRequest,
+    cache_dir: &std::path::Path,
+) -> Result<Option<crate::lyrics::FetchedLyrics>, String> {
+    use crate::lyrics_view::{LyricsSweepEvent, OverlaySessionKind};
+    let session = request.generation;
+    pump.progress(LyricsSweepEvent::SessionStarted {
+        session,
+        kind: OverlaySessionKind::Live,
+        queue_size: 1,
+        reason: "fallback".to_string(),
+    });
+    pump.progress(LyricsSweepEvent::Try {
+        session,
+        id: "fallback".to_string(),
+    });
+    let own = match &request.local_file {
+        Some(file) => {
+            let file = file.clone();
+            tokio::task::spawn_blocking(move || crate::local_tags::lyrics(&file))
+                .await
+                .ok()
+                .flatten()
+        }
+        None => None,
+    };
+    let (found, source_id, source_name) = match own {
+        Some(found) => (Some(found), "local", "Local file"),
+        None => match spotify_lyrics(engine, &request.uri, cache_dir).await {
+            Some(found) => (Some(found), "spotify", "Spotify"),
+            None => (None, "lrclib", "LRCLIB"),
+        },
+    };
+    let (legacy, error) = match found {
+        Some(found) => (Some(found), None),
+        None => match http {
+            Ok(client) => match crate::lyrics::fetch(client, cache_dir, &request.query).await {
+                Ok(found) => (found, None),
+                Err(error) => (None, Some(format!("{error:#}"))),
+            },
+            Err(error) => (None, Some(error.clone())),
+        },
+    };
+    match legacy {
+        Some(legacy) => {
+            let mut result =
+                crate::lyrics::FetchedLyrics::from_legacy(&legacy, source_id, source_name)
+                    .unwrap_or_default();
+            result.fallback = true;
+            let slots = filled_modes(&result);
+            pump.progress(LyricsSweepEvent::StoredRow {
+                session,
+                id: "fallback".to_string(),
+                slots,
+            });
+            pump.progress(LyricsSweepEvent::Settled {
+                session,
+                found_ids: vec!["fallback".to_string()],
+            });
+            Ok(Some(result))
+        }
+        None => {
+            pump.progress(LyricsSweepEvent::MissRow {
+                session,
+                id: "fallback".to_string(),
+                reason: error.clone().unwrap_or_else(|| "no lyrics".to_string()),
+            });
+            pump.progress(LyricsSweepEvent::Settled {
+                session,
+                found_ids: Vec::new(),
+            });
+            match error {
+                Some(error) => Err(error),
+                None => Ok(None),
+            }
         }
     }
 }

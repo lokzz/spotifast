@@ -508,6 +508,46 @@ pub struct Settings {
     /// Where the line being sung sits, as a percentage of the visible lyrics
     /// from the top.
     pub lyrics_anchor: f32,
+    /// Whether lyrics come from the local Provider Server (`server_v1`)
+    /// first. On by default: the server is the primary lyric source, and
+    /// the local/Spotify/LRCLIB chain only answers when it cannot be
+    /// reached. Older files without the field get `true` too.
+    #[serde(default = "default_true")]
+    pub lyrics_server_enabled: bool,
+    /// The Provider Server's base URL. Empty or blank means the default
+    /// loopback address.
+    #[serde(
+        default = "default_lyrics_server_url",
+        skip_serializing_if = "is_default_lyrics_server_url"
+    )]
+    pub lyrics_server_url: String,
+    /// Send Provider Server requests through the CORS proxy template
+    /// below instead of direct.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lyrics_server_proxy: bool,
+    /// The proxy URL template (`{url}` is replaced by the target), when
+    /// `lyrics_server_proxy` is on.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lyrics_server_proxy_template: String,
+    /// The FlareSolverr URL handed to the server as transport; empty
+    /// keeps the server's own default.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lyrics_server_flaresolverr_url: String,
+    /// The ordered provider queue preferred on this machine, merged with
+    /// the server's roster at fetch time. Empty means the roster order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lyrics_server_providers: Vec<String>,
+    /// Roster providers never queued, even when the preferred queue above
+    /// does not name them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lyrics_server_disabled_providers: Vec<String>,
+    /// Per-provider configuration values pushed to the server (tokens,
+    /// modes), by provider id then config key. Secrets live here because
+    /// the server's own config store is the other half of the handshake;
+    /// never logged (see the `Debug` impl).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub lyrics_server_values:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     pub queue_width: f32,
     /// The queue's row size, 1.0 at the ordinary height.
     pub queue_row_scale: f32,
@@ -664,6 +704,8 @@ impl std::fmt::Debug for Settings {
         let mut preferences = serde_json::to_value(self).map_err(|_| std::fmt::Error)?;
         if let Some(fields) = preferences.as_object_mut() {
             fields.remove("proxy_username");
+            // Provider values can hold tokens for the lyric server.
+            fields.remove("lyrics_server_values");
         }
         f.debug_struct("Settings")
             .field("preferences", &preferences)
@@ -711,6 +753,14 @@ impl Default for Settings {
             lyrics_text_scale: 1.0,
             lyrics_line_spacing: LYRICS_LINE_SPACING_DEFAULT,
             lyrics_anchor: LYRICS_ANCHOR_DEFAULT,
+            lyrics_server_enabled: true,
+            lyrics_server_url: default_lyrics_server_url(),
+            lyrics_server_proxy: false,
+            lyrics_server_proxy_template: String::new(),
+            lyrics_server_flaresolverr_url: String::new(),
+            lyrics_server_providers: Vec::new(),
+            lyrics_server_disabled_providers: Vec::new(),
+            lyrics_server_values: std::collections::BTreeMap::new(),
             queue_width: 360.0,
             queue_row_scale: 1.0,
             queue_playing_scale: 1.0,
@@ -779,6 +829,33 @@ impl Default for Settings {
 
 fn default_buffer_ms() -> u32 {
     crate::sink::DEFAULT_BUFFER_MS
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// The Provider Server's default address: the user's own component on
+/// loopback.
+pub const DEFAULT_LYRICS_SERVER_URL: &str = "http://127.0.0.1:7787";
+
+fn default_lyrics_server_url() -> String {
+    DEFAULT_LYRICS_SERVER_URL.to_string()
+}
+
+fn is_default_lyrics_server_url(url: &str) -> bool {
+    url.trim() == DEFAULT_LYRICS_SERVER_URL
+}
+
+/// The server base URL to actually call: trimmed, no trailing slash, and
+/// the default when the saved value is blank.
+pub fn lyrics_server_base_url(url: &str) -> String {
+    let trimmed = url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        DEFAULT_LYRICS_SERVER_URL.to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 impl Settings {

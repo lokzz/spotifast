@@ -777,6 +777,22 @@ pub struct App {
     lyrics_retry_at: Option<Instant>,
     /// `Loaded(None)` when no lyrics are available.
     pub lyrics: Loadable<Option<crate::lyrics::Lyrics>>,
+    /// Every result stored for `lyrics_uri`, in arrival order (disk-seeded
+    /// and swept results alike, the fallback's included marked as such).
+    /// The lyrics view swaps between these; late results land here while
+    /// the view is open.
+    pub lyrics_results: Vec<crate::lyrics::FetchedLyrics>,
+    /// The stored result the view shows, by provider id.
+    pub lyrics_displayed_id: Option<String>,
+    /// The Provider Server roster and versions, once a sweep names them.
+    pub lyrics_roster: Vec<crate::lyrics_server::RosterProvider>,
+    pub lyrics_server_meta: Option<crate::lyrics_server::Meta>,
+    /// Fetch-overlay blocks for recent sweeps, driven by sweep events.
+    pub lyrics_overlay: crate::lyrics_view::OverlayManager,
+    /// Bumped per lyric request; sweep events carry it as their session.
+    lyrics_generation: u64,
+    /// The zero point for overlay timestamps (milliseconds since here).
+    lyrics_overlay_base: Instant,
     /// Whether the panel follows the current line. Manual scrolling disables
     /// it until Follow is used or the track changes.
     pub lyrics_following: bool,
@@ -1591,6 +1607,13 @@ impl App {
             lyrics_retries: 0,
             lyrics_retry_at: None,
             lyrics: Loadable::NotLoaded,
+            lyrics_results: Vec::new(),
+            lyrics_displayed_id: None,
+            lyrics_roster: Vec::new(),
+            lyrics_server_meta: None,
+            lyrics_overlay: Default::default(),
+            lyrics_generation: 0,
+            lyrics_overlay_base: Instant::now(),
             lyrics_following: true,
             lyrics_line_shown: None,
             show_devices: false,
@@ -3301,13 +3324,44 @@ impl App {
                     }
                     Err(error) => log::warn!("rootlist unavailable: {error}"),
                 },
-                Event::Lyrics { uri, result } => {
+                Event::Lyrics {
+                    uri,
+                    generation: _,
+                    result,
+                } => {
                     if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
                         self.lyrics = match result {
-                            Ok(found) => Loadable::Loaded(found),
+                            Ok(Some(found)) => {
+                                let legacy = found.legacy();
+                                self.store_lyrics_result(found);
+                                Loadable::Loaded(Some(legacy))
+                            }
+                            Ok(None) => Loadable::Loaded(None),
                             Err(error) => self.lyrics_failed(error, Instant::now()),
                         };
                     }
+                }
+                Event::LyricsProgress { event, .. } => {
+                    // Overlay blocks outlive their track: an outgoing
+                    // block finishes its own sequence, so progress is
+                    // never uri-gated here.
+                    let now_ms = self.lyrics_now_ms();
+                    self.lyrics_overlay.apply(&event, now_ms);
+                }
+                Event::LyricsStored {
+                    uri,
+                    generation: _,
+                    result,
+                    cached: _,
+                    late: _,
+                } => {
+                    if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                        self.store_lyrics_result(result);
+                    }
+                }
+                Event::LyricsRoster { roster, meta } => {
+                    self.lyrics_roster = roster;
+                    self.lyrics_server_meta = Some(meta);
                 }
                 Event::PlaylistCache {
                     account_id,
@@ -4790,6 +4844,43 @@ impl App {
         }
     }
 
+    /// Milliseconds on the overlay clock (see `lyrics_overlay_base`).
+    pub fn lyrics_now_ms(&self) -> u64 {
+        self.lyrics_overlay_base
+            .elapsed()
+            .as_millis()
+            .min(u64::MAX as u128) as u64
+    }
+
+    /// Stores one fetched result for the current track, replacing any
+    /// earlier result from the same source, and re-derives which result
+    /// is displayed: the displayed one stands while it fills the derived
+    /// mode, otherwise the first stored result that does.
+    pub fn store_lyrics_result(&mut self, result: crate::lyrics::FetchedLyrics) {
+        let id = result.source_id.clone();
+        if let Some(existing) = self
+            .lyrics_results
+            .iter_mut()
+            .find(|held| held.source_id == id && id.is_some())
+        {
+            *existing = result;
+        } else {
+            self.lyrics_results.push(result);
+        }
+        let mode = crate::lyrics_view::derive_mode(None, None, |mode| {
+            self.lyrics_results.iter().any(|held| held.fills(mode))
+        });
+        if let Some(mode) = mode
+            && let Some(picked) = crate::lyrics_view::pick_result(
+                &self.lyrics_results,
+                self.lyrics_displayed_id.as_deref(),
+                mode,
+            )
+        {
+            self.lyrics_displayed_id = picked.source_id.clone();
+        }
+    }
+
     /// LRCLIB's outages come in short bursts, so a failure stays "looking"
     /// and is asked again a few times before it is shown.
     fn lyrics_failed(
@@ -4829,8 +4920,12 @@ impl App {
         if self.lyrics_uri.as_deref() != Some(now.uri.as_str()) {
             self.lyrics_retries = 0;
             self.lyrics_retry_at = None;
+            self.lyrics_results.clear();
+            self.lyrics_displayed_id = None;
         }
         self.lyrics_uri = Some(now.uri.clone());
+        self.lyrics_generation += 1;
+        let generation = self.lyrics_generation;
         self.lyrics_following = true;
         self.lyrics_line_shown = None;
         if now.is_episode || self.offline {
@@ -4852,6 +4947,21 @@ impl App {
                 duration_ms: now.duration_ms,
             },
             local_file,
+            server: crate::lyrics_server::ServerConfig {
+                enabled: self.settings.lyrics_server_enabled,
+                url: self.settings.lyrics_server_url.clone(),
+                proxy: self.settings.lyrics_server_proxy,
+                proxy_template: self.settings.lyrics_server_proxy_template.clone(),
+                flaresolverr_url: self.settings.lyrics_server_flaresolverr_url.clone(),
+                providers: self.settings.lyrics_server_providers.clone(),
+                disabled: self.settings.lyrics_server_disabled_providers.clone(),
+                values: self.settings.lyrics_server_values.clone(),
+            },
+            queue: None,
+            slot: None,
+            stop_on_hit: true,
+            prefetch: false,
+            generation,
         })));
     }
 

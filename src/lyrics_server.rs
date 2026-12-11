@@ -1,0 +1,699 @@
+// TAG::AI generated code
+//! Client for the lyric Provider Server (`server_v1`): the user's own
+//! component that runs the lyric providers and streams sweep events back
+//! over one SSE POST per sweep. Spotifast implements no providers itself;
+//! this module is only transport: meta, roster, config push, and the sweep
+//! stream, with frames translated into the shared sweep vocabulary. One
+//! malformed frame never ends a stream: it is skipped and the rest still
+//! ingest, as the reference client guarantees.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::lyrics::Query;
+
+/// The wire protocol this client speaks (`server_v1/protocol.js`).
+pub const PROTOCOL_VERSION: u32 = 1;
+/// Sweep budget and park clocks, the reference defaults, echoed to the
+/// server per sweep.
+pub const BUDGET_MS: u32 = 3000;
+pub const PARK_MS: u32 = 30000;
+/// The client id our config snapshots are stored under on the server.
+pub const CLIENT_ID: &str = "spotifast";
+/// How long meta and roster lookups may take before the server counts as
+/// unreachable and the data fallback answers instead.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// The server settings a fetch carries from `Settings`: where it lives,
+/// whether requests proxy, which providers to prefer or skip, and the
+/// per-provider values to push.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerConfig {
+    pub enabled: bool,
+    pub url: String,
+    pub proxy: bool,
+    pub proxy_template: String,
+    pub flaresolverr_url: String,
+    /// Preferred ordered queue; merged with the roster (see
+    /// [`Self::merged_queue`]).
+    pub providers: Vec<String>,
+    /// Roster providers never queued.
+    pub disabled: Vec<String>,
+    /// Per-provider config values, by provider id then key.
+    pub values: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl ServerConfig {
+    /// The URL for `path` on the server, through the proxy template when
+    /// proxying is on and a template is set (`{url}` is replaced, or the
+    /// target appended when the template has no placeholder).
+    pub fn endpoint(&self, path: &str) -> String {
+        let base = crate::settings::lyrics_server_base_url(&self.url);
+        let target = format!("{base}{path}");
+        if self.proxy && !self.proxy_template.trim().is_empty() {
+            let template = self.proxy_template.trim();
+            if template.contains("{url}") {
+                template.replace("{url}", &target)
+            } else {
+                format!("{template}{target}")
+            }
+        } else {
+            target
+        }
+    }
+
+    /// The transport block sweeps and config pushes carry: the proxy
+    /// template when proxying, the FlareSolverr URL when set. Absent keys
+    /// keep the server's own defaults.
+    pub fn transport(&self) -> serde_json::Value {
+        let mut transport = serde_json::Map::new();
+        if self.proxy && !self.proxy_template.trim().is_empty() {
+            transport.insert(
+                "proxyTemplate".to_string(),
+                serde_json::Value::String(self.proxy_template.trim().to_string()),
+            );
+        }
+        if !self.flaresolverr_url.trim().is_empty() {
+            transport.insert(
+                "flaresolverrUrl".to_string(),
+                serde_json::Value::String(self.flaresolverr_url.trim().to_string()),
+            );
+        }
+        serde_json::Value::Object(transport)
+    }
+
+    /// The sweep queue: preferred providers (that the roster has) in
+    /// preference order, then the rest of the roster in roster order,
+    /// minus the disabled. With no preference naming any roster provider,
+    /// the queue is the roster order (minus disabled).
+    pub fn merged_queue(&self, roster: &[RosterProvider]) -> Vec<String> {
+        let known: Vec<&str> = roster.iter().map(|provider| provider.id.as_str()).collect();
+        let mut queue: Vec<String> = Vec::new();
+        for preferred in &self.providers {
+            if known.contains(&preferred.as_str())
+                && !self.disabled.contains(preferred)
+                && !queue.contains(preferred)
+            {
+                queue.push(preferred.clone());
+            }
+        }
+        for id in known {
+            if !self.disabled.iter().any(|disabled| disabled == id)
+                && !queue.iter().any(|queued| queued == id)
+            {
+                queue.push(id.to_string());
+            }
+        }
+        queue
+    }
+}
+
+/// `/meta`: the server's versions and limits.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Meta {
+    pub server_version: String,
+    pub protocol_version: u32,
+    pub config_hash: String,
+}
+
+/// One provider's declared config item on the roster surface.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RosterConfigItem {
+    pub key: String,
+    pub label: String,
+    /// `select`, `secret`, `text` and friends, as declared.
+    pub kind: String,
+    pub required: bool,
+    pub generated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
+/// One roster provider: id, display name, description, transports and
+/// config schema. The roster declares no per-provider slots, so mode tabs
+/// cannot be derived from it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RosterProvider {
+    pub id: String,
+    pub display_name: String,
+    pub desc: String,
+    #[serde(default)]
+    pub transport: Vec<String>,
+    #[serde(default)]
+    pub config: Vec<RosterConfigItem>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct ProvidersBody {
+    #[serde(default)]
+    providers: Vec<RosterProvider>,
+}
+
+/// `GET /meta`.
+pub async fn fetch_meta(http: &reqwest::Client, config: &ServerConfig) -> Result<Meta> {
+    let body: Meta = get_json(http, config, "/meta").await?;
+    Ok(body)
+}
+
+/// `GET /providers`: the roster surface.
+pub async fn fetch_roster(
+    http: &reqwest::Client,
+    config: &ServerConfig,
+) -> Result<Vec<RosterProvider>> {
+    let body: ProvidersBody = get_json(http, config, "/providers").await?;
+    Ok(body.providers)
+}
+
+/// `POST /config`: store this client's provider values, queue preference
+/// and transport on the server, so its cache invalidation sees changes.
+pub async fn push_config(
+    http: &reqwest::Client,
+    config: &ServerConfig,
+    queue: &[String],
+) -> Result<()> {
+    let values: serde_json::Value = serde_json::to_value(&config.values)?;
+    let body = serde_json::json!({
+        "clientId": CLIENT_ID,
+        "values": values,
+        "providers": queue,
+        "transport": config.transport(),
+    });
+    let response = http
+        .post(config.endpoint("/config"))
+        .json(&body)
+        .timeout(LOOKUP_TIMEOUT)
+        .send()
+        .await
+        .context("cannot reach the lyric server")?;
+    if !response.status().is_success() {
+        anyhow::bail!("lyric server answered {}", response.status());
+    }
+    Ok(())
+}
+
+async fn get_json<T: serde::de::DeserializeOwned>(
+    http: &reqwest::Client,
+    config: &ServerConfig,
+    path: &str,
+) -> Result<T> {
+    let response = http
+        .get(config.endpoint(path))
+        .timeout(LOOKUP_TIMEOUT)
+        .send()
+        .await
+        .context("cannot reach the lyric server")?;
+    if !response.status().is_success() {
+        anyhow::bail!("lyric server answered {}", response.status());
+    }
+    Ok(response
+        .json()
+        .await
+        .context("unexpected answer from the lyric server")?)
+}
+
+/// The track info a sweep carries: what the server providers read
+/// (`uri`, `title`, `artist`, `album`, `duration` in milliseconds).
+pub fn track_info(uri: &str, query: &Query) -> serde_json::Value {
+    serde_json::json!({
+        "uri": uri,
+        "title": query.title,
+        "artist": query.artist,
+        "album": query.album,
+        "duration": query.duration_ms,
+    })
+}
+
+/// One sweep request body, as `POST /fetch` accepts it.
+#[derive(Clone, Debug)]
+pub struct SweepBody {
+    pub uri: String,
+    pub info: serde_json::Value,
+    pub queue: Vec<String>,
+    /// The wanted slot's wire name, or `None` for auto.
+    pub slot: Option<String>,
+    pub stop_on_hit: bool,
+    pub prefetch: bool,
+    pub budget_ms: u32,
+    pub park_ms: u32,
+    pub sweep_id: String,
+}
+
+impl SweepBody {
+    /// The request JSON: config values and transport ride along from the
+    /// server settings; auth stays empty (provider credentials travel in
+    /// the pushed values).
+    pub fn request_json(&self, config: &ServerConfig) -> serde_json::Value {
+        serde_json::json!({
+            "clientId": CLIENT_ID,
+            "sweepId": self.sweep_id,
+            "uri": self.uri,
+            "info": self.info,
+            "queue": self.queue,
+            "slot": self.slot,
+            "stopOnHit": self.stop_on_hit,
+            "prefetch": self.prefetch,
+            "budgetMs": self.budget_ms,
+            "parkMs": self.park_ms,
+            "values": config.values,
+            "auth": {},
+            "transport": config.transport(),
+        })
+    }
+}
+
+/// One frame of a sweep stream, translated from the wire's event types.
+/// `Stored.payload` is `None` on a prefetch sweep (the server ships no
+/// body then) and when the frame carried none.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WireEvent {
+    Try {
+        id: String,
+    },
+    Stage {
+        id: String,
+        n: u32,
+        total: u32,
+        name: String,
+    },
+    Stored {
+        id: String,
+        slots: Vec<String>,
+        cached: bool,
+        payload: Option<serde_json::Value>,
+    },
+    Miss {
+        id: String,
+        reason: String,
+    },
+    Parked {
+        id: String,
+    },
+    LateStored {
+        id: String,
+        slots: Vec<String>,
+        payload: Option<serde_json::Value>,
+    },
+    LateDropped {
+        id: String,
+        reason: String,
+    },
+    Done {
+        hits: Vec<String>,
+    },
+    /// A frame whose type this client does not know; carried past.
+    Unknown(String),
+}
+
+impl WireEvent {
+    /// The provider id this frame is about, if any.
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            WireEvent::Try { id }
+            | WireEvent::Stage { id, .. }
+            | WireEvent::Stored { id, .. }
+            | WireEvent::Miss { id, .. }
+            | WireEvent::Parked { id }
+            | WireEvent::LateStored { id, .. }
+            | WireEvent::LateDropped { id, .. } => Some(id),
+            WireEvent::Done { .. } | WireEvent::Unknown(_) => None,
+        }
+    }
+
+    /// Whether this frame is a provider outcome (not a bare `try`): the
+    /// overlay never shows an outcome before its row exists.
+    pub fn is_outcome(&self) -> bool {
+        matches!(
+            self,
+            WireEvent::Stage { .. }
+                | WireEvent::Stored { .. }
+                | WireEvent::Miss { .. }
+                | WireEvent::Parked { .. }
+                | WireEvent::LateStored { .. }
+                | WireEvent::LateDropped { .. }
+        )
+    }
+}
+
+/// Parses one SSE frame's `data:` line into a wire event. `None` for a
+/// frame with no data line or malformed JSON: the caller skips it and the
+/// stream carries on.
+pub fn parse_frame(frame: &str) -> Option<WireEvent> {
+    let line = frame
+        .lines()
+        .map(str::trim_start)
+        .find(|row| row.starts_with("data:"))?;
+    let value: serde_json::Value = serde_json::from_str(line[5..].trim()).ok()?;
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let number = |key: &str| value.get(key).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    let slots = value
+        .get("slots")
+        .and_then(|slots| slots.as_array())
+        .map(|slots| {
+            slots
+                .iter()
+                .filter_map(|slot| slot.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let payload = value
+        .get("payload")
+        .filter(|payload| !payload.is_null())
+        .cloned();
+    Some(match text("type").as_str() {
+        "try" => WireEvent::Try { id: text("id") },
+        "stage" => WireEvent::Stage {
+            id: text("id"),
+            n: number("n"),
+            total: number("total"),
+            name: text("name"),
+        },
+        "stored" => WireEvent::Stored {
+            id: text("id"),
+            slots,
+            cached: value
+                .get("cached")
+                .and_then(|c| c.as_bool())
+                .unwrap_or(false),
+            payload,
+        },
+        "miss" => WireEvent::Miss {
+            id: text("id"),
+            reason: text("reason"),
+        },
+        "parked" => WireEvent::Parked { id: text("id") },
+        "late-stored" => WireEvent::LateStored {
+            id: text("id"),
+            slots,
+            payload,
+        },
+        "late-dropped" => WireEvent::LateDropped {
+            id: text("id"),
+            reason: text("reason"),
+        },
+        "done" => WireEvent::Done {
+            hits: value
+                .get("hits")
+                .and_then(|hits| hits.as_array())
+                .map(|hits| {
+                    hits.iter()
+                        .filter_map(|hit| hit.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        },
+        other => WireEvent::Unknown(other.to_string()),
+    })
+}
+
+/// How a sweep stream ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SweepOutcome {
+    /// Hits the server named at `done`.
+    pub hits: Vec<String>,
+    /// Whether the stream carried `done` at all.
+    pub done_seen: bool,
+}
+
+/// Runs one sweep stream, calling `on_event` for every parseable frame in
+/// order. Frames keep arriving after `done` (late outcomes ride the same
+/// stream); the read ends at stream close. A chunk that stalls past
+/// `chunk_timeout` fails the sweep, as does a non-success HTTP answer;
+/// events already delivered stay delivered either way.
+pub async fn sweep<F: FnMut(WireEvent)>(
+    http: &reqwest::Client,
+    config: &ServerConfig,
+    body: &SweepBody,
+    chunk_timeout: Duration,
+    mut on_event: F,
+) -> Result<SweepOutcome> {
+    let mut response = http
+        .post(config.endpoint("/fetch"))
+        .header("Accept", "text/event-stream")
+        .json(&body.request_json(config))
+        .send()
+        .await
+        .context("cannot reach the lyric server")?;
+    if !response.status().is_success() {
+        let status = response.status();
+        let detail = response
+            .json::<serde_json::Value>()
+            .await
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("error")
+                    .and_then(|error| error.get("message"))
+                    .and_then(|message| message.as_str())
+                    .map(str::to_string)
+            })
+            .unwrap_or_default();
+        anyhow::bail!(
+            "lyric server answered {status}{}",
+            if detail.is_empty() {
+                String::new()
+            } else {
+                format!(" ({detail})")
+            }
+        );
+    }
+    let mut outcome = SweepOutcome {
+        hits: Vec::new(),
+        done_seen: false,
+    };
+    let mut buffer = String::new();
+    loop {
+        let chunk = match tokio::time::timeout(chunk_timeout, response.chunk()).await {
+            Ok(Ok(Some(bytes))) => bytes,
+            Ok(Ok(None)) => break,
+            Ok(Err(error)) => {
+                return Err(error).context("lyric server stream broke");
+            }
+            Err(_) => anyhow::bail!("lyric server stream stalled"),
+        };
+        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(at) = buffer.find("\n\n") {
+            let frame: String = buffer.drain(..at + 2).collect();
+            if let Some(event) = parse_frame(&frame) {
+                if let WireEvent::Done { hits } = &event {
+                    outcome.done_seen = true;
+                    outcome.hits = hits.clone();
+                }
+                on_event(event);
+            }
+            // A malformed frame parses to None and is skipped: one bad
+            // frame must never kill ingest for the providers after it.
+        }
+    }
+    // A final frame without its blank-line terminator still counts.
+    if let Some(event) = parse_frame(&buffer) {
+        if let WireEvent::Done { hits } = &event {
+            outcome.done_seen = true;
+            outcome.hits = hits.clone();
+        }
+        on_event(event);
+    }
+    Ok(outcome)
+}
+
+#[cfg_attr(not(feature = "full-tests"), allow(dead_code))]
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_parse_and_bad_ones_skip() {
+        let stored = parse_frame(
+            "event: sweep\ndata: {\"type\":\"stored\",\"id\":\"lrclib\",\"slots\":[\"synced\"],\"payload\":{\"synced\":[]}}\n\n",
+        )
+        .unwrap();
+        assert_eq!(stored.id(), Some("lrclib"));
+        assert!(stored.is_outcome());
+        assert!(parse_frame("data: {not json}\n\n").is_none());
+        assert!(parse_frame("event: sweep\n\n").is_none());
+        let done = parse_frame("data: {\"type\":\"done\",\"hits\":[\"a\"]}\n\n").unwrap();
+        assert_eq!(
+            done,
+            WireEvent::Done {
+                hits: vec!["a".to_string()]
+            }
+        );
+        let late =
+            parse_frame("data: {\"type\":\"late-stored\",\"id\":\"x\",\"payload\":null}\n\n")
+                .unwrap();
+        assert_eq!(
+            late,
+            WireEvent::LateStored {
+                id: "x".to_string(),
+                slots: vec![],
+                payload: None
+            }
+        );
+    }
+
+    #[test]
+    fn queue_merges_preference_then_roster_minus_disabled() {
+        let roster: Vec<RosterProvider> = ["a", "b", "c"]
+            .iter()
+            .map(|id| RosterProvider {
+                id: id.to_string(),
+                ..RosterProvider::default()
+            })
+            .collect();
+        let mut config = ServerConfig::default();
+        assert_eq!(config.merged_queue(&roster), ["a", "b", "c"]);
+        config.providers = vec!["c".to_string(), "gone".to_string()];
+        config.disabled = vec!["b".to_string()];
+        assert_eq!(config.merged_queue(&roster), ["c", "a"]);
+        config.providers = vec!["b".to_string()];
+        assert_eq!(config.merged_queue(&roster), ["a", "c"]);
+    }
+
+    #[test]
+    fn endpoints_proxy_when_asked() {
+        let mut config = ServerConfig {
+            url: "http://127.0.0.1:7787/".to_string(),
+            ..ServerConfig::default()
+        };
+        assert_eq!(config.endpoint("/meta"), "http://127.0.0.1:7787/meta");
+        config.proxy = true;
+        config.proxy_template = "https://proxy.example/{url}".to_string();
+        assert_eq!(
+            config.endpoint("/meta"),
+            "https://proxy.example/http://127.0.0.1:7787/meta"
+        );
+        config.proxy_template = "https://proxy.example/?u=".to_string();
+        assert_eq!(
+            config.endpoint("/meta"),
+            "https://proxy.example/?u=http://127.0.0.1:7787/meta"
+        );
+        config.proxy = false;
+        assert_eq!(config.endpoint("/meta"), "http://127.0.0.1:7787/meta");
+    }
+
+    /// A fake lyric server answering one request with `answers` in turn.
+    #[cfg(feature = "full-tests")]
+    async fn fake_server(answers: Vec<String>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut paths = Vec::new();
+            for answer in answers {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = [0u8; 8192];
+                let len = socket.read(&mut bytes).await.unwrap();
+                assert!(len > 0);
+                paths.push(
+                    String::from_utf8_lossy(&bytes[..len])
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or_default()
+                        .to_string(),
+                );
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            }
+            paths
+        });
+        (format!("http://{address}"), server)
+    }
+
+    #[cfg(feature = "full-tests")]
+    fn json_answer(body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[cfg(feature = "full-tests")]
+    #[tokio::test]
+    async fn a_sweep_streams_past_a_malformed_frame_and_late_hits() {
+        let stream = concat!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            "event: sweep\ndata: {\"type\":\"try\",\"id\":\"lrclib\"}\n\n",
+            "event: sweep\ndata: {broken\n\n",
+            "event: sweep\ndata: {\"type\":\"stored\",\"id\":\"lrclib\",\"slots\":[\"synced\"],\"payload\":{\"synced\":[{\"startTime\":1000,\"text\":\"hi\"}]}}\n\n",
+            "event: sweep\ndata: {\"type\":\"done\",\"hits\":[\"lrclib\"]}\n\n",
+            "event: sweep\ndata: {\"type\":\"parked\",\"id\":\"slow\"}\n\n",
+            "event: sweep\ndata: {\"type\":\"late-stored\",\"id\":\"slow\",\"slots\":[\"karaoke\"],\"payload\":{\"karaoke\":[{\"startTime\":0,\"text\":[{\"word\":\"la\",\"time\":100}]}]}}\n\n",
+        );
+        let (base, server) = fake_server(vec![stream.to_string()]).await;
+        let http = crate::http::plain_builder().no_proxy().build().unwrap();
+        let config = ServerConfig {
+            enabled: true,
+            url: base,
+            ..ServerConfig::default()
+        };
+        let body = SweepBody {
+            uri: "spotify:track:x".to_string(),
+            info: track_info(
+                "spotify:track:x",
+                &Query {
+                    artist: "A".to_string(),
+                    title: "T".to_string(),
+                    album: String::new(),
+                    duration_ms: 1000,
+                },
+            ),
+            queue: vec!["lrclib".to_string(), "slow".to_string()],
+            slot: None,
+            stop_on_hit: true,
+            prefetch: false,
+            budget_ms: BUDGET_MS,
+            park_ms: PARK_MS,
+            sweep_id: "s1".to_string(),
+        };
+        let mut events = Vec::new();
+        let outcome = sweep(&http, &config, &body, Duration::from_secs(5), |event| {
+            events.push(event)
+        })
+        .await
+        .unwrap();
+        assert!(outcome.done_seen);
+        assert_eq!(outcome.hits, ["lrclib"]);
+        assert_eq!(events.len(), 5);
+        assert!(matches!(events[4], WireEvent::LateStored { .. }));
+        assert_eq!(server.await.unwrap(), ["/fetch"]);
+    }
+
+    #[cfg(feature = "full-tests")]
+    #[tokio::test]
+    async fn meta_and_roster_read_the_server_surface() {
+        let (base, server) = fake_server(vec![
+            json_answer(r#"{"serverVersion":"1.0.0","protocolVersion":1,"configHash":"abc"}"#),
+            json_answer(
+                r#"{"providers":[{"id":"lrclib","displayName":"lrclib","desc":"d","transport":["DIRECT"],"config":[]}],"limits":{"perProvider":3}}"#,
+            ),
+        ])
+        .await;
+        let http = crate::http::plain_builder().no_proxy().build().unwrap();
+        let config = ServerConfig {
+            enabled: true,
+            url: base,
+            ..ServerConfig::default()
+        };
+        let meta = fetch_meta(&http, &config).await.unwrap();
+        assert_eq!(meta.server_version, "1.0.0");
+        let roster = fetch_roster(&http, &config).await.unwrap();
+        assert_eq!(roster.len(), 1);
+        assert_eq!(roster[0].transport, ["DIRECT"]);
+        assert_eq!(server.await.unwrap(), ["/meta", "/providers"]);
+    }
+}

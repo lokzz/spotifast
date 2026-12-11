@@ -195,6 +195,11 @@ pub struct FetchedLyrics {
     /// Languages the source advertises a translation for but did not embed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub translation_available: Vec<String>,
+    /// This result came from the data fallback (the local/Spotify/LRCLIB
+    /// chain) rather than the lyric server. The Providers menu reads its
+    /// row as `Fallback (<Source>)`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fallback: bool,
 }
 
 impl FetchedLyrics {
@@ -413,6 +418,7 @@ impl FetchedLyrics {
             instrumental: false,
             translation,
             translation_available,
+            fallback: false,
         };
         result.has_content().then_some(result)
     }

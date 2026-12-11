@@ -676,6 +676,631 @@ pub fn karaoke_below_text(
     (!text.is_empty() && strip_ws(&text) != strip_ws(karaoke_plain)).then_some(text)
 }
 
+// ---- fetch overlay ---------------------------------------------------------
+
+/// How a fetch session's overlay block behaves: a live sweep, a cache hit
+/// replay, or a find-more sweep. Prefetch sessions are live blocks too (the
+/// manager ignores the paint flag, as the reference does).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverlaySessionKind {
+    Live,
+    CacheHit,
+    More,
+}
+
+/// One provider row's state in an overlay block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverlayRowStatus {
+    Searching,
+    Found,
+    Miss,
+}
+
+/// One sweep event as the overlay consumes it. The backend translates
+/// server frames into these, synthesising a `try` before any outcome that
+/// lacks one and a whole one-source session for a fallback fetch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LyricsSweepEvent {
+    SessionStarted {
+        session: u64,
+        kind: OverlaySessionKind,
+        queue_size: usize,
+        reason: String,
+    },
+    Try {
+        session: u64,
+        id: String,
+    },
+    Stage {
+        session: u64,
+        id: String,
+        n: u32,
+        total: u32,
+        name: String,
+    },
+    StoredRow {
+        session: u64,
+        id: String,
+        slots: Vec<LyricsMode>,
+    },
+    MissRow {
+        session: u64,
+        id: String,
+        reason: String,
+    },
+    Parked {
+        session: u64,
+        id: String,
+    },
+    LateRow {
+        session: u64,
+        id: String,
+        slots: Vec<LyricsMode>,
+    },
+    Settled {
+        session: u64,
+        found_ids: Vec<String>,
+    },
+    Displayed {
+        session: u64,
+        id: String,
+    },
+    ReasonChanged {
+        session: u64,
+        reason: String,
+    },
+}
+
+/// The overlay's reveal curve, ported exactly: the first `in_share` rises
+/// in-expo to the handoff, the remainder eases out-expo to full. Deletion
+/// plays it in reverse with its own constants.
+pub fn reveal_progress(elapsed_ms: u64, duration_ms: u64, deletion: bool) -> f32 {
+    if duration_ms == 0 {
+        return 1.0;
+    }
+    let (in_share, handoff, in_strength, out_strength) = if deletion {
+        (0.20f32, 0.80f32, 1.0f32, 1.5f32)
+    } else {
+        (0.20, 0.70, 1.5, 0.75)
+    };
+    let t = (elapsed_ms as f32 / duration_ms as f32).clamp(0.0, 1.0);
+    if t <= 0.0 {
+        return 0.0;
+    }
+    if t >= 1.0 {
+        return 1.0;
+    }
+    let ease_in_expo = |x: f32| {
+        if x <= 0.0 {
+            0.0
+        } else {
+            (2f32).powf(10.0 * x - 10.0).min(1.0)
+        }
+    };
+    let ease_out_expo = |x: f32| {
+        if x <= 0.0 {
+            0.0
+        } else if x >= 1.0 {
+            1.0
+        } else {
+            1.0 - (2f32).powf(-10.0 * x)
+        }
+    };
+    if t < in_share {
+        let x = t / in_share;
+        let blended = (1.0 - in_strength) * x + in_strength * ease_in_expo(x);
+        return handoff * blended.clamp(0.0, 1.0);
+    }
+    let x = (t - in_share) / (1.0 - in_share);
+    let blended = (1.0 - out_strength) * x + out_strength * ease_out_expo(x);
+    handoff + (1.0 - handoff) * blended.clamp(0.0, 1.0)
+}
+
+/// One provider's row in an overlay block.
+#[derive(Clone, Debug)]
+pub struct OverlayRow {
+    pub id: String,
+    pub status: OverlayRowStatus,
+    pub stage_n: u32,
+    pub stage_total: u32,
+    pub stage_name: String,
+    pub slots: Vec<LyricsMode>,
+    /// When the row appeared (its spawn reveal starts here; cached blocks
+    /// stagger this by row).
+    pub born_ms: u64,
+    /// When its removal reveal started, once removal reaches it.
+    pub removing_since_ms: Option<u64>,
+}
+
+/// An overlay block's lifecycle phase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverlayPhase {
+    /// Live sweep running.
+    Fetching,
+    /// Settled; header/footer showing for its hold.
+    Done,
+    /// Miss rows leaving bottom-up.
+    RemoveReds,
+    /// Waiting for the single green/header animation slot.
+    WaitSlot,
+    /// Any-miss pause before the hits leave.
+    PauseBeforeHits,
+    /// Found rows leaving bottom-up.
+    RemoveHits,
+    /// Header held after the last hit.
+    HeaderHold,
+    /// Header lines leaving, one per step.
+    RemoveHeader,
+    /// Cached rows spawning on their stagger.
+    CachedSpawn,
+    /// Cached block held after spawning.
+    CachedWait,
+    /// Cached rows leaving bottom-up.
+    CachedDespawn,
+    /// Cached header held after despawn.
+    CachedHeaderHold,
+    /// Header gone; the block's margin collapses, then it drops.
+    Gone,
+}
+
+/// One fetch session's overlay block: its rows and where it is in the
+/// removal sequence. Blocks append in creation order and survive track
+/// changes; nothing is globally cleared.
+#[derive(Clone, Debug)]
+pub struct OverlayBlock {
+    pub session: u64,
+    pub kind: OverlaySessionKind,
+    pub reason: String,
+    pub reason_history: Vec<String>,
+    pub queue_size: usize,
+    pub rows: Vec<OverlayRow>,
+    pub phase: OverlayPhase,
+    pub phase_at_ms: u64,
+    pub created_ms: u64,
+    pub had_miss: bool,
+    pub displayed_id: Option<String>,
+    /// `[found/total]` counts for the finished footer.
+    pub found_count: usize,
+    pub cancelled: bool,
+    /// Header lines already removed (0, 1 or 2).
+    pub header_removed: usize,
+    /// When the header finished leaving; the block drops one deletion
+    /// curve after this.
+    pub gone_at_ms: Option<u64>,
+    /// Rows still to remove, indices bottom-up, and their cadence.
+    remove_queue: Vec<usize>,
+    remove_every_ms: u64,
+    next_remove_at_ms: u64,
+    /// The green/header animation slot is this block's.
+    anim_slot: bool,
+    /// Earliest moment this block may take the animation slot (a non-first
+    /// live block waits out its extra 250 ms before queueing).
+    anim_ready_at_ms: u64,
+}
+
+impl OverlayBlock {
+    /// Every row in creation order. The view hides rows whose spawn or
+    /// removal reveal has finished, with its own clock.
+    pub fn live_rows(&self) -> impl Iterator<Item = &OverlayRow> {
+        self.rows.iter()
+    }
+
+    /// The reveal duration for this block's kind: cached rows run the same
+    /// curve capped at 300 ms.
+    pub fn animation_ms(&self) -> u64 {
+        match self.kind {
+            OverlaySessionKind::CacheHit => 300,
+            _ => 1500,
+        }
+    }
+
+    fn row_mut(&mut self, id: &str) -> Option<&mut OverlayRow> {
+        self.rows.iter_mut().find(|row| row.id == id)
+    }
+
+    fn ensure_row(&mut self, id: &str, now_ms: u64) {
+        if self.row_mut(id).is_some() {
+            return;
+        }
+        // Cached rows spawn staggered: 500 ms before the first, then one
+        // every 100 ms in arrival order.
+        let born_ms = match self.kind {
+            OverlaySessionKind::CacheHit => self.created_ms + 500 + self.rows.len() as u64 * 100,
+            _ => now_ms,
+        };
+        self.rows.push(OverlayRow {
+            id: id.to_string(),
+            status: OverlayRowStatus::Searching,
+            stage_n: 1,
+            stage_total: 1,
+            stage_name: "search".to_string(),
+            slots: Vec::new(),
+            born_ms,
+            removing_since_ms: None,
+        });
+    }
+
+    fn begin_removals(&mut self, indices: Vec<usize>, every_ms: u64, now_ms: u64) {
+        self.remove_queue = indices;
+        self.remove_every_ms = every_ms;
+        self.next_remove_at_ms = now_ms;
+    }
+
+    fn tick_removals(&mut self, now_ms: u64) -> bool {
+        // True while removals remain scheduled (queue not yet drained).
+        let mut drained = true;
+        while !self.remove_queue.is_empty() && now_ms >= self.next_remove_at_ms {
+            let index = self.remove_queue.remove(0);
+            if let Some(row) = self.rows.get_mut(index) {
+                row.removing_since_ms = Some(self.next_remove_at_ms);
+            }
+            self.next_remove_at_ms += self.remove_every_ms;
+            drained = false;
+        }
+        drained && self.remove_queue.is_empty()
+    }
+}
+
+/// The fetch overlay: one block per session, fed purely by sweep events.
+/// The view reads blocks and clocks; this type owns the lifecycle timings
+/// (holds, staggers, the serialized green/header sequence, TTL).
+#[derive(Clone, Debug, Default)]
+pub struct OverlayManager {
+    pub blocks: Vec<OverlayBlock>,
+    /// Debug setting: freeze the removal sequence until TTL.
+    pub no_remove: bool,
+}
+
+/// A block older than this is dropped outright, whatever phase it reached.
+pub const OVERLAY_TTL_MS: u64 = 5 * 60 * 1000;
+
+impl OverlayManager {
+    /// Applies one sweep event at `now_ms`. Unknown sessions (other than a
+    /// start) are ignored; an outcome arriving before its row synthesises
+    /// the row first, so a block never shows fewer rows than were tried.
+    pub fn apply(&mut self, event: &LyricsSweepEvent, now_ms: u64) {
+        match event {
+            LyricsSweepEvent::SessionStarted {
+                session,
+                kind,
+                queue_size,
+                reason,
+            } => {
+                if self.blocks.iter().any(|block| block.session == *session) {
+                    return;
+                }
+                // A non-first live block waits an extra 250 ms before it
+                // may queue for the animation slot.
+                let anim_ready_at_ms =
+                    if matches!(kind, OverlaySessionKind::Live | OverlaySessionKind::More)
+                        && self.blocks.iter().any(|block| block.created_ms < now_ms)
+                    {
+                        now_ms + 250
+                    } else {
+                        now_ms
+                    };
+                self.blocks.push(OverlayBlock {
+                    session: *session,
+                    kind: *kind,
+                    reason: reason.clone(),
+                    reason_history: vec![reason.clone()],
+                    queue_size: *queue_size,
+                    rows: Vec::new(),
+                    phase: match kind {
+                        OverlaySessionKind::CacheHit => OverlayPhase::CachedSpawn,
+                        _ => OverlayPhase::Fetching,
+                    },
+                    phase_at_ms: now_ms,
+                    created_ms: now_ms,
+                    had_miss: false,
+                    displayed_id: None,
+                    found_count: 0,
+                    cancelled: false,
+                    header_removed: 0,
+                    gone_at_ms: None,
+                    remove_queue: Vec::new(),
+                    remove_every_ms: 0,
+                    next_remove_at_ms: 0,
+                    anim_slot: false,
+                    anim_ready_at_ms,
+                });
+            }
+            LyricsSweepEvent::ReasonChanged { session, reason } => {
+                if let Some(block) = self.block_mut(*session)
+                    && block.reason_history.last() != Some(reason)
+                {
+                    block.reason = reason.clone();
+                    block.reason_history.push(reason.clone());
+                }
+            }
+            LyricsSweepEvent::Displayed { session, id } => {
+                if let Some(block) = self.block_mut(*session) {
+                    block.displayed_id = Some(id.clone());
+                }
+            }
+            LyricsSweepEvent::Settled { session, found_ids } => {
+                if let Some(block) = self.block_mut(*session)
+                    && block.phase == OverlayPhase::Fetching
+                {
+                    for row in &mut block.rows {
+                        if row.status == OverlayRowStatus::Searching {
+                            row.status = if found_ids.contains(&row.id) {
+                                OverlayRowStatus::Found
+                            } else {
+                                OverlayRowStatus::Miss
+                            };
+                        }
+                    }
+                    block.had_miss = block.had_miss
+                        || block
+                            .rows
+                            .iter()
+                            .any(|row| row.status == OverlayRowStatus::Miss);
+                    block.found_count = block
+                        .rows
+                        .iter()
+                        .filter(|row| row.status == OverlayRowStatus::Found)
+                        .count();
+                    block.phase = OverlayPhase::Done;
+                    block.phase_at_ms = now_ms;
+                }
+            }
+            LyricsSweepEvent::Try { session, id } => {
+                if let Some(block) = self.block_mut(*session) {
+                    block.ensure_row(id, now_ms);
+                }
+            }
+            LyricsSweepEvent::Stage {
+                session,
+                id,
+                n,
+                total,
+                name,
+            } => {
+                if let Some(block) = self.block_mut(*session) {
+                    block.ensure_row(id, now_ms);
+                    if let Some(row) = block.row_mut(id) {
+                        row.stage_n = *n;
+                        row.stage_total = *total;
+                        row.stage_name = name.clone();
+                    }
+                }
+            }
+            LyricsSweepEvent::StoredRow { session, id, slots }
+            | LyricsSweepEvent::LateRow { session, id, slots } => {
+                if let Some(block) = self.block_mut(*session) {
+                    block.ensure_row(id, now_ms);
+                    if let Some(row) = block.row_mut(id) {
+                        row.status = OverlayRowStatus::Found;
+                        row.slots = slots.clone();
+                    }
+                }
+            }
+            LyricsSweepEvent::MissRow { session, id, .. } => {
+                if let Some(block) = self.block_mut(*session) {
+                    block.ensure_row(id, now_ms);
+                    if let Some(row) = block.row_mut(id)
+                        && row.status == OverlayRowStatus::Searching
+                    {
+                        row.status = OverlayRowStatus::Miss;
+                        block.had_miss = true;
+                    }
+                }
+            }
+            LyricsSweepEvent::Parked { session, id } => {
+                // No handler in the reference either: the row stays
+                // searching (hourglass) until a late outcome lands.
+                if let Some(block) = self.block_mut(*session) {
+                    block.ensure_row(id, now_ms);
+                }
+            }
+        }
+    }
+
+    fn block_mut(&mut self, session: u64) -> Option<&mut OverlayBlock> {
+        self.blocks
+            .iter_mut()
+            .find(|block| block.session == session)
+    }
+
+    /// Whether any block currently holds the green/header animation slot.
+    fn slot_taken(&self) -> bool {
+        self.blocks.iter().any(|block| block.anim_slot)
+    }
+
+    /// Advances every block's lifecycle to `now_ms`, grants the animation
+    /// slot, and drops finished or expired blocks.
+    pub fn tick(&mut self, now_ms: u64) {
+        // TTL first: anything too old drops outright.
+        self.blocks
+            .retain(|block| now_ms.saturating_sub(block.created_ms) < OVERLAY_TTL_MS);
+        let mut index = 0;
+        while index < self.blocks.len() {
+            let frozen = self.no_remove;
+            let drop_block = {
+                let block = &mut self.blocks[index];
+                tick_block(block, now_ms, frozen)
+            };
+            if drop_block {
+                self.blocks.remove(index);
+            } else {
+                index += 1;
+            }
+        }
+        // Grant the slot to the oldest ready waiter (after this tick's
+        // transitions, so a block reaching the slot starts its hold now).
+        if !self.slot_taken() {
+            let mut oldest: Option<usize> = None;
+            for (index, block) in self.blocks.iter().enumerate() {
+                let waiting = matches!(
+                    block.phase,
+                    OverlayPhase::WaitSlot | OverlayPhase::PauseBeforeHits
+                ) && now_ms >= block.anim_ready_at_ms;
+                if waiting
+                    && oldest.is_none_or(|held| self.blocks[held].created_ms > block.created_ms)
+                {
+                    oldest = Some(index);
+                }
+            }
+            if let Some(index) = oldest {
+                let block = &mut self.blocks[index];
+                block.anim_slot = true;
+                if block.phase == OverlayPhase::WaitSlot {
+                    block.phase = OverlayPhase::PauseBeforeHits;
+                    block.phase_at_ms = now_ms;
+                }
+            }
+        }
+    }
+}
+
+/// One block's lifecycle step; returns true when the block should drop.
+fn tick_block(block: &mut OverlayBlock, now_ms: u64, frozen: bool) -> bool {
+    match block.phase {
+        OverlayPhase::Fetching => false,
+        OverlayPhase::CachedSpawn => {
+            // Spawn exhausted once every row's stagger time has passed
+            // (an empty cache block counts from its creation).
+            let spawn_end = block
+                .rows
+                .iter()
+                .map(|row| row.born_ms)
+                .max()
+                .unwrap_or(block.created_ms + 500);
+            if now_ms >= spawn_end {
+                block.phase = OverlayPhase::CachedWait;
+                block.phase_at_ms = now_ms;
+            }
+            false
+        }
+        OverlayPhase::CachedWait => {
+            if now_ms >= block.phase_at_ms + 3000 {
+                let has_reds = block
+                    .rows
+                    .iter()
+                    .any(|row| row.status == OverlayRowStatus::Miss);
+                let every = if has_reds { 100 } else { 250 };
+                let indices: Vec<usize> = (0..block.rows.len()).rev().collect();
+                block.begin_removals(indices, every, now_ms);
+                block.phase = OverlayPhase::CachedDespawn;
+                block.phase_at_ms = now_ms;
+            }
+            false
+        }
+        OverlayPhase::CachedDespawn => {
+            let drained = block.tick_removals(now_ms) && now_ms >= block.next_remove_at_ms;
+            if drained {
+                block.phase = OverlayPhase::CachedHeaderHold;
+                block.phase_at_ms = now_ms;
+            }
+            false
+        }
+        OverlayPhase::CachedHeaderHold => {
+            if now_ms >= block.phase_at_ms + 750 {
+                block.phase = OverlayPhase::Gone;
+                block.gone_at_ms = Some(now_ms);
+            }
+            false
+        }
+        OverlayPhase::Done => {
+            if frozen {
+                return false;
+            }
+            if now_ms >= block.phase_at_ms + 1250 {
+                let reds: Vec<usize> = block
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| row.status == OverlayRowStatus::Miss)
+                    .map(|(index, _)| index)
+                    .rev()
+                    .collect();
+                block.begin_removals(reds, 150, now_ms);
+                block.phase = OverlayPhase::RemoveReds;
+                block.phase_at_ms = now_ms;
+            }
+            false
+        }
+        OverlayPhase::RemoveReds => {
+            if frozen {
+                return false;
+            }
+            if block.tick_removals(now_ms) && now_ms >= block.next_remove_at_ms {
+                block.phase = OverlayPhase::WaitSlot;
+                block.phase_at_ms = now_ms;
+            }
+            false
+        }
+        OverlayPhase::WaitSlot => false,
+        OverlayPhase::PauseBeforeHits => {
+            if frozen {
+                return false;
+            }
+            let hold = if block.had_miss { 1250 } else { 0 };
+            if now_ms >= block.phase_at_ms + hold {
+                let hits: Vec<usize> = block
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| row.status == OverlayRowStatus::Found)
+                    .map(|(index, _)| index)
+                    .rev()
+                    .collect();
+                block.begin_removals(hits, 200, now_ms);
+                block.phase = OverlayPhase::RemoveHits;
+                block.phase_at_ms = now_ms;
+            }
+            false
+        }
+        OverlayPhase::RemoveHits => {
+            if frozen {
+                return false;
+            }
+            if block.tick_removals(now_ms) && now_ms >= block.next_remove_at_ms {
+                block.phase = OverlayPhase::HeaderHold;
+                block.phase_at_ms = now_ms;
+            }
+            false
+        }
+        OverlayPhase::HeaderHold => {
+            if frozen {
+                return false;
+            }
+            if now_ms >= block.phase_at_ms + 1750 {
+                block.phase = OverlayPhase::RemoveHeader;
+                block.phase_at_ms = now_ms;
+                block.header_removed = 0;
+            }
+            false
+        }
+        OverlayPhase::RemoveHeader => {
+            if frozen {
+                return false;
+            }
+            // Both header lines leave together, 250 ms per step. (The
+            // reference steps the two lines at equal intervals; the
+            // one-shot header behaviour is the view's to draw.)
+            while block.header_removed < 2
+                && now_ms >= block.phase_at_ms + (block.header_removed as u64 + 1) * 250
+            {
+                block.header_removed += 1;
+            }
+            if block.header_removed >= 2 {
+                block.phase = OverlayPhase::Gone;
+                block.gone_at_ms = Some(now_ms);
+                block.anim_slot = false;
+            }
+            false
+        }
+        OverlayPhase::Gone => {
+            let Some(gone_at) = block.gone_at_ms else {
+                return true;
+            };
+            now_ms >= gone_at + block.animation_ms()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1000,5 +1625,204 @@ mod tests {
         );
         assert_eq!(karaoke_below_text(&material, 9999, 1, "two"), None);
         assert_eq!(karaoke_below_text(&material, 9999, 0, "uno"), None);
+    }
+
+    #[test]
+    fn the_reveal_curve_starts_ends_and_holds_its_handoff() {
+        assert_eq!(reveal_progress(0, 1500, false), 0.0);
+        assert_eq!(reveal_progress(1500, 1500, false), 1.0);
+        assert_eq!(reveal_progress(10_000, 1500, false), 1.0);
+        assert_eq!(reveal_progress(5, 0, false), 1.0);
+        // At the in-share boundary (20% of 1500) the curve is at its handoff.
+        assert!((reveal_progress(300, 1500, false) - 0.7).abs() < 0.02);
+        // Monotone across the whole run.
+        let mut previous = 0.0;
+        for step in 0..=30 {
+            let value = reveal_progress(step * 50, 1500, false);
+            assert!(
+                value >= previous - 1e-6,
+                "step {step}: {value} < {previous}"
+            );
+            previous = value;
+        }
+    }
+
+    fn started(session: u64, kind: OverlaySessionKind, queue_size: usize) -> LyricsSweepEvent {
+        LyricsSweepEvent::SessionStarted {
+            session,
+            kind,
+            queue_size,
+            reason: "fetch".to_string(),
+        }
+    }
+
+    #[test]
+    fn a_live_block_runs_its_removal_sequence_on_schedule() {
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(1, OverlaySessionKind::Live, 2), 0);
+        manager.apply(
+            &LyricsSweepEvent::Try {
+                session: 1,
+                id: "a".to_string(),
+            },
+            10,
+        );
+        manager.apply(
+            &LyricsSweepEvent::StoredRow {
+                session: 1,
+                id: "a".to_string(),
+                slots: vec![LyricsMode::Synced],
+            },
+            20,
+        );
+        // An outcome with no try synthesises its row first.
+        manager.apply(
+            &LyricsSweepEvent::MissRow {
+                session: 1,
+                id: "b".to_string(),
+                reason: "no".to_string(),
+            },
+            30,
+        );
+        manager.apply(
+            &LyricsSweepEvent::Settled {
+                session: 1,
+                found_ids: vec!["a".to_string()],
+            },
+            100,
+        );
+        let block = &manager.blocks[0];
+        assert_eq!(block.phase, OverlayPhase::Done);
+        assert_eq!(block.found_count, 1);
+        assert!(block.had_miss);
+        // Done hold is 1250 ms; then the red row leaves first.
+        manager.tick(1349);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::Done);
+        manager.tick(1350);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveReds);
+        // One red row: removal starts at once, drained after its 150 step.
+        manager.tick(1500);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveReds);
+        assert_eq!(manager.blocks[0].rows[1].removing_since_ms, Some(1350));
+        // Slot granted as the reds finish; a miss pauses 1250 ms before
+        // the hits leave.
+        manager.tick(1501);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::PauseBeforeHits);
+        manager.tick(2750);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::PauseBeforeHits);
+        manager.tick(2751);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHits);
+        manager.tick(2752);
+        assert_eq!(manager.blocks[0].rows[0].removing_since_ms, Some(2751));
+        manager.tick(2951);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::HeaderHold);
+        manager.tick(4701);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
+        manager.tick(5201);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
+        // The block drops one deletion curve after the header left.
+        manager.tick(6701);
+        assert!(manager.blocks.is_empty());
+    }
+
+    #[test]
+    fn a_cache_block_spawns_staggered_waits_then_despawns() {
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(7, OverlaySessionKind::CacheHit, 2), 1000);
+        manager.apply(
+            &LyricsSweepEvent::StoredRow {
+                session: 7,
+                id: "a".to_string(),
+                slots: vec![LyricsMode::Synced],
+            },
+            1001,
+        );
+        manager.apply(
+            &LyricsSweepEvent::StoredRow {
+                session: 7,
+                id: "b".to_string(),
+                slots: vec![LyricsMode::Unsynced],
+            },
+            1002,
+        );
+        let rows: Vec<u64> = manager.blocks[0]
+            .rows
+            .iter()
+            .map(|row| row.born_ms)
+            .collect();
+        assert_eq!(rows, [1500, 1600]);
+        manager.tick(1600);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedWait);
+        // 3000 ms on green, then despawn every 250 (no reds), bottom-up.
+        manager.tick(4599);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedWait);
+        manager.tick(4600);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedDespawn);
+        manager.tick(4601);
+        assert_eq!(manager.blocks[0].rows[1].removing_since_ms, Some(4600));
+        manager.tick(4850);
+        assert_eq!(manager.blocks[0].rows[0].removing_since_ms, Some(4850));
+        manager.tick(5100);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedHeaderHold);
+        manager.tick(5850);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
+        manager.tick(6150);
+        assert!(manager.blocks.is_empty());
+    }
+
+    #[test]
+    fn parked_rows_stay_searching_and_misses_only_land_while_searching() {
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(3, OverlaySessionKind::Live, 2), 0);
+        manager.apply(
+            &LyricsSweepEvent::Try {
+                session: 3,
+                id: "a".to_string(),
+            },
+            1,
+        );
+        manager.apply(
+            &LyricsSweepEvent::Parked {
+                session: 3,
+                id: "a".to_string(),
+            },
+            2,
+        );
+        assert_eq!(
+            manager.blocks[0].rows[0].status,
+            OverlayRowStatus::Searching
+        );
+        manager.apply(
+            &LyricsSweepEvent::LateRow {
+                session: 3,
+                id: "a".to_string(),
+                slots: vec![],
+            },
+            3,
+        );
+        manager.apply(
+            &LyricsSweepEvent::MissRow {
+                session: 3,
+                id: "a".to_string(),
+                reason: "late".to_string(),
+            },
+            4,
+        );
+        assert_eq!(manager.blocks[0].rows[0].status, OverlayRowStatus::Found);
+        assert!(!manager.blocks[0].had_miss);
+        // A frozen (no-remove) block holds its settled state until TTL.
+        manager.no_remove = true;
+        manager.apply(
+            &LyricsSweepEvent::Settled {
+                session: 3,
+                found_ids: vec!["a".to_string()],
+            },
+            10,
+        );
+        manager.tick(100_000);
+        assert_eq!(manager.blocks.len(), 1);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::Done);
+        manager.tick(OVERLAY_TTL_MS + 1);
+        assert!(manager.blocks.is_empty());
     }
 }
