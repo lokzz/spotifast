@@ -5957,6 +5957,11 @@ impl App {
         // reference's enforceDebugToggles rule).
         self.lyrics_overlay.no_remove =
             self.settings.lyrics_overlay_no_remove && self.settings.lyrics_debug_button;
+        // The overlay's lifecycle (removal sequence, TTL) advances here,
+        // once per app tick; event application alone never moves a block
+        // past its settled hold.
+        let overlay_now_ms = self.lyrics_now_ms();
+        self.lyrics_overlay.tick(overlay_now_ms);
         if let Some(at) = self.lyrics_retry_at {
             ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
         }
@@ -18906,6 +18911,50 @@ mod tests {
         assert_eq!(empty.late_adoption(&synced), LateAdoption::Adopt);
         app.backend.shutdown();
         empty.backend.shutdown();
+    }
+
+    /// The app tick advances overlay lifecycles: a settled block whose
+    /// hold has expired moves into its removal sequence without any
+    /// further sweep event arriving.
+    #[test]
+    fn the_app_tick_advances_overlay_blocks_past_their_hold() {
+        use crate::lyrics_view::{LyricsSweepEvent, OverlayPhase, OverlaySessionKind};
+        let mut app = test_app("lyrics-overlay-tick");
+        let ctx = egui::Context::default();
+        app.lyrics_overlay_base = Instant::now() - Duration::from_secs(30);
+        let now_ms = app.lyrics_now_ms();
+        app.lyrics_overlay.apply(
+            &LyricsSweepEvent::SessionStarted {
+                session: 3,
+                kind: OverlaySessionKind::Live,
+                queue_size: 1,
+                reason: "fetch".to_string(),
+                title: "Song".to_string(),
+                artist: "Artist".to_string(),
+            },
+            now_ms,
+        );
+        app.lyrics_overlay.apply(
+            &LyricsSweepEvent::MissRow {
+                session: 3,
+                id: "lrclib".to_string(),
+                reason: "no".to_string(),
+            },
+            now_ms,
+        );
+        app.lyrics_overlay.apply(
+            &LyricsSweepEvent::Settled {
+                session: 3,
+                found_ids: vec![],
+            },
+            now_ms,
+        );
+        assert_eq!(app.lyrics_overlay.blocks[0].phase, OverlayPhase::Done);
+        // Backdate the hold, then tick: the block must move on.
+        app.lyrics_overlay.blocks[0].phase_at_ms = now_ms.saturating_sub(5000);
+        app.tick(&ctx);
+        assert_eq!(app.lyrics_overlay.blocks[0].phase, OverlayPhase::RemoveReds);
+        app.backend.shutdown();
     }
 
     /// A painting request joins the live prefetch session for its uri
