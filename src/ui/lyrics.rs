@@ -2458,7 +2458,20 @@ fn paint_row(
     }
 }
 
-/// Draws the pause dots centred on `centre` at `x`, each lit by progress.
+/// The pause dots' fixed layout width: three font-size boxes with a
+/// quarter-font gap each, as the reference's indicator lays out (the
+/// lit/unlit scaling is paint-only and never moves a centre).
+fn pause_dots_width(font_size: f32) -> f32 {
+    font_size * 3.5
+}
+
+/// A pause dot's centre within its block, independent of lit state.
+fn pause_dot_centre_x(block_x: f32, index: usize, font_size: f32) -> f32 {
+    block_x + font_size / 2.0 + index as f32 * (font_size + font_size / 4.0)
+}
+
+/// Draws the pause dots centred on `centre_y` across the block starting
+/// at `x`, each lit by progress.
 fn paint_pause_dots(
     painter: &egui::Painter,
     x: f32,
@@ -2467,13 +2480,12 @@ fn paint_pause_dots(
     progress: f32,
     color: Color32,
 ) {
-    let spacing = font_size / 4.0;
     let diameter = font_size;
     for (index, threshold) in [0.05f32, 0.33, 0.66].into_iter().enumerate() {
         let lit = progress >= threshold;
         let scale = if lit { 0.7 } else { 0.5 };
         let r = diameter * scale / 2.0;
-        let cx = x + r + (index as f32) * (diameter + spacing);
+        let cx = pause_dot_centre_x(x, index, font_size);
         let cy = centre_y;
         let alpha = if lit { 1.0 } else { 0.5 };
         painter.circle_filled(
@@ -2813,11 +2825,9 @@ fn centred_stack(
         }
         if item.pause {
             let progress = pause_progress(rows, index, position);
-            let x = match alignment {
-                Align::Min => content.left(),
-                Align::Center => content.center().x - font_size * 1.2,
-                Align::Max => content.right() - font_size * 2.4,
-            };
+            // Anchored to the line's own alignment geometry, over the
+            // dots' true fixed width — not an approximate right offset.
+            let x = aligned_x(content, pause_dots_width(font_size), alignment);
             paint_pause_dots(
                 &painter,
                 x,
@@ -3071,11 +3081,7 @@ fn scrolling_list(
                 let hovered = response.hovered();
                 if row.pause() {
                     let progress = pause_progress(rows, index, position);
-                    let x = match alignment {
-                        Align::Min => content.left(),
-                        Align::Center => content.center().x - font_size * 1.2,
-                        Align::Max => content.right() - font_size * 2.4,
-                    };
+                    let x = aligned_x(content, pause_dots_width(font_size), alignment);
                     paint_pause_dots(
                         &painter,
                         x,
@@ -3734,6 +3740,25 @@ mod tests {
         assert_eq!(content_margin(1100.0), 150.0);
         assert_eq!(content_margin(1400.0), 200.0);
         assert!(content_margin(120.0) < 60.0);
+    }
+
+    /// Pause dots anchor to the lyric line's own alignment geometry over
+    /// their true fixed width, with centres that never move as dots light.
+    #[test]
+    fn pause_dots_anchor_to_the_line_geometry() {
+        use super::{aligned_x, pause_dot_centre_x, pause_dots_width};
+        let content = egui::Rect::from_min_max(egui::pos2(100.0, 0.0), egui::pos2(900.0, 600.0));
+        let font = 32.0;
+        // Right-aligned: the block's right edge is the content's right edge.
+        let right_x = aligned_x(content, pause_dots_width(font), egui::Align::Max);
+        assert_eq!(right_x + pause_dots_width(font), content.right());
+        // Centred: the block is centred on the content centre.
+        let centre_x = aligned_x(content, pause_dots_width(font), egui::Align::Center);
+        assert_eq!(centre_x + pause_dots_width(font) / 2.0, content.center().x);
+        // Centres are fixed by index alone (lit state only paints bigger).
+        let centres: Vec<f32> = (0..3).map(|i| pause_dot_centre_x(0.0, i, font)).collect();
+        assert_eq!(centres, [16.0, 56.0, 96.0]);
+        assert_eq!(centres[2] + font / 2.0, pause_dots_width(font));
     }
 
     /// The timer slots sit half again as far past the content edge as the
