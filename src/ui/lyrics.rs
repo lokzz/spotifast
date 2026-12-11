@@ -860,13 +860,16 @@ fn step_delta(minus: bool, plus: bool, by: f32) -> f32 {
 }
 
 /// A text field row for a menu, buffered in egui memory under `id` and
-/// reported when focus leaves it (Enter or clicking away).
+/// reported when focus leaves it (Enter or clicking away). The field
+/// takes `desired_width` (callers pass the room they have, less any
+/// button sharing the row).
 fn menu_text_field(
     ui: &mut egui::Ui,
     id: &str,
     label: &str,
     current: &str,
     hint: &str,
+    desired_width: f32,
 ) -> Option<String> {
     ui.label(label);
     let field_id = ui.make_persistent_id(("lyrics-menu-field", id));
@@ -878,7 +881,7 @@ fn menu_text_field(
         egui::TextEdit::singleline(&mut value)
             .id(field_id)
             .hint_text(hint)
-            .desired_width(210.0),
+            .desired_width(desired_width.max(120.0)),
     );
     let lost = response.lost_focus();
     ui.ctx()
@@ -1979,19 +1982,34 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
 
     let ctx = ui.ctx().clone();
     let viewport = ctx.viewport_rect();
-    // Dimmed backdrop behind the panel.
-    ui.painter()
-        .rect_filled(viewport, 0.0, Color32::from_black_alpha(165));
+    // A real modal: its backdrop dims the whole app (overlay blocks and
+    // every button included, exactly as the Ctrl+K palette dims), the
+    // panel sits topmost, and a click on the backdrop (or Esc) closes it.
     let panel_width = 620.0f32.min((viewport.width() - 48.0).max(280.0));
-    let panel_max_height = (viewport.height() - 96.0).max(200.0);
-    egui::Area::new(id)
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .show(&ctx, |ui| {
+    let panel_max_height = (viewport.height() - 48.0).max(240.0);
+    let modal_area =
+        egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0));
+    let modal = egui::Modal::new(id)
+        .area(modal_area)
+        .backdrop_color(Color32::from_black_alpha(if palette.dark {
+            190
+        } else {
+            150
+        }))
+        .frame(
             egui::Frame::new()
                 .fill(palette.panel)
+                .stroke(egui::Stroke::new(1.0, palette.outline))
                 .corner_radius(10.0)
                 .inner_margin(egui::Margin::same(20))
-                .show(ui, |ui| {
+                .shadow(egui::epaint::Shadow {
+                    offset: [0, 10],
+                    blur: 40,
+                    spread: 0,
+                    color: palette.shadow,
+                }),
+        )
+        .show(&ctx, |ui| {
                     ui.set_width(panel_width);
                     ui.horizontal(|ui| {
                         theme::text(
@@ -2378,6 +2396,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                             &item.label,
                                             &current,
                                             &item.hint.clone().unwrap_or_default(),
+                                            ui.available_width(),
                                         ) {
                                             edited.push((
                                                 provider.id.clone(),
@@ -2431,12 +2450,14 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                 palette.text,
                             );
                             ui.horizontal(|ui| {
+                                let field_width = (ui.available_width() - 76.0).max(210.0);
                                 if let Some(value) = menu_text_field(
                                     ui,
                                     "server-url",
                                     "",
                                     &server_url,
                                     crate::settings::DEFAULT_LYRICS_SERVER_URL,
+                                    field_width,
                                 ) {
                                     new_url = Some(value);
                                 }
@@ -2485,12 +2506,14 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                 palette.text,
                             );
                             ui.horizontal(|ui| {
+                                let field_width = (ui.available_width() - 88.0).max(210.0);
                                 if let Some(value) = menu_text_field(
                                     ui,
                                     "server-proxy-template",
                                     "",
                                     &proxy_template,
                                     "CORS Proxy Template",
+                                    field_width,
                                 ) {
                                     new_template = Some(value);
                                 }
@@ -2513,12 +2536,14 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                 palette.text,
                             );
                             ui.horizontal(|ui| {
+                                let field_width = (ui.available_width() - 88.0).max(210.0);
                                 if let Some(value) = menu_text_field(
                                     ui,
                                     "server-flaresolverr",
                                     "",
                                     &flare_url,
                                     "FlareSolverr URL",
+                                    field_width,
                                 ) {
                                     new_flare = Some(value);
                                 }
@@ -2548,8 +2573,10 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                 },
                             );
                         });
-                });
         });
+    if modal.should_close() {
+        close = true;
+    }
     ctx.data_mut(|data| data.insert_temp(id, open && !close));
     if let Some(delay) = new_delay {
         app.actions.push(Action::SetLyricsGlobalDelayMs(delay));
