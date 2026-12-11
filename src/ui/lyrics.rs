@@ -886,11 +886,137 @@ fn menu_text_field(
     lost.then_some(value)
 }
 
+// ---- popups: titled narrow panels -------------------------------------------
+
+/// A titled narrow panel, the reference popups' shape: a heading, then
+/// label-left/control-right rows at a fixed width.
+fn titled_panel(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    title: &str,
+    width: f32,
+    rows: impl FnOnce(&mut egui::Ui),
+) {
+    egui::Frame::new()
+        .fill(palette.panel)
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(width);
+            theme::text(ui, title, theme::semibold(14.0), palette.text);
+            ui.add_space(8.0);
+            rows(ui);
+        });
+}
+
+/// One panel row: the label at the left, the control right-aligned.
+fn panel_row(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: crate::i18n::Locale,
+    label: &str,
+    control: impl FnOnce(&mut egui::Ui),
+) {
+    let _ = locale;
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(148.0, 22.0), egui::Sense::hover());
+        ui.painter().text(
+            rect.left_center(),
+            egui::Align2::LEFT_CENTER,
+            label,
+            theme::semibold(13.0),
+            palette.text,
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), control);
+    });
+    ui.add_space(6.0);
+}
+
+/// A spinner stepper without a label cell: minus, readout, plus.
+fn panel_stepper(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    readout: &str,
+    minus_tip: &str,
+    plus_tip: &str,
+) -> (bool, bool) {
+    let mut minus = false;
+    let mut plus = false;
+    // Panel rows lay their control out right-to-left, so the plus button
+    // is added first to land on the right: read as minus, value, plus.
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        plus = theme::icon_button(
+            ui,
+            Icon::Plus,
+            14.0,
+            palette.secondary,
+            palette.text,
+            plus_tip,
+        )
+        .clicked();
+        ui.allocate_ui_with_layout(
+            egui::vec2(52.0, 18.0),
+            Layout::centered_and_justified(egui::Direction::LeftToRight),
+            |ui| {
+                theme::text(ui, readout, theme::regular(13.0), palette.secondary);
+            },
+        );
+        minus = theme::icon_button(
+            ui,
+            Icon::Minus,
+            14.0,
+            palette.secondary,
+            palette.text,
+            minus_tip,
+        )
+        .clicked();
+    });
+    (minus, plus)
+}
+
+/// A dropdown row control: a button naming the current choice, opening a
+/// menu of options. Returns the chosen value, if any.
+fn panel_dropdown(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    current_label: &str,
+    options: &[(String, String)],
+    selected_value: &str,
+) -> Option<String> {
+    let response = theme::soft_button(ui, palette, None, &format!("{current_label} ▾"), false);
+    let mut picked = None;
+    fastframe_ui::Menu::new()
+        .id(ui.make_persistent_id(("lyrics-dropdown", current_label.to_string())))
+        .close_on_click_outside(true)
+        .show(&response, |menu| {
+            let ui = menu.ui();
+            for (label, value) in options {
+                if ui
+                    .selectable_label(selected_value == value.as_str(), label.as_str())
+                    .clicked()
+                {
+                    picked = Some(value.clone());
+                }
+            }
+        });
+    picked
+}
+
+/// One labelled toggle as a panel row's right-aligned check.
+fn panel_toggle(ui: &mut egui::Ui, checked: bool, out: &mut Option<bool>) {
+    let mut value = checked;
+    if ui.checkbox(&mut value, "").changed() {
+        *out = Some(value);
+    }
+}
+
 // ---- Providers menu ---------------------------------------------------------
 
-/// The Providers menu: swap between the track's stored results, with the
-/// displayed one first and marked, each row's K/S/U support, weaker-slot
-/// footers, and Find one more / Find all.
+/// The Providers panel: a titled narrow panel whose dropdown picks the
+/// displayed result, a Karaoke/Synced/Unsynced support grid under it,
+/// weaker-slot counts, and outlined Find one more / Find all buttons.
+#[allow(clippy::too_many_lines)]
 fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let locale = app.locale;
     let response = cluster_icon_button(ui, palette, Icon::ListMusic, &gettext(locale, "Providers"));
@@ -918,92 +1044,197 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
         .close_on_click_outside(true)
         .show(&response, |menu| {
             let ui = menu.ui();
-            widgets::settings_popup(ui, |ui| {
-                if !searching_rows.is_empty() {
-                    for id in &searching_rows {
-                        ui.label(format!(
-                            "{} {}",
-                            gettext(locale, "Looking in"),
-                            provider_display_name(app, id)
-                        ));
-                        ui.label("");
-                    }
-                    return;
-                }
-                let results = &app.lyrics_track.results;
-                // Displayed first, then the rest holding the shown slot.
-                let mut ordered: Vec<&FetchedLyrics> = Vec::new();
-                if let Some(found) = results
-                    .iter()
-                    .find(|r| r.source_id == displayed_id && displayed_id.is_some())
-                {
-                    ordered.push(found);
-                }
-                for result in results {
-                    let listed = ordered.iter().any(|held| std::ptr::eq(*held, result));
-                    let holds = match mode {
-                        Some(mode) => result.fills(mode),
-                        None => result.has_content(),
-                    };
-                    if !listed && holds {
-                        ordered.push(result);
-                    }
-                }
-                if ordered.is_empty() {
-                    theme::text(
-                        ui,
-                        gettext(locale, "No lyrics stored for this track yet"),
-                        theme::regular(13.0),
-                        palette.secondary,
-                    );
-                    ui.label("");
-                }
-                for result in &ordered {
-                    let id = result.source_id.clone().unwrap_or_default();
-                    let is_current = displayed_id.is_some() && result.source_id == displayed_id;
-                    let label = provider_row_label(result, is_current);
-                    if ui.selectable_label(is_current, label.as_str()).clicked() {
-                        picked = Some(id);
-                    }
-                    support_cells(ui, palette, result);
-                }
-                // Weaker-slot footers: stored results not listed that hold
-                // a weaker slot than the shown mode.
-                if let Some(shown_mode) = mode {
-                    for result in results {
-                        if ordered.iter().any(|held| std::ptr::eq(*held, result)) {
-                            continue;
-                        }
-                        if let Some(weaker) = weaker_slot(result, shown_mode) {
+            titled_panel(
+                ui,
+                palette,
+                &gettext(locale, "Lyrics providers"),
+                240.0,
+                |ui| {
+                    if !searching_rows.is_empty() {
+                        for id in &searching_rows {
                             theme::text(
                                 ui,
                                 format!(
-                                    "[{}] {}",
-                                    weaker_letter(weaker),
-                                    provider_row_label(result, false)
+                                    "{} {}",
+                                    gettext(locale, "Looking in"),
+                                    provider_display_name(app, id)
                                 ),
                                 theme::regular(13.0),
-                                palette.dim,
+                                palette.secondary,
                             );
-                            ui.label("");
+                        }
+                        return;
+                    }
+                    let results = &app.lyrics_track.results;
+                    let mut ordered: Vec<&FetchedLyrics> = Vec::new();
+                    if let Some(found) = results
+                        .iter()
+                        .find(|r| r.source_id == displayed_id && displayed_id.is_some())
+                    {
+                        ordered.push(found);
+                    }
+                    for result in results {
+                        let listed = ordered.iter().any(|held| std::ptr::eq(*held, result));
+                        let holds = match mode {
+                            Some(mode) => result.fills(mode),
+                            None => result.has_content(),
+                        };
+                        if !listed && holds {
+                            ordered.push(result);
                         }
                     }
-                }
-                if ui
-                    .selectable_label(false, gettext(locale, "Find one more"))
-                    .clicked()
-                {
-                    find_one = true;
-                }
-                ui.label("");
-                if ui
-                    .selectable_label(false, gettext(locale, "Find all"))
-                    .clicked()
-                {
-                    find_all = true;
-                }
-                ui.label("");
-            });
+                    if ordered.is_empty() {
+                        theme::text(
+                            ui,
+                            gettext(locale, "No lyrics stored for this track yet"),
+                            theme::regular(13.0),
+                            palette.secondary,
+                        );
+                    } else {
+                        // The dropdown picks the displayed result.
+                        let current = ordered[0];
+                        let current_label = provider_row_label(current, true);
+                        let options: Vec<(String, String)> = ordered
+                            .iter()
+                            .map(|result| {
+                                (
+                                    provider_row_label(result, false),
+                                    result.source_id.clone().unwrap_or_default(),
+                                )
+                            })
+                            .collect();
+                        let selected_value = current.source_id.clone().unwrap_or_default();
+                        if let Some(id) =
+                            panel_dropdown(ui, palette, &current_label, &options, &selected_value)
+                        {
+                            picked = Some(id);
+                        }
+                        ui.add_space(8.0);
+                        // Support grid: one row per result, K/S/U columns.
+                        ui.horizontal(|ui| {
+                            let (rect, _) = ui
+                                .allocate_exact_size(egui::vec2(104.0, 18.0), egui::Sense::hover());
+                            let _ = rect;
+                            for heading in [
+                                gettext(locale, "Karaoke"),
+                                gettext(locale, "Synced"),
+                                gettext(locale, "Unsynced"),
+                            ] {
+                                let (cell, _) = ui.allocate_exact_size(
+                                    egui::vec2(44.0, 18.0),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter().text(
+                                    cell.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    heading,
+                                    theme::semibold(12.0),
+                                    palette.secondary,
+                                );
+                            }
+                        });
+                        for result in &ordered {
+                            let is_current =
+                                displayed_id.is_some() && result.source_id == displayed_id;
+                            ui.horizontal(|ui| {
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(104.0, 18.0),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter().text(
+                                    rect.left_center(),
+                                    egui::Align2::LEFT_CENTER,
+                                    provider_row_label(result, is_current),
+                                    theme::regular(13.0),
+                                    palette.text,
+                                );
+                                for slot in LyricsMode::ALL {
+                                    let (cell, _) = ui.allocate_exact_size(
+                                        egui::vec2(44.0, 18.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    let (glyph, color) = if result.fills(slot) {
+                                        ("\u{2713}", Color32::from_rgb(0x4c, 0xaf, 0x50))
+                                    } else {
+                                        ("\u{2013}", palette.dim)
+                                    };
+                                    ui.painter().text(
+                                        cell.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        glyph,
+                                        theme::regular(13.0),
+                                        color,
+                                    );
+                                }
+                            });
+                        }
+                    }
+                    // Weaker-slot footers: counts of unlisted results holding
+                    // a strictly weaker slot than the shown mode.
+                    if let Some(shown_mode) = mode {
+                        for weaker in LyricsMode::ALL {
+                            let strength = |m: LyricsMode| match m {
+                                LyricsMode::Karaoke => 3,
+                                LyricsMode::Synced => 2,
+                                LyricsMode::Unsynced => 1,
+                            };
+                            if strength(weaker) >= strength(shown_mode) {
+                                continue;
+                            }
+                            let count = results
+                                .iter()
+                                .filter(|result| {
+                                    !ordered.iter().any(|held| std::ptr::eq(*held, *result))
+                                        && result.fills(weaker)
+                                })
+                                .count();
+                            if count > 0 {
+                                ui.add_space(4.0);
+                                theme::text(
+                                    ui,
+                                    format!(
+                                        "[{}] {} {}",
+                                        weaker_letter(weaker),
+                                        count,
+                                        if count == 1 {
+                                            gettext(locale, "provider")
+                                        } else {
+                                            gettext(locale, "providers")
+                                        }
+                                    ),
+                                    theme::regular(12.0),
+                                    palette.dim,
+                                );
+                            }
+                        }
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(egui::RichText::new(gettext(
+                                    locale,
+                                    "Find one more",
+                                )))
+                                .fill(palette.surface),
+                            )
+                            .clicked()
+                        {
+                            find_one = true;
+                        }
+                        ui.add_space(8.0);
+                        if ui
+                            .add(
+                                egui::Button::new(egui::RichText::new(gettext(locale, "Find all")))
+                                    .fill(palette.surface),
+                            )
+                            .clicked()
+                        {
+                            find_all = true;
+                        }
+                    });
+                },
+            );
         });
     if let Some(id) = picked {
         app.actions.push(Action::SelectLyricsResult(id));
@@ -1049,50 +1280,11 @@ fn weaker_letter(mode: LyricsMode) -> &'static str {
     }
 }
 
-/// The strongest slot `result` fills that is weaker than `shown`, if any.
-fn weaker_slot(result: &FetchedLyrics, shown: LyricsMode) -> Option<LyricsMode> {
-    let strength = |mode: LyricsMode| match mode {
-        LyricsMode::Karaoke => 3,
-        LyricsMode::Synced => 2,
-        LyricsMode::Unsynced => 1,
-    };
-    LyricsMode::ALL
-        .into_iter()
-        .filter(|mode| strength(*mode) < strength(shown) && result.fills(*mode))
-        .max_by_key(|mode| strength(*mode))
-}
+// ---- Conversions menu -------------------------------------------------------
 
-/// One provider row's K/S/U support cells: a green check where it has the
-/// slot, a red cross where the slot is its to have but empty is not
-/// knowable from a stored result alone, so an unfilled slot reads as a
-/// dim dash. (Stored results only ever prove the ✓ cells.)
-fn support_cells(ui: &mut egui::Ui, palette: &theme::Palette, result: &FetchedLyrics) {
-    let mut job = egui::text::LayoutJob::default();
-    for mode in LyricsMode::ALL {
-        let (glyph, color) = if result.fills(mode) {
-            ("\u{2713}", Color32::from_rgb(0x4c, 0xaf, 0x50))
-        } else {
-            ("\u{2013}", palette.dim)
-        };
-        job.append(
-            &format!("{} ", glyph),
-            0.0,
-            egui::TextFormat {
-                font_id: theme::regular(13.0),
-                color,
-                ..Default::default()
-            },
-        );
-    }
-    let _ = palette;
-    ui.add(egui::Label::new(job).selectable(false));
-}
-
-// ---- Translation menu -------------------------------------------------------
-
-/// The translation (conversions) menu: provider, display mode, language
-/// override, display-mode conversion, the convert toggle, and the two
-/// detect thresholds.
+/// The Conversions panel: provider, display placement, language override,
+/// display mode and the convert toggle as label-left/dropdown-right rows,
+/// with the detection thresholds below.
 fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let locale = app.locale;
     let response = cluster_icon_button(ui, palette, Icon::Globe, &gettext(locale, "Translation"));
@@ -1137,107 +1329,153 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
         .close_on_click_outside(true)
         .show(&response, |menu| {
             let ui = menu.ui();
-            widgets::settings_popup(ui, |ui| {
-                theme::text(
-                    ui,
-                    gettext(locale, "Translation provider"),
-                    theme::semibold(13.0),
-                    palette.text,
-                );
-                ui.label("");
-                let mut option = |ui: &mut egui::Ui, label: &str, value: &str| {
-                    if ui.selectable_label(source == value, label).clicked() {
-                        new_source = Some(value.to_string());
-                    }
-                    ui.label("");
-                };
-                option(ui, &gettext(locale, "None"), "none");
+            titled_panel(ui, palette, &gettext(locale, "Conversions"), 280.0, |ui| {
+                // Translation provider.
+                let mut provider_options: Vec<(String, String)> =
+                    vec![(gettext(locale, "None").to_string(), "none".to_string())];
                 if let Some(result) = &result {
                     if result.translation.is_some() {
-                        option(ui, "Chinese (Netease)", "neteaseTranslation");
+                        provider_options.push((
+                            "Chinese (Netease)".to_string(),
+                            "neteaseTranslation".to_string(),
+                        ));
                     }
                     for language in &result.translation_available {
-                        let label = musixmatch_language_label(language);
-                        option(ui, &label, &format!("musixmatchTranslation:{language}"));
+                        provider_options.push((
+                            musixmatch_language_label(language),
+                            format!("musixmatchTranslation:{language}"),
+                        ));
                     }
                 }
-                theme::text(
+                let current_label = provider_options
+                    .iter()
+                    .find(|(_, value)| value == &source)
+                    .map(|(label, _)| label.clone())
+                    .unwrap_or_else(|| gettext(locale, "None").to_string());
+                panel_row(
                     ui,
-                    gettext(locale, "Display"),
-                    theme::semibold(13.0),
-                    palette.text,
-                );
-                ui.label("");
-                if ui
-                    .selectable_label(
-                        display == crate::settings::LyricsTranslationDisplay::Replace,
-                        gettext(locale, "Replace"),
-                    )
-                    .clicked()
-                {
-                    new_display = Some(crate::settings::LyricsTranslationDisplay::Replace);
-                }
-                ui.label("");
-                if ui
-                    .selectable_label(
-                        display == crate::settings::LyricsTranslationDisplay::Below,
-                        gettext(locale, "Below"),
-                    )
-                    .clicked()
-                {
-                    new_display = Some(crate::settings::LyricsTranslationDisplay::Below);
-                }
-                ui.label("");
-                theme::text(
-                    ui,
-                    gettext(locale, "Language"),
-                    theme::semibold(13.0),
-                    palette.text,
-                );
-                ui.label("");
-                for (label, value) in [
-                    (gettext(locale, "Auto"), "off"),
-                    ("zh-hans".into(), "zh-hans"),
-                    ("zh-hant".into(), "zh-hant"),
-                    ("ja".into(), "ja"),
-                    ("ko".into(), "ko"),
-                ] {
-                    if ui
-                        .selectable_label(override_code == value, label.as_ref())
-                        .clicked()
-                    {
-                        new_override = Some(value.to_string());
-                    }
-                    ui.label("");
-                }
-                if let Some((family, options, current)) = &family_modes {
-                    let label = match *family {
-                        "japanese" => gettext(locale, "Japanese"),
-                        "korean" => gettext(locale, "Korean"),
-                        _ => gettext(locale, "Chinese"),
-                    };
-                    theme::text(ui, label, theme::semibold(13.0), palette.text);
-                    ui.label("");
-                    for option_name in options {
-                        if ui
-                            .selectable_label(*current == *option_name, *option_name)
-                            .clicked()
+                    palette,
+                    locale,
+                    &gettext(locale, "Translation Provider"),
+                    |ui| {
+                        if let Some(value) =
+                            panel_dropdown(ui, palette, &current_label, &provider_options, &source)
                         {
-                            new_mode = Some(option_name.to_string());
+                            new_source = Some(value);
                         }
-                        ui.label("");
-                    }
-                }
-                theme::text(
-                    ui,
-                    gettext(locale, "Convert"),
-                    theme::semibold(13.0),
-                    palette.text,
+                    },
                 );
-                let mut on = convert_on;
-                if ui.checkbox(&mut on, "").changed() {
-                    new_convert = Some(on);
+                // Translation display.
+                let display_options: Vec<(String, String)> = vec![
+                    (
+                        gettext(locale, "Replace").to_string(),
+                        "replace".to_string(),
+                    ),
+                    (
+                        gettext(locale, "Below original").to_string(),
+                        "below".to_string(),
+                    ),
+                ];
+                let display_value = match display {
+                    crate::settings::LyricsTranslationDisplay::Replace => "replace",
+                    crate::settings::LyricsTranslationDisplay::Below => "below",
+                };
+                let display_label = display_options
+                    .iter()
+                    .find(|(_, value)| value == display_value)
+                    .map(|(label, _)| label.clone())
+                    .unwrap_or_default();
+                panel_row(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Translation Display"),
+                    |ui| {
+                        if let Some(value) = panel_dropdown(
+                            ui,
+                            palette,
+                            &display_label,
+                            &display_options,
+                            display_value,
+                        ) {
+                            new_display = Some(if value == "below" {
+                                crate::settings::LyricsTranslationDisplay::Below
+                            } else {
+                                crate::settings::LyricsTranslationDisplay::Replace
+                            });
+                        }
+                    },
+                );
+                // Language override.
+                let override_options: Vec<(String, String)> = vec![
+                    (gettext(locale, "Off").to_string(), "off".to_string()),
+                    (
+                        gettext(locale, "Chinese (Simplified)").to_string(),
+                        "zh-hans".to_string(),
+                    ),
+                    (
+                        gettext(locale, "Chinese (Traditional)").to_string(),
+                        "zh-hant".to_string(),
+                    ),
+                    (gettext(locale, "Japanese").to_string(), "ja".to_string()),
+                    (gettext(locale, "Korean").to_string(), "ko".to_string()),
+                ];
+                let override_label = override_options
+                    .iter()
+                    .find(|(_, value)| value == &override_code)
+                    .map(|(label, _)| label.clone())
+                    .unwrap_or_else(|| gettext(locale, "Off").to_string());
+                panel_row(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Language Override"),
+                    |ui| {
+                        if let Some(value) = panel_dropdown(
+                            ui,
+                            palette,
+                            &override_label,
+                            &override_options,
+                            &override_code,
+                        ) {
+                            new_override = Some(value);
+                        }
+                    },
+                );
+                // Display mode for the detected/overridden family.
+                if let Some((_, options, current)) = &family_modes {
+                    let mode_options: Vec<(String, String)> = options
+                        .iter()
+                        .map(|option| {
+                            let mut label = option.to_string();
+                            if let Some(first) = label.get_mut(0..1) {
+                                first.make_ascii_uppercase();
+                            }
+                            (label, option.to_string())
+                        })
+                        .collect();
+                    let current_label = mode_options
+                        .iter()
+                        .find(|(_, value)| value == current)
+                        .map(|(label, _)| label.clone())
+                        .unwrap_or_default();
+                    panel_row(
+                        ui,
+                        palette,
+                        locale,
+                        &gettext(locale, "Display Mode"),
+                        |ui| {
+                            if let Some(value) =
+                                panel_dropdown(ui, palette, &current_label, &mode_options, current)
+                            {
+                                new_mode = Some(value);
+                            }
+                        },
+                    );
                 }
+                panel_row(ui, palette, locale, &gettext(locale, "Convert"), |ui| {
+                    panel_toggle(ui, convert_on, &mut new_convert);
+                });
                 let (minus, plus) = stepper_row(
                     ui,
                     palette,
@@ -1303,6 +1541,265 @@ fn musixmatch_language_label(language: &str) -> String {
     }
 }
 
+// ---- Adjustments menu -------------------------------------------------------
+
+/// The Adjustments panel: a titled narrow panel of spinner steppers,
+/// dropdowns and toggles (font size, window lines, alignment, next-up,
+/// timer, compact, delays, tempo).
+#[allow(clippy::too_many_lines)]
+fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
+    let locale = app.locale;
+    let response = cluster_icon_button(
+        ui,
+        palette,
+        Icon::AudioLines,
+        &gettext(locale, "Adjustments"),
+    );
+    let settings = &app.settings;
+    let font_size = crate::settings::clamp_lyrics_font_size(settings.lyrics_font_size);
+    let lines_before = settings.lyrics_lines_before;
+    let lines_after = settings.lyrics_lines_after;
+    let alignment = settings.lyrics_alignment;
+    let nextup = crate::settings::clamp_lyrics_nextup_time(settings.lyrics_nextup_time);
+    let nextup_scroll = settings.lyrics_nextup_scroll;
+    let timer_on = settings.lyrics_nextline_timer;
+    let centred = settings.lyrics_centred_stack;
+    let global_delay = settings.lyrics_global_delay_ms;
+    let track_delay = app
+        .lyrics_uri
+        .as_deref()
+        .and_then(|uri| app.lyrics_track_delays.get(uri).copied())
+        .unwrap_or_default();
+    let tempo_on = settings.lyrics_tempo_override;
+    let tempo_value = crate::settings::clamp_lyrics_tempo_value(settings.lyrics_tempo_value);
+    let mut new_font: Option<f32> = None;
+    let mut new_before: Option<u32> = None;
+    let mut new_after: Option<u32> = None;
+    let mut new_alignment: Option<LyricsAlignment> = None;
+    let mut new_nextup: Option<f32> = None;
+    let mut new_scroll: Option<bool> = None;
+    let mut new_timer: Option<bool> = None;
+    let mut new_centred: Option<bool> = None;
+    let mut new_global: Option<i32> = None;
+    let mut new_track: Option<i32> = None;
+    let mut new_tempo_on: Option<bool> = None;
+    let mut new_tempo: Option<f32> = None;
+    fastframe_ui::Menu::new()
+        .id(egui::Id::unique("lyrics-adjustments-menu"))
+        .close_on_click_outside(true)
+        .show(&response, |menu| {
+            let ui = menu.ui();
+            titled_panel(ui, palette, &gettext(locale, "Adjustments"), 270.0, |ui| {
+                panel_row(ui, palette, locale, &gettext(locale, "Font size"), |ui| {
+                    let (minus, plus) = panel_stepper(
+                        ui,
+                        palette,
+                        &format!("{font_size:.0}"),
+                        &gettext(locale, "Smaller text"),
+                        &gettext(locale, "Larger text"),
+                    );
+                    if minus || plus {
+                        new_font = Some(font_size + step_delta(minus, plus, 4.0));
+                    }
+                });
+                panel_row(ui, palette, locale, &gettext(locale, "Track delay"), |ui| {
+                    let (minus, plus) = panel_stepper(
+                        ui,
+                        palette,
+                        &format!("{track_delay}"),
+                        &gettext(locale, "Decrease"),
+                        &gettext(locale, "Increase"),
+                    );
+                    if minus || plus {
+                        new_track = Some(track_delay + step_delta(minus, plus, 250.0) as i32);
+                    }
+                });
+                panel_row(ui, palette, locale, &gettext(locale, "Track tempo"), |ui| {
+                    let readout_color = if tempo_on {
+                        palette.secondary
+                    } else {
+                        palette.dim
+                    };
+                    let (minus, plus) = panel_stepper(
+                        ui,
+                        palette,
+                        &format!("{tempo_value:.2}s"),
+                        &gettext(locale, "Decrease"),
+                        &gettext(locale, "Increase"),
+                    );
+                    let _ = readout_color;
+                    // The pin's buttons are dead while the override is off.
+                    if (minus || plus) && tempo_on {
+                        new_tempo = Some(tempo_value + step_delta(minus, plus, 0.05));
+                    }
+                });
+                panel_row(ui, palette, locale, &gettext(locale, "Override"), |ui| {
+                    panel_toggle(ui, tempo_on, &mut new_tempo_on);
+                });
+                panel_row(ui, palette, locale, &gettext(locale, "Compact"), |ui| {
+                    panel_toggle(ui, centred, &mut new_centred);
+                });
+                panel_row(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Lines before"),
+                    |ui| {
+                        let (minus, plus) = panel_stepper(
+                            ui,
+                            palette,
+                            &format!("{lines_before}"),
+                            &gettext(locale, "Decrease"),
+                            &gettext(locale, "Increase"),
+                        );
+                        if minus || plus {
+                            let next = (lines_before as i32 + step_delta(minus, plus, 1.0) as i32)
+                                .clamp(0, 4) as u32;
+                            new_before = Some(next);
+                        }
+                    },
+                );
+                panel_row(ui, palette, locale, &gettext(locale, "Lines after"), |ui| {
+                    let (minus, plus) = panel_stepper(
+                        ui,
+                        palette,
+                        &format!("{lines_after}"),
+                        &gettext(locale, "Decrease"),
+                        &gettext(locale, "Increase"),
+                    );
+                    if minus || plus {
+                        let next = (lines_after as i32 + step_delta(minus, plus, 1.0) as i32)
+                            .clamp(0, 4) as u32;
+                        new_after = Some(next);
+                    }
+                });
+                let alignment_options: Vec<(String, String)> = vec![
+                    (gettext(locale, "Left").to_string(), "left".to_string()),
+                    (gettext(locale, "Centre").to_string(), "centre".to_string()),
+                    (gettext(locale, "Right").to_string(), "right".to_string()),
+                ];
+                let alignment_value = match alignment {
+                    LyricsAlignment::Left => "left",
+                    LyricsAlignment::Centre => "centre",
+                    LyricsAlignment::Right => "right",
+                };
+                let alignment_label = alignment_options
+                    .iter()
+                    .find(|(_, value)| value == alignment_value)
+                    .map(|(label, _)| label.clone())
+                    .unwrap_or_default();
+                panel_row(ui, palette, locale, &gettext(locale, "Alignment"), |ui| {
+                    if let Some(value) = panel_dropdown(
+                        ui,
+                        palette,
+                        &alignment_label,
+                        &alignment_options,
+                        alignment_value,
+                    ) {
+                        new_alignment = Some(match value.as_str() {
+                            "left" => LyricsAlignment::Left,
+                            "right" => LyricsAlignment::Right,
+                            _ => LyricsAlignment::Centre,
+                        });
+                    }
+                });
+                panel_row(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Next-up time"),
+                    |ui| {
+                        let (minus, plus) = panel_stepper(
+                            ui,
+                            palette,
+                            &format!("{nextup:.2}s"),
+                            &gettext(locale, "Decrease"),
+                            &gettext(locale, "Increase"),
+                        );
+                        if minus || plus {
+                            new_nextup = Some(nextup + step_delta(minus, plus, 0.25));
+                        }
+                    },
+                );
+                panel_row(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Next-up glide"),
+                    |ui| {
+                        panel_toggle(ui, nextup_scroll, &mut new_scroll);
+                    },
+                );
+                panel_row(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Next-line timer"),
+                    |ui| {
+                        panel_toggle(ui, timer_on, &mut new_timer);
+                    },
+                );
+                panel_row(ui, palette, locale, &gettext(locale, "Delay"), |ui| {
+                    let (minus, plus) = panel_stepper(
+                        ui,
+                        palette,
+                        &format!("{global_delay} ms"),
+                        &gettext(locale, "Decrease"),
+                        &gettext(locale, "Increase"),
+                    );
+                    if minus || plus {
+                        new_global = Some(global_delay + step_delta(minus, plus, 250.0) as i32);
+                    }
+                });
+            });
+        });
+    if let Some(size) = new_font {
+        app.actions.push(Action::SetLyricsFontSize(size));
+    }
+    if let Some(count) = new_before {
+        app.actions.push(Action::SetLyricsLinesBefore(count));
+    }
+    if let Some(count) = new_after {
+        app.actions.push(Action::SetLyricsLinesAfter(count));
+    }
+    if let Some(alignment) = new_alignment {
+        app.actions.push(Action::SetLyricsAlignment(alignment));
+    }
+    if let Some(seconds) = new_nextup {
+        app.actions.push(Action::SetLyricsNextupTime(seconds));
+    }
+    if let Some(on) = new_scroll {
+        app.actions.push(Action::SetLyricsNextupScroll(on));
+    }
+    if let Some(on) = new_timer {
+        app.actions.push(Action::SetLyricsNextlineTimer(on));
+    }
+    if let Some(on) = new_centred {
+        app.actions.push(Action::SetLyricsCentredStack(on));
+    }
+    if let Some(delay) = new_global {
+        app.actions.push(Action::SetLyricsGlobalDelayMs(delay));
+    }
+    if let Some(delay) = new_track {
+        app.actions.push(Action::SetLyricsTrackDelayMs(delay));
+    }
+    if let Some(on) = new_tempo_on {
+        app.actions.push(Action::SetLyricsTempoOverride(on));
+    }
+    if let Some(seconds) = new_tempo {
+        app.actions.push(Action::SetLyricsTempoValue(seconds));
+    }
+}
+
+/// One labelled toggle row in a `settings_popup` grid.
+fn toggle_row(ui: &mut egui::Ui, label: &str, checked: bool, out: &mut Option<bool>) {
+    ui.label(label);
+    let mut value = checked;
+    if ui.checkbox(&mut value, "").changed() {
+        *out = Some(value);
+    }
+}
+
 /// The language code conversion would run under: the override when set,
 /// else detection over the displayed slot's original lines (cached per
 /// uri/result/slot; the thresholds are part of the cache key).
@@ -1353,218 +1850,6 @@ fn language_code(app: &mut App, result: Option<&FetchedLyrics>) -> Option<String
     .map(str::to_string);
     app.lyrics_language_cache = Some((key, detected.clone()));
     detected
-}
-
-// ---- Adjustments menu -------------------------------------------------------
-
-/// The adjustments menu: font size, window lines, alignment, next-up,
-/// timer, centred stack, delays and the tempo override pin.
-fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
-    let locale = app.locale;
-    let response = cluster_icon_button(
-        ui,
-        palette,
-        Icon::AudioLines,
-        &gettext(locale, "Adjustments"),
-    );
-    let settings = &app.settings;
-    let font_size = crate::settings::clamp_lyrics_font_size(settings.lyrics_font_size);
-    let lines_before = settings.lyrics_lines_before;
-    let lines_after = settings.lyrics_lines_after;
-    let alignment = settings.lyrics_alignment;
-    let nextup = crate::settings::clamp_lyrics_nextup_time(settings.lyrics_nextup_time);
-    let nextup_scroll = settings.lyrics_nextup_scroll;
-    let timer_on = settings.lyrics_nextline_timer;
-    let centred = settings.lyrics_centred_stack;
-    let global_delay = settings.lyrics_global_delay_ms;
-    let track_delay = app
-        .lyrics_uri
-        .as_deref()
-        .and_then(|uri| app.lyrics_track_delays.get(uri).copied())
-        .unwrap_or_default();
-    let tempo_on = settings.lyrics_tempo_override;
-    let tempo_value = crate::settings::clamp_lyrics_tempo_value(settings.lyrics_tempo_value);
-    let mut new_font: Option<f32> = None;
-    let mut new_before: Option<u32> = None;
-    let mut new_after: Option<u32> = None;
-    let mut new_alignment: Option<LyricsAlignment> = None;
-    let mut new_nextup: Option<f32> = None;
-    let mut new_scroll: Option<bool> = None;
-    let mut new_timer: Option<bool> = None;
-    let mut new_centred: Option<bool> = None;
-    let mut new_global: Option<i32> = None;
-    let mut new_track: Option<i32> = None;
-    let mut new_tempo_on: Option<bool> = None;
-    let mut new_tempo: Option<f32> = None;
-    fastframe_ui::Menu::new()
-        .id(egui::Id::unique("lyrics-adjustments-menu"))
-        .close_on_click_outside(true)
-        .show(&response, |menu| {
-            let ui = menu.ui();
-            widgets::settings_popup(ui, |ui| {
-                let (minus, plus) = stepper_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Font size"),
-                    &format!("{font_size:.0}"),
-                );
-                if minus || plus {
-                    new_font = Some(font_size + step_delta(minus, plus, 4.0));
-                }
-                let (minus, plus) = stepper_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Lines before"),
-                    &format!("{lines_before}"),
-                );
-                if minus || plus {
-                    let next = (lines_before as i32 + step_delta(minus, plus, 1.0) as i32)
-                        .clamp(0, 4) as u32;
-                    new_before = Some(next);
-                }
-                let (minus, plus) = stepper_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Lines after"),
-                    &format!("{lines_after}"),
-                );
-                if minus || plus {
-                    let next = (lines_after as i32 + step_delta(minus, plus, 1.0) as i32)
-                        .clamp(0, 4) as u32;
-                    new_after = Some(next);
-                }
-                theme::text(
-                    ui,
-                    gettext(locale, "Alignment"),
-                    theme::semibold(13.0),
-                    palette.text,
-                );
-                ui.horizontal(|ui| {
-                    for (value, label) in [
-                        (LyricsAlignment::Left, gettext(locale, "Left")),
-                        (LyricsAlignment::Centre, gettext(locale, "Centre")),
-                        (LyricsAlignment::Right, gettext(locale, "Right")),
-                    ] {
-                        if ui.selectable_label(alignment == value, label).clicked() {
-                            new_alignment = Some(value);
-                        }
-                    }
-                });
-                let (minus, plus) = stepper_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Next-up time"),
-                    &format!("{nextup:.2}s"),
-                );
-                if minus || plus {
-                    new_nextup = Some(nextup + step_delta(minus, plus, 0.25));
-                }
-                toggle_row(
-                    ui,
-                    &gettext(locale, "Next-up glide"),
-                    nextup_scroll,
-                    &mut new_scroll,
-                );
-                toggle_row(
-                    ui,
-                    &gettext(locale, "Next-line timer"),
-                    timer_on,
-                    &mut new_timer,
-                );
-                toggle_row(
-                    ui,
-                    &gettext(locale, "Centred stack"),
-                    centred,
-                    &mut new_centred,
-                );
-                let (minus, plus) = stepper_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Delay"),
-                    &format!("{global_delay} ms"),
-                );
-                if minus || plus {
-                    new_global = Some(global_delay + step_delta(minus, plus, 250.0) as i32);
-                }
-                let (minus, plus) = stepper_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Track delay"),
-                    &format!("{track_delay} ms"),
-                );
-                if minus || plus {
-                    new_track = Some(track_delay + step_delta(minus, plus, 250.0) as i32);
-                }
-                toggle_row(
-                    ui,
-                    &gettext(locale, "Track tempo override"),
-                    tempo_on,
-                    &mut new_tempo_on,
-                );
-                let (minus, plus) = stepper_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Tempo"),
-                    &format!("{tempo_value:.2}s"),
-                );
-                // The pin's buttons are dead while the override is off.
-                if (minus || plus) && tempo_on {
-                    new_tempo = Some(tempo_value + step_delta(minus, plus, 0.05));
-                }
-            });
-        });
-    if let Some(size) = new_font {
-        app.actions.push(Action::SetLyricsFontSize(size));
-    }
-    if let Some(count) = new_before {
-        app.actions.push(Action::SetLyricsLinesBefore(count));
-    }
-    if let Some(count) = new_after {
-        app.actions.push(Action::SetLyricsLinesAfter(count));
-    }
-    if let Some(alignment) = new_alignment {
-        app.actions.push(Action::SetLyricsAlignment(alignment));
-    }
-    if let Some(seconds) = new_nextup {
-        app.actions.push(Action::SetLyricsNextupTime(seconds));
-    }
-    if let Some(on) = new_scroll {
-        app.actions.push(Action::SetLyricsNextupScroll(on));
-    }
-    if let Some(on) = new_timer {
-        app.actions.push(Action::SetLyricsNextlineTimer(on));
-    }
-    if let Some(on) = new_centred {
-        app.actions.push(Action::SetLyricsCentredStack(on));
-    }
-    if let Some(delay) = new_global {
-        app.actions.push(Action::SetLyricsGlobalDelayMs(delay));
-    }
-    if let Some(delay) = new_track {
-        app.actions.push(Action::SetLyricsTrackDelayMs(delay));
-    }
-    if let Some(on) = new_tempo_on {
-        app.actions.push(Action::SetLyricsTempoOverride(on));
-    }
-    if let Some(seconds) = new_tempo {
-        app.actions.push(Action::SetLyricsTempoValue(seconds));
-    }
-}
-
-/// One labelled toggle row in a `settings_popup` grid.
-fn toggle_row(ui: &mut egui::Ui, label: &str, checked: bool, out: &mut Option<bool>) {
-    ui.label(label);
-    let mut value = checked;
-    if ui.checkbox(&mut value, "").changed() {
-        *out = Some(value);
-    }
 }
 
 // ---- Provider Server menu ---------------------------------------------------
