@@ -6819,13 +6819,10 @@ enum LyricsFetchOutcome {
     Fallback,
 }
 
-/// The disk-cache path for one provider's result for `uri` (keyed by a
-/// hash of both, so odd URIs stay filesystem-safe).
+/// The disk-cache path for one provider's result for `uri`; see
+/// `crate::lyrics::server_cache_path`.
 fn server_cache_path(cache_dir: &std::path::Path, uri: &str, provider: &str) -> std::path::PathBuf {
-    use sha1::{Digest, Sha1};
-    let digest = Sha1::digest(format!("{uri}|{provider}").as_bytes());
-    let key: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    cache_dir.join(format!("server-{key}.json"))
+    crate::lyrics::server_cache_path(cache_dir, uri, provider)
 }
 
 /// Which stored result a sweep settles on: the first filling the wanted

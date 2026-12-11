@@ -5002,6 +5002,39 @@ impl App {
         true
     }
 
+    /// Drops one provider's stored results everywhere (current and
+    /// stashed tracks, memory and disk cache) after its config values
+    /// changed, and re-picks the display. The server clears its own
+    /// cache on the config push; without this the client would keep
+    /// seeding the stale result the server just forgot.
+    pub fn invalidate_lyrics_provider(&mut self, id: &str) {
+        let drop_from = |track: &mut TrackLyrics| {
+            track
+                .results
+                .retain(|result| result.source_id.as_deref() != Some(id));
+            if track.displayed_id.as_deref() == Some(id) {
+                track.displayed_id = None;
+            }
+        };
+        drop_from(&mut self.lyrics_track);
+        for track in self.lyrics_tracks.values_mut() {
+            drop_from(track);
+        }
+        let cache_dir = self.dirs.lyrics_cache_dir();
+        if let Some(uri) = self.lyrics_uri.clone() {
+            let _ = std::fs::remove_file(crate::lyrics::server_cache_path(&cache_dir, &uri, id));
+        }
+        for uri in self.lyrics_track_order.clone() {
+            let _ = std::fs::remove_file(crate::lyrics::server_cache_path(&cache_dir, &uri, id));
+        }
+        self.lyrics_conversions.clear();
+        self.lyrics_language_cache = None;
+        self.refresh_lyrics_displayed();
+        if let Some(found) = self.lyrics_displayed_result() {
+            self.lyrics = Loadable::Loaded(Some(found.legacy()));
+        }
+    }
+
     /// Stores one fetched result for the current track, replacing any
     /// earlier result from the same source, retiring its miss stamps for
     /// the slots it fills, and re-deriving which result is displayed.
@@ -5855,7 +5888,11 @@ impl App {
         }
         self.sync_skin(ctx);
         self.retry_lyrics_when_due(Instant::now());
-        self.lyrics_overlay.no_remove = self.settings.lyrics_overlay_no_remove;
+        // The removal freeze only holds while its debug button shows, so
+        // hiding the button can never strand frozen blocks (the
+        // reference's enforceDebugToggles rule).
+        self.lyrics_overlay.no_remove =
+            self.settings.lyrics_overlay_no_remove && self.settings.lyrics_debug_button;
         if let Some(at) = self.lyrics_retry_at {
             ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
         }
@@ -15110,6 +15147,12 @@ impl App {
             }
             Action::SetLyricsServerProviderEnabled(id, on) => {
                 if on {
+                    // Re-enabling a provider clears its miss stamps, so it
+                    // is offered to the next sweep straight away.
+                    self.lyrics_track.misses.retain(|miss| miss.id != id);
+                    for track in self.lyrics_tracks.values_mut() {
+                        track.misses.retain(|miss| miss.id != id);
+                    }
                     self.settings
                         .lyrics_server_disabled_providers
                         .retain(|held| held != &id);
@@ -15131,12 +15174,24 @@ impl App {
                 self.mark_settings_dirty();
             }
             Action::SetLyricsServerProviderValue(provider, key, value) => {
+                let changed = self
+                    .settings
+                    .lyrics_server_values
+                    .get(&provider)
+                    .and_then(|held| held.get(&key))
+                    .is_none_or(|held| held != &value);
                 self.settings
                     .lyrics_server_values
-                    .entry(provider)
+                    .entry(provider.clone())
                     .or_default()
                     .insert(key, value);
                 self.mark_settings_dirty();
+                if changed {
+                    // The server drops its own cache for changed values;
+                    // the client's stored and disk results for this
+                    // provider are stale the same way and drop too.
+                    self.invalidate_lyrics_provider(&provider);
+                }
             }
             Action::SetLyricsDebugButton(on) => {
                 self.settings.lyrics_debug_button = on;
@@ -15144,7 +15199,7 @@ impl App {
             }
             Action::SetLyricsOverlayNoRemove(on) => {
                 self.settings.lyrics_overlay_no_remove = on;
-                self.lyrics_overlay.no_remove = on;
+                self.lyrics_overlay.no_remove = on && self.settings.lyrics_debug_button;
                 self.mark_settings_dirty();
             }
             Action::SetQueueTab(tab) => {
@@ -18685,6 +18740,71 @@ mod tests {
                 ("netease", OverlayRowStatus::Miss),
             ]
         );
+        app.backend.shutdown();
+    }
+
+    /// Changing a provider's config value drops its stored result (the
+    /// display re-picks), and re-enabling a provider clears its miss
+    /// stamps so the next sweep offers it again.
+    #[test]
+    fn provider_value_changes_invalidate_and_reenabling_clears_stamps() {
+        use crate::lyrics::{FetchedLyrics, LyricsMode, SlotLine};
+        let mut app = test_app("lyrics-invalidate");
+        let ctx = egui::Context::default();
+        let line = || SlotLine {
+            at_ms: Some(0),
+            text: "words".to_string(),
+            ..SlotLine::default()
+        };
+        app.store_lyrics_result(FetchedLyrics {
+            source_id: Some("musixmatch".to_string()),
+            synced: Some(vec![line()]),
+            ..FetchedLyrics::default()
+        });
+        app.store_lyrics_result(FetchedLyrics {
+            source_id: Some("lrclib".to_string()),
+            synced: Some(vec![line()]),
+            ..FetchedLyrics::default()
+        });
+        app.lyrics_track.displayed_id = Some("musixmatch".to_string());
+        app.actions.push(Action::SetLyricsServerProviderValue(
+            "musixmatch".to_string(),
+            "token".to_string(),
+            "new-token".to_string(),
+        ));
+        app.apply_actions(&ctx);
+        assert!(
+            !app.lyrics_track
+                .results
+                .iter()
+                .any(|result| result.source_id.as_deref() == Some("musixmatch")),
+            "the stale musixmatch result drops"
+        );
+        assert_eq!(
+            app.lyrics_displayed_result().unwrap().source_id.as_deref(),
+            Some("lrclib"),
+            "the display re-picks lrclib"
+        );
+        // A fresh miss stamp suppresses netease; re-enabling clears it.
+        app.lyrics_roster = ["lrclib", "netease"]
+            .iter()
+            .map(|id| crate::lyrics_server::RosterProvider {
+                id: id.to_string(),
+                ..Default::default()
+            })
+            .collect();
+        app.lyrics_track.misses.push(LyricsMiss {
+            id: "netease".to_string(),
+            slot: LyricsMode::Synced,
+            at: Instant::now(),
+        });
+        assert!(app.lyrics_untried_queue(None).is_empty());
+        app.actions.push(Action::SetLyricsServerProviderEnabled(
+            "netease".to_string(),
+            true,
+        ));
+        app.apply_actions(&ctx);
+        assert_eq!(app.lyrics_untried_queue(None), ["netease"]);
         app.backend.shutdown();
     }
 

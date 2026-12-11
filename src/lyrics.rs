@@ -1230,6 +1230,14 @@ pub fn cached_fetched(path: &Path, server_version: Option<&str>) -> Option<Fetch
     Some(cached.result)
 }
 
+/// The disk-cache path for one provider's result for `uri` (keyed by a
+/// hash of both, so odd URIs stay filesystem-safe).
+pub fn server_cache_path(cache_dir: &Path, uri: &str, provider: &str) -> PathBuf {
+    let digest = Sha1::digest(format!("{uri}|{provider}").as_bytes());
+    let key: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    cache_dir.join(format!("server-{key}.json"))
+}
+
 /// Remember a fetched result at `path`, with the server version that
 /// produced it.
 pub fn store_fetched(path: &Path, result: &FetchedLyrics, server_version: Option<&str>) {
