@@ -494,10 +494,12 @@ fn install_fonts(ctx: &egui::Context) {
         .companion("noto_emoji", std::sync::Arc::new(emoji))
         .companion("noto_bamum", std::sync::Arc::new(bamum))
         .definitions();
+    // Through `jetbrains_face`: JetBrains Mono maps U+16910 to an empty
+    // glyph, which would shadow the Bamum companion registered above.
     for (weight, bytes) in JETBRAINS_MONO {
         fonts.font_data.insert(
             weight.name().to_owned(),
-            std::sync::Arc::new(egui::FontData::from_static(bytes)),
+            std::sync::Arc::new(egui::FontData::from_owned(jetbrains_face(bytes))),
         );
     }
     text_rendering().apply_to(&mut fonts);
@@ -530,6 +532,153 @@ const JETBRAINS_MONO: [(fastframe_fonts::Weight, &[u8]); 4] = [
         include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
     ),
 ];
+
+/// The codepoint JetBrains Mono claims but does not draw: every static face
+/// maps U+16910 (Bamum) to glyph 671, which has no outline. epaint stops at
+/// the first face whose character map has a codepoint, so the empty glyph
+/// shadowed the Bamum companion behind it and the letter drew as nothing.
+/// (Inter does not map it, which is why this only showed once JetBrains Mono
+/// became the interface face.)
+const EMPTY_GLYPH_CODEPOINT: u32 = 0x16910;
+
+/// A JetBrains Mono face with [`EMPTY_GLYPH_CODEPOINT`] unmapped, so epaint
+/// passes over the face for that letter and the Bamum companion draws it.
+///
+/// The vendored files stay as upstream shipped them. The copy made here
+/// rewrites that one character-map entry to glyph zero (`.notdef`, which
+/// epaint treats as "this face does not have it") and fixes the two checksums
+/// the edit touches, so the bytes remain a valid font. Anything unexpected
+/// in the file (a codepoint JetBrains maps as part of a range, which cannot
+/// be split in place) leaves the copy unchanged; the layout test over
+/// U+16910 is what notices.
+fn jetbrains_face(bytes: &[u8]) -> Vec<u8> {
+    let mut patched = bytes.to_vec();
+    if unmap_codepoint(&mut patched, EMPTY_GLYPH_CODEPOINT) {
+        fix_font_checksums(&mut patched);
+    }
+    patched
+}
+
+/// Rewrites the format 12 character-map group holding `codepoint` to glyph
+/// zero, when the group is that codepoint alone. Returns whether anything
+/// changed.
+fn unmap_codepoint(bytes: &mut [u8], codepoint: u32) -> bool {
+    let Some((_, cmap_at, _)) = table_entry(bytes, b"cmap") else {
+        return false;
+    };
+    let Some(subtables) = be_u16(bytes, cmap_at + 2) else {
+        return false;
+    };
+    let mut unmapped = false;
+    for index in 0..usize::from(subtables) {
+        let record = cmap_at + 4 + index * 8;
+        let Some(subtable_offset) = be_u32(bytes, record + 4) else {
+            continue;
+        };
+        let subtable = cmap_at + subtable_offset as usize;
+        if be_u16(bytes, subtable) != Some(12) {
+            continue;
+        }
+        let Some(groups) = be_u32(bytes, subtable + 12) else {
+            continue;
+        };
+        // Groups are sorted by their first codepoint; walk to the one
+        // holding ours.
+        let (mut low, mut high) = (0, groups);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            let group = subtable + 16 + middle as usize * 12;
+            let (Some(start), Some(end)) = (be_u32(bytes, group), be_u32(bytes, group + 4)) else {
+                break;
+            };
+            if codepoint < start {
+                high = middle;
+            } else if codepoint > end {
+                low = middle + 1;
+            } else {
+                if start == end && put_be_u32(bytes, group + 8, 0) {
+                    unmapped = true;
+                }
+                break;
+            }
+        }
+    }
+    unmapped
+}
+
+/// Where a table sits in a font file: its directory checksum field, its own
+/// offset, and its length.
+fn table_entry(bytes: &[u8], tag: &[u8; 4]) -> Option<(usize, usize, usize)> {
+    let tables = usize::from(be_u16(bytes, 4)?);
+    for index in 0..tables {
+        let entry = 12 + index * 16;
+        if bytes.get(entry..entry + 4)? == tag {
+            return Some((
+                entry + 4,
+                be_u32(bytes, entry + 8)? as usize,
+                be_u32(bytes, entry + 12)? as usize,
+            ));
+        }
+    }
+    None
+}
+
+fn be_u16(bytes: &[u8], at: usize) -> Option<u16> {
+    let slice = bytes.get(at..at + 2)?;
+    Some(u16::from_be_bytes([slice[0], slice[1]]))
+}
+
+fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
+    let slice = bytes.get(at..at + 4)?;
+    Some(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+fn put_be_u32(bytes: &mut [u8], at: usize, value: u32) -> bool {
+    let Some(slice) = bytes.get_mut(at..at + 4) else {
+        return false;
+    };
+    slice.copy_from_slice(&value.to_be_bytes());
+    true
+}
+
+/// The OpenType checksum: big-endian 32-bit words summed, a short final word
+/// padded with zeros on the right.
+fn font_checksum(bytes: &[u8]) -> u32 {
+    let mut sum = 0u32;
+    let mut words = bytes.chunks_exact(4);
+    for word in &mut words {
+        sum = sum.wrapping_add(u32::from_be_bytes([word[0], word[1], word[2], word[3]]));
+    }
+    let remainder = words.remainder();
+    if !remainder.is_empty() {
+        let mut word = [0u8; 4];
+        word[..remainder.len()].copy_from_slice(remainder);
+        sum = sum.wrapping_add(u32::from_be_bytes(word));
+    }
+    sum
+}
+
+/// Recomputes the checksums a character-map edit invalidates: the `cmap`
+/// table's own, in the directory, and the whole-font adjustment in `head`
+/// (the directory entry for `head` stays right, as that checksum is taken
+/// with the adjustment field zeroed and nothing else in `head` changed).
+fn fix_font_checksums(bytes: &mut [u8]) {
+    if let Some((checksum_at, cmap_at, cmap_len)) = table_entry(bytes, b"cmap")
+        && let Some(cmap) = bytes
+            .get(cmap_at..cmap_at.saturating_add(cmap_len))
+            .map(<[u8]>::to_vec)
+    {
+        let sum = font_checksum(&cmap);
+        put_be_u32(bytes, checksum_at, sum);
+    }
+    if let Some((_, head_at, _)) = table_entry(bytes, b"head") {
+        let adjustment_at = head_at + 8;
+        if put_be_u32(bytes, adjustment_at, 0) {
+            let adjustment = 0xB1B0_AFBAu32.wrapping_sub(font_checksum(bytes));
+            put_be_u32(bytes, adjustment_at, adjustment);
+        }
+    }
+}
 
 fastframe_icons::icons! {
     /// Every icon the interface draws. The shared Lucide icons come from
@@ -1658,9 +1807,11 @@ pub(crate) mod tests {
     }
 
     /// The interface faces are JetBrains Mono's static files, not the Inter
-    /// bytes fastframe-fonts brought in to build the four named families.
+    /// bytes fastframe-fonts brought in to build the four named families,
+    /// with the one empty glyph unmapped (see `jetbrains_face`).
     #[test]
     fn the_interface_face_is_jetbrains_mono_at_every_weight() {
+        use skrifa::MetadataProvider;
         let ctx = egui::Context::default();
         install(&ctx);
         ctx.run_ui(egui::RawInput::default(), |_| {})
@@ -1670,7 +1821,31 @@ pub(crate) mod tests {
         for (weight, bytes) in JETBRAINS_MONO {
             let data = &fonts.font_data[weight.name()];
             let blob: &dyn AsRef<[u8]> = &*data.font;
-            assert_eq!(blob.as_ref(), bytes, "{weight:?}");
+            let installed =
+                skrifa::FontRef::from_index(blob.as_ref(), data.index).expect("the face opens");
+            let vendored = skrifa::FontRef::from_index(bytes, 0).expect("the vendored face opens");
+            // JetBrains Mono's bytes, edited in place rather than re-encoded.
+            assert_eq!(blob.as_ref().len(), bytes.len(), "{weight:?}");
+            assert_eq!(
+                font_checksum(blob.as_ref()),
+                0xB1B0_AFBA,
+                "{weight:?}: the edit keeps the font checksums valid"
+            );
+            for probe in ['A', '\u{00e9}', '\u{2022}', '\u{2192}'] {
+                assert_eq!(
+                    installed.charmap().map(probe),
+                    vendored.charmap().map(probe),
+                    "{weight:?} at U+{:04X}",
+                    probe as u32
+                );
+            }
+            assert!(
+                installed
+                    .charmap()
+                    .map('\u{16910}')
+                    .is_none_or(|glyph| glyph.to_u32() == 0),
+                "{weight:?} must not claim U+16910 for its empty glyph"
+            );
         }
     }
 
@@ -1739,7 +1914,11 @@ pub(crate) mod tests {
     }
 
     /// U+16910 BAMUM LETTER PHASE-D NGKEURI is drawn by the bundled face, not
-    /// left to a system fallback or a box.
+    /// left to a system fallback or a box, at every weight and in the
+    /// monospace family. The ink matters, not only the laid-out character:
+    /// JetBrains Mono maps the codepoint to an empty glyph ahead of the
+    /// Bamum face, which laid the letter out as nothing while still passing
+    /// a glyph-presence check.
     #[test]
     fn the_bamum_face_draws_u16910() {
         use skrifa::MetadataProvider;
@@ -1752,19 +1931,31 @@ pub(crate) mod tests {
         let ctx = egui::Context::default();
         ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Panic);
         install(&ctx);
+        let sizes = [
+            regular(14.0),
+            medium(14.0),
+            semibold(14.0),
+            bold(14.0),
+            egui::FontId::monospace(14.0),
+        ];
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let galley = ui.painter().layout_no_wrap(
-                "Bamum \u{16910}".to_string(),
-                regular(14.0),
-                Color32::WHITE,
-            );
-            assert!(
-                galley.rows[0]
+            for font_id in &sizes {
+                let galley = ui.painter().layout_no_wrap(
+                    "Bamum \u{16910}".to_string(),
+                    font_id.clone(),
+                    Color32::WHITE,
+                );
+                let glyph = galley.rows[0]
                     .glyphs
                     .iter()
-                    .any(|glyph| glyph.chr == '\u{16910}'),
-                "the glyph is in the laid-out text"
-            );
+                    .find(|glyph| glyph.chr == '\u{16910}')
+                    .expect("the glyph is in the laid-out text");
+                assert!(
+                    !glyph.uv_rect.is_nothing(),
+                    "{font_id:?}: U+16910 laid out with no ink"
+                );
+                assert!(glyph.advance_width > 0.0, "{font_id:?}: no advance");
+            }
         });
         output.textures_delta.clear();
     }

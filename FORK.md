@@ -33,7 +33,10 @@ installed faces come after them for scripts it does not draw. The static
 faces are what egui picks by name; the variable font's weight axis is not
 used. `src/theme.rs` keeps fastframe-fonts' Inter family keys and fills them
 with JetBrains Mono's bytes, so every `theme::regular`, `medium`, `semibold`
-and `bold` call draws the new face unchanged. Interface text draws at 0.9 of
+and `bold` call draws the new face unchanged. At registration the JetBrains
+faces have U+16910 unmapped: upstream maps it to an empty glyph, ahead of the
+Bamum face, so the letter drew as nothing (`jetbrains_face` in `src/theme.rs`).
+Interface text draws at 0.9 of
 the size a call site asks for, rounded down to a whole even number of points
 (`theme::UI_TEXT_SCALE` and `theme::text_size`); user multipliers such as the
 lyrics text scale and row scales apply before that.
