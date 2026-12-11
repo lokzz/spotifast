@@ -251,9 +251,19 @@ pub struct SweepBody {
 
 impl SweepBody {
     /// The request JSON: config values and transport ride along from the
-    /// server settings; auth stays empty (provider credentials travel in
-    /// the pushed values).
-    pub fn request_json(&self, config: &ServerConfig) -> serde_json::Value {
+    /// server settings. The Spotify bearer, when the session minted one,
+    /// travels as `auth.spotifyToken` (the server maps it onto the
+    /// spotify provider's roster token credential); other provider
+    /// credentials travel in the values. The token is never logged.
+    pub fn request_json(
+        &self,
+        config: &ServerConfig,
+        spotify_token: Option<&str>,
+    ) -> serde_json::Value {
+        let auth = match spotify_token {
+            Some(token) if !token.is_empty() => serde_json::json!({ "spotifyToken": token }),
+            _ => serde_json::json!({}),
+        };
         serde_json::json!({
             "clientId": CLIENT_ID,
             "sweepId": self.sweep_id,
@@ -266,7 +276,7 @@ impl SweepBody {
             "budgetMs": self.budget_ms,
             "parkMs": self.park_ms,
             "values": config.values,
-            "auth": {},
+            "auth": auth,
             "transport": config.transport(),
         })
     }
@@ -310,6 +320,9 @@ pub enum WireEvent {
     },
     Done {
         hits: Vec<String>,
+        /// Whether any provider actually ran over the network (the rest
+        /// answered from the server's caches).
+        networked: bool,
     },
     /// A frame whose type this client does not know; carried past.
     Unknown(String),
@@ -387,10 +400,14 @@ pub fn parse_frame(frame: &str) -> Option<WireEvent> {
         "stored" => WireEvent::Stored {
             id: text("id"),
             slots,
-            cached: value
-                .get("cached")
-                .and_then(|c| c.as_bool())
-                .unwrap_or(false),
+            // Current servers name provenance `origin` ("cache" or
+            // "network"); older ones sent a `cached` flag. Either marks
+            // a cache answer.
+            cached: text("origin") == "cache"
+                || value
+                    .get("cached")
+                    .and_then(|c| c.as_bool())
+                    .unwrap_or(false),
             payload,
         },
         "miss" => WireEvent::Miss {
@@ -417,6 +434,10 @@ pub fn parse_frame(frame: &str) -> Option<WireEvent> {
                         .collect()
                 })
                 .unwrap_or_default(),
+            networked: value
+                .get("networked")
+                .and_then(|flag| flag.as_bool())
+                .unwrap_or(false),
         },
         other => WireEvent::Unknown(other.to_string()),
     })
@@ -440,13 +461,14 @@ pub async fn sweep<F: FnMut(WireEvent)>(
     http: &reqwest::Client,
     config: &ServerConfig,
     body: &SweepBody,
+    spotify_token: Option<&str>,
     chunk_timeout: Duration,
     mut on_event: F,
 ) -> Result<SweepOutcome> {
     let mut response = http
         .post(config.endpoint("/fetch"))
         .header("Accept", "text/event-stream")
-        .json(&body.request_json(config))
+        .json(&body.request_json(config, spotify_token))
         .send()
         .await
         .context("cannot reach the lyric server")?;
@@ -491,7 +513,7 @@ pub async fn sweep<F: FnMut(WireEvent)>(
         while let Some(at) = buffer.find("\n\n") {
             let frame: String = buffer.drain(..at + 2).collect();
             if let Some(event) = parse_frame(&frame) {
-                if let WireEvent::Done { hits } = &event {
+                if let WireEvent::Done { hits, .. } = &event {
                     outcome.done_seen = true;
                     outcome.hits = hits.clone();
                 }
@@ -503,7 +525,7 @@ pub async fn sweep<F: FnMut(WireEvent)>(
     }
     // A final frame without its blank-line terminator still counts.
     if let Some(event) = parse_frame(&buffer) {
-        if let WireEvent::Done { hits } = &event {
+        if let WireEvent::Done { hits, .. } = &event {
             outcome.done_seen = true;
             outcome.hits = hits.clone();
         }
@@ -531,8 +553,33 @@ mod tests {
         assert_eq!(
             done,
             WireEvent::Done {
-                hits: vec!["a".to_string()]
+                hits: vec!["a".to_string()],
+                networked: false,
             }
+        );
+        // Provenance: origin cache marks a cache answer; done carries
+        // whether anything actually ran over the network.
+        let cached = parse_frame(
+            "data: {\"type\":\"stored\",\"id\":\"x\",\"origin\":\"cache\",\"payload\":{}}\n\n",
+        )
+        .unwrap();
+        assert!(
+            matches!(cached, WireEvent::Stored { cached: true, .. }),
+            "{cached:?}"
+        );
+        let done = parse_frame(
+            "data: {\"type\":\"done\",\"hits\":[],\"network\":[\"x\"],\"reused\":[],\"networked\":true}\n\n",
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                done,
+                WireEvent::Done {
+                    networked: true,
+                    ..
+                }
+            ),
+            "{done:?}"
         );
         let late =
             parse_frame("data: {\"type\":\"late-stored\",\"id\":\"x\",\"payload\":null}\n\n")
@@ -544,6 +591,37 @@ mod tests {
                 slots: vec![],
                 payload: None
             }
+        );
+    }
+
+    /// The Spotify bearer rides in `auth.spotifyToken` when the session
+    /// minted one, and the auth object stays empty without one.
+    #[test]
+    fn sweep_body_carries_the_spotify_token_in_auth_only_when_present() {
+        let config = ServerConfig::default();
+        let body = SweepBody {
+            uri: "spotify:track:x".to_string(),
+            info: serde_json::json!({}),
+            queue: vec!["spotify".to_string()],
+            slot: None,
+            stop_on_hit: true,
+            prefetch: false,
+            budget_ms: BUDGET_MS,
+            park_ms: PARK_MS,
+            sweep_id: "s1".to_string(),
+        };
+        let with = body.request_json(&config, Some("token-value"));
+        assert_eq!(
+            with["auth"],
+            serde_json::json!({ "spotifyToken": "token-value" })
+        );
+        assert_eq!(
+            body.request_json(&config, None)["auth"],
+            serde_json::json!({})
+        );
+        assert_eq!(
+            body.request_json(&config, Some(""))["auth"],
+            serde_json::json!({})
         );
     }
 
@@ -661,9 +739,14 @@ mod tests {
             sweep_id: "s1".to_string(),
         };
         let mut events = Vec::new();
-        let outcome = sweep(&http, &config, &body, Duration::from_secs(5), |event| {
-            events.push(event)
-        })
+        let outcome = sweep(
+            &http,
+            &config,
+            &body,
+            None,
+            Duration::from_secs(5),
+            |event| events.push(event),
+        )
         .await
         .unwrap();
         assert!(outcome.done_seen);

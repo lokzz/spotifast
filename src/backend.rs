@@ -5094,8 +5094,32 @@ impl Worker {
                 live_check,
             };
             let prefetch = request.prefetch;
+            // The session's own access token (the same credential the
+            // local colour-lyrics fetch rides on) travels to the server
+            // as auth.spotifyToken for its spotify provider. Never
+            // logged; a failed mint simply leaves the provider to
+            // answer "needs Spotify credentials" as a miss.
+            let spotify_token = match (&http, request.server.enabled, &engine) {
+                (Ok(_), true, Some(engine)) => engine
+                    .session()
+                    .login5()
+                    .auth_token()
+                    .await
+                    .ok()
+                    .map(|token| token.access_token),
+                _ => None,
+            };
             let outcome = match (&http, request.server.enabled) {
-                (Ok(client), true) => run_server_sweep(&pump, client, &request, &cache_dir).await,
+                (Ok(client), true) => {
+                    run_server_sweep(
+                        &pump,
+                        client,
+                        &request,
+                        &cache_dir,
+                        spotify_token.as_deref(),
+                    )
+                    .await
+                }
                 _ => LyricsFetchOutcome::Fallback,
             };
             let result = match outcome {
@@ -7060,6 +7084,7 @@ async fn run_server_sweep(
     http: &reqwest::Client,
     request: &LyricsRequest,
     cache_dir: &std::path::Path,
+    spotify_token: Option<&str>,
 ) -> LyricsFetchOutcome {
     use crate::lyrics_view::{LyricsSweepEvent, OverlaySessionKind};
     let config = &request.server;
@@ -7265,10 +7290,11 @@ async fn run_server_sweep(
         stored,
         done_seen: false,
     };
-    let outcome = crate::lyrics_server::sweep(http, config, &body, chunk_timeout, |event| {
-        translator.on_wire(event);
-    })
-    .await;
+    let outcome =
+        crate::lyrics_server::sweep(http, config, &body, spotify_token, chunk_timeout, |event| {
+            translator.on_wire(event);
+        })
+        .await;
     let transport_failure = match outcome {
         Ok(outcome) if outcome.done_seen => false,
         Ok(_) => true,
@@ -11786,6 +11812,7 @@ mod tests {
         });
         translator.on_wire(WireEvent::Done {
             hits: vec!["slow".to_string()],
+            networked: true,
         });
         // At the wire `done` the overlay has seen no settle yet.
         let so_far: Vec<_> = receiver.try_iter().collect();
