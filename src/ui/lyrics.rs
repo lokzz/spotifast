@@ -2869,8 +2869,7 @@ fn centred_stack(
                 }
             } else if Some(index) == next_index {
                 if let Some(text) = &next_timer {
-                    let x =
-                        content.right() + TIMER_SLOT - timer_width(&painter, text, font_size);
+                    let x = content.right() + TIMER_SLOT - timer_width(&painter, text, font_size);
                     let color = if is_next_up(index) {
                         colours.next_up
                     } else if timer_fallback_armed {
@@ -3236,47 +3235,52 @@ fn overlay_blocks(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, vi
         let fetching = block.phase == crate::lyrics_view::OverlayPhase::Fetching;
         let header_removed = block.header_removed;
         let mut block_height = 0.0f32;
-        // Header.
-        if header_removed < 2 {
-            let line1 = overlay_header_line1(block, fetching);
-            let rect = painter.text(
+        // Header: fetched line, query line, then (once settled) the footer.
+        // Removal goes footer, bottom line, top line (header_removed steps).
+        let header_col = header_color(block, palette);
+        if header_removed < 3 {
+            let galley = overlay_header_galley(&painter, block, fetching, &font, header_col);
+            let h = galley.size().y.max(line_height);
+            painter.galley(pos2(x, y + block_height), galley, header_col);
+            block_height += h + 2.0;
+        }
+        if header_removed < 2 && (!block.title.is_empty() || !block.artist.is_empty()) {
+            painter.text(
                 pos2(x, y + block_height),
                 egui::Align2::LEFT_TOP,
-                line1,
+                format!("> Query: {} | {}", block.title, block.artist),
                 font.clone(),
-                header_color(block, palette),
+                header_col.gamma_multiply(0.85),
             );
-            block_height += (rect.bottom() - y - block_height).max(line_height);
-            let _ = rect;
-            block_height += 2.0;
-            if block.phase != crate::lyrics_view::OverlayPhase::Fetching
-                && block.kind != crate::lyrics_view::OverlaySessionKind::CacheHit
-                && header_removed < 1
-            {
-                let footer = if block.cancelled {
-                    format!(
-                        "{} [{}/{}]",
-                        gettext(app.locale, "Cancelled!"),
-                        block.found_count,
-                        block.rows.len()
-                    )
-                } else {
-                    format!(
-                        "> {} [{}/{}]",
-                        gettext(app.locale, "Finished!"),
-                        block.found_count,
-                        block.queue_size
-                    )
-                };
-                painter.text(
-                    pos2(x, y + block_height),
-                    egui::Align2::LEFT_TOP,
-                    footer,
-                    font.clone(),
-                    header_color(block, palette),
-                );
-                block_height += line_height + 2.0;
-            }
+            block_height += line_height + 2.0;
+        }
+        if block.phase != crate::lyrics_view::OverlayPhase::Fetching
+            && block.kind != crate::lyrics_view::OverlaySessionKind::CacheHit
+            && header_removed < 1
+        {
+            let footer = if block.cancelled {
+                format!(
+                    "{} [{}/{}]",
+                    gettext(app.locale, "Cancelled!"),
+                    block.found_count,
+                    block.rows.len()
+                )
+            } else {
+                format!(
+                    "> {} [{}/{}]",
+                    gettext(app.locale, "Finished!"),
+                    block.found_count,
+                    block.queue_size
+                )
+            };
+            painter.text(
+                pos2(x, y + block_height),
+                egui::Align2::LEFT_TOP,
+                footer,
+                font.clone(),
+                header_col,
+            );
+            block_height += line_height + 2.0;
         }
         // Rows.
         for row in &block.rows {
@@ -3296,27 +3300,78 @@ fn overlay_blocks(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, vi
                 continue;
             }
             let row_y = y + block_height - removal * line_height;
-            let text = overlay_row_text(block, row, now_ms, app.locale);
+            let alpha = spawn * (1.0 - removal);
+            let (prefix, slots) = overlay_row_parts(row, now_ms, app.locale);
             let color = match row.status {
                 crate::lyrics_view::OverlayRowStatus::Found => palette.text,
                 crate::lyrics_view::OverlayRowStatus::Miss => palette.secondary,
                 crate::lyrics_view::OverlayRowStatus::Searching => palette.secondary,
             };
+            let faded = color.gamma_multiply(alpha);
             let rect = painter.text(
                 pos2(x, row_y),
                 egui::Align2::LEFT_TOP,
-                text,
+                &prefix,
                 font.clone(),
-                color.gamma_multiply(spawn * (1.0 - removal)),
+                faded,
             );
+            // Slot letters ride after the name, green, or yellow for the
+            // shown mode's extra slots.
+            if !slots.is_empty() {
+                let yellow = crate::lyrics_view::yellow_slots(app.lyrics_mode());
+                let mut cursor_x = rect.right();
+                for (slot_index, mode) in slots.iter().enumerate() {
+                    let letter = match mode {
+                        LyricsMode::Karaoke => "K",
+                        LyricsMode::Synced => "S",
+                        LyricsMode::Unsynced => "U",
+                    };
+                    let piece = if slot_index == 0 {
+                        letter.to_string()
+                    } else {
+                        format!(" {letter}")
+                    };
+                    let slot_color = if yellow.contains(mode) {
+                        Color32::from_rgb(0xff, 0xcc, 0x00)
+                    } else {
+                        Color32::from_rgb(0x1d, 0xb9, 0x54)
+                    };
+                    let drawn = painter.text(
+                        pos2(cursor_x, row_y),
+                        egui::Align2::LEFT_TOP,
+                        &piece,
+                        font.clone(),
+                        slot_color.gamma_multiply(alpha),
+                    );
+                    cursor_x = drawn.right();
+                }
+                painter.text(
+                    pos2(cursor_x, row_y),
+                    egui::Align2::LEFT_TOP,
+                    "]",
+                    font.clone(),
+                    faded,
+                );
+            }
             if block.displayed_id.as_deref() == Some(row.id.as_str()) {
+                // The picked row's underline covers its provider name only.
+                let icon = match row.status {
+                    crate::lyrics_view::OverlayRowStatus::Found => "\u{2713}",
+                    crate::lyrics_view::OverlayRowStatus::Miss => "\u{2717}",
+                    crate::lyrics_view::OverlayRowStatus::Searching => "\u{231b}",
+                };
+                let name_w = painter
+                    .layout_no_wrap(format!("{icon} {}", row.id), font.clone(), Color32::WHITE)
+                    .size()
+                    .x;
+                let hc = header_color(block, palette);
                 painter.rect_filled(
                     Rect::from_min_max(
                         pos2(rect.left(), rect.bottom() - 1.0),
-                        pos2(rect.right(), rect.bottom()),
+                        pos2(rect.left() + name_w, rect.bottom()),
                     ),
                     0.0,
-                    header_color(block, palette),
+                    Color32::from_rgba_unmultiplied(hc.r(), hc.g(), hc.b(), (102.0 * alpha) as u8),
                 );
             }
             block_height += shown_height;
@@ -3324,7 +3379,7 @@ fn overlay_blocks(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, vi
         // Gone: the block's margin collapses over the deletion curve.
         let collapse = match block.gone_at_ms {
             Some(gone_at) => reveal_progress(now_ms.saturating_sub(gone_at), anim_ms, true),
-            None => block.header_removed as f32 * 0.5,
+            None => (block.header_removed as f32 * 0.5).min(1.0),
         };
         let total = block_height * (1.0 - collapse) + 21.0 * (1.0 - collapse);
         y += total.max(0.0);
@@ -3342,32 +3397,62 @@ fn header_color(block: &crate::lyrics_view::OverlayBlock, palette: &theme::Palet
     }
 }
 
-fn overlay_header_line1(block: &crate::lyrics_view::OverlayBlock, fetching: bool) -> String {
-    let reason = block.reason_history.join(" -> ");
-    if block.cancelled {
-        return format!("> Fetching providers... cancelled! ({reason})");
-    }
-    match block.kind {
-        crate::lyrics_view::OverlaySessionKind::CacheHit => {
-            format!("> Fetching providers... done! [cached] ({reason})")
+/// The header's first line as a galley: the current reason plain, every
+/// earlier reason struck through, as the reference strikes its history.
+fn overlay_header_galley(
+    painter: &egui::Painter,
+    block: &crate::lyrics_view::OverlayBlock,
+    fetching: bool,
+    font: &egui::FontId,
+    color: Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    let mut append = |text: &str, struck: bool| {
+        let mut format = egui::TextFormat {
+            font_id: font.clone(),
+            color,
+            ..Default::default()
+        };
+        if struck {
+            format.strikethrough = egui::Stroke::new(1.0, color);
         }
-        _ if fetching => {
-            format!(
-                "> Fetching providers... [{}/{}] ({reason})",
+        job.append(text, 0.0, format);
+    };
+    let prefix = if block.cancelled {
+        "> Fetching providers... cancelled! (".to_string()
+    } else {
+        match block.kind {
+            crate::lyrics_view::OverlaySessionKind::CacheHit => {
+                "> Fetching providers... done! [cached] (".to_string()
+            }
+            _ if fetching => format!(
+                "> Fetching providers... [{}/{}] (",
                 block.rows.len(),
                 block.queue_size
-            )
+            ),
+            _ => "> Fetching providers... done! (".to_string(),
         }
-        _ => format!("> Fetching providers... done! ({reason})"),
+    };
+    append(&prefix, false);
+    let history = &block.reason_history;
+    for (index, reason) in history.iter().enumerate() {
+        if index > 0 {
+            append(" -> ", false);
+        }
+        append(reason, index + 1 < history.len());
     }
+    append(")", false);
+    painter.layout_job(job)
 }
 
-fn overlay_row_text(
-    block: &crate::lyrics_view::OverlayBlock,
+/// One overlay row's plain text and its slot letters (drawn coloured by
+/// the caller). A found row's prefix ends with the opening bracket the
+/// letters sit inside.
+fn overlay_row_parts(
     row: &crate::lyrics_view::OverlayRow,
     now_ms: u64,
     locale: crate::i18n::Locale,
-) -> String {
+) -> (String, Vec<LyricsMode>) {
     use crate::lyrics_view::OverlayRowStatus;
     let icon = match row.status {
         OverlayRowStatus::Found => "\u{2713}",
@@ -3378,16 +3463,8 @@ fn overlay_row_text(
     match row.status {
         OverlayRowStatus::Found => {
             if !row.slots.is_empty() {
-                let letters: Vec<&str> = row
-                    .slots
-                    .iter()
-                    .map(|mode| match mode {
-                        LyricsMode::Karaoke => "K",
-                        LyricsMode::Synced => "S",
-                        LyricsMode::Unsynced => "U",
-                    })
-                    .collect();
-                text.push_str(&format!(" [{}]", letters.join(" ")));
+                text.push_str(" [");
+                return (text, row.slots.clone());
             }
         }
         OverlayRowStatus::Searching => {
@@ -3404,8 +3481,7 @@ fn overlay_row_text(
         }
         OverlayRowStatus::Miss => {}
     }
-    let _ = block;
-    text
+    (text, Vec::new())
 }
 
 #[cfg(test)]

@@ -706,6 +706,9 @@ pub enum LyricsSweepEvent {
         kind: OverlaySessionKind,
         queue_size: usize,
         reason: String,
+        /// The queried track, for the header's second line.
+        title: String,
+        artist: String,
     },
     Try {
         session: u64,
@@ -755,6 +758,17 @@ pub enum LyricsSweepEvent {
         session: u64,
         reason: String,
     },
+}
+
+/// The slots whose overlay letters render yellow for a shown mode: the
+/// weaker slots a result could still gain from, per the reference wiring
+/// (Synced shows Unsynced yellow; Karaoke shows Synced and Unsynced).
+pub fn yellow_slots(mode: Option<LyricsMode>) -> Vec<LyricsMode> {
+    match mode {
+        Some(LyricsMode::Synced) => vec![LyricsMode::Unsynced],
+        Some(LyricsMode::Karaoke) => vec![LyricsMode::Synced, LyricsMode::Unsynced],
+        _ => Vec::new(),
+    }
 }
 
 /// The overlay's reveal curve, ported exactly: the first `in_share` rises
@@ -858,6 +872,8 @@ pub struct OverlayBlock {
     pub kind: OverlaySessionKind,
     pub reason: String,
     pub reason_history: Vec<String>,
+    pub title: String,
+    pub artist: String,
     pub queue_size: usize,
     pub rows: Vec<OverlayRow>,
     pub phase: OverlayPhase,
@@ -868,7 +884,8 @@ pub struct OverlayBlock {
     /// `[found/total]` counts for the finished footer.
     pub found_count: usize,
     pub cancelled: bool,
-    /// Header lines already removed (0, 1 or 2).
+    /// Header removal steps taken: 1 = footer gone, 2 = bottom header
+    /// line gone, 3 = top line gone too.
     pub header_removed: usize,
     /// When the header finished leaving; the block drops one deletion
     /// curve after this.
@@ -971,6 +988,8 @@ impl OverlayManager {
                 kind,
                 queue_size,
                 reason,
+                title,
+                artist,
             } => {
                 if self.blocks.iter().any(|block| block.session == *session) {
                     return;
@@ -990,6 +1009,8 @@ impl OverlayManager {
                     kind: *kind,
                     reason: reason.clone(),
                     reason_history: vec![reason.clone()],
+                    title: title.clone(),
+                    artist: artist.clone(),
                     queue_size: *queue_size,
                     rows: Vec::new(),
                     phase: match kind {
@@ -1294,15 +1315,15 @@ fn tick_block(block: &mut OverlayBlock, now_ms: u64, frozen: bool) -> bool {
             if frozen {
                 return false;
             }
-            // Both header lines leave together, 250 ms per step. (The
-            // reference steps the two lines at equal intervals; the
-            // one-shot header behaviour is the view's to draw.)
-            while block.header_removed < 2
+            // Three 250 ms steps: the footer first, then the header's
+            // bottom line, then its top line alone (the reference splits
+            // the grouped header back into two ghosts, bottom first).
+            while block.header_removed < 3
                 && now_ms >= block.phase_at_ms + (block.header_removed as u64 + 1) * 250
             {
                 block.header_removed += 1;
             }
-            if block.header_removed >= 2 {
+            if block.header_removed >= 3 {
                 block.phase = OverlayPhase::Gone;
                 block.gone_at_ms = Some(now_ms);
                 block.anim_slot = false;
@@ -1670,6 +1691,8 @@ mod tests {
             kind,
             queue_size,
             reason: "fetch".to_string(),
+            title: "Song".to_string(),
+            artist: "Artist".to_string(),
         }
     }
 
@@ -1735,10 +1758,16 @@ mod tests {
         assert_eq!(manager.blocks[0].phase, OverlayPhase::HeaderHold);
         manager.tick(4701);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
+        // Footer, bottom line, then top line: three 250 ms steps.
+        manager.tick(4951);
+        assert_eq!(manager.blocks[0].header_removed, 1);
         manager.tick(5201);
+        assert_eq!(manager.blocks[0].header_removed, 2);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
+        manager.tick(5451);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
         // The block drops one deletion curve after the header left.
-        manager.tick(6701);
+        manager.tick(6951);
         assert!(manager.blocks.is_empty());
     }
 
@@ -1913,6 +1942,20 @@ mod tests {
         );
         assert_eq!(manager.blocks[0].phase, OverlayPhase::Done);
         assert!(manager.blocks[0].cancelled);
+    }
+
+    #[test]
+    fn extra_slots_render_yellow_by_shown_mode() {
+        assert_eq!(
+            yellow_slots(Some(LyricsMode::Synced)),
+            [LyricsMode::Unsynced]
+        );
+        assert_eq!(
+            yellow_slots(Some(LyricsMode::Karaoke)),
+            [LyricsMode::Synced, LyricsMode::Unsynced]
+        );
+        assert!(yellow_slots(Some(LyricsMode::Unsynced)).is_empty());
+        assert!(yellow_slots(None).is_empty());
     }
 
     #[test]

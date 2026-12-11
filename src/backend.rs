@@ -7100,6 +7100,8 @@ async fn run_server_sweep(
             kind: OverlaySessionKind::CacheHit,
             queue_size: stored.len() + miss_rows.len(),
             reason: "cache".to_string(),
+            title: request.query.title.clone(),
+            artist: request.query.artist.clone(),
         });
         for result in stored {
             pump.progress(LyricsSweepEvent::StoredRow {
@@ -7192,6 +7194,8 @@ async fn run_server_sweep(
         kind,
         queue_size: sweep_queue.len(),
         reason: reason.to_string(),
+        title: request.query.title.clone(),
+        artist: request.query.artist.clone(),
     });
     let body = crate::lyrics_server::SweepBody {
         uri: request.uri.clone(),
@@ -7377,12 +7381,14 @@ async fn run_lyrics_fallback(
     cache_dir: &std::path::Path,
 ) -> Result<Option<crate::lyrics::FetchedLyrics>, String> {
     use crate::lyrics_view::{LyricsSweepEvent, OverlaySessionKind};
-    let session = request.generation;
+    let session = pump.session;
     pump.progress(LyricsSweepEvent::SessionStarted {
         session,
         kind: OverlaySessionKind::Live,
         queue_size: 1,
         reason: "fallback".to_string(),
+        title: request.query.title.clone(),
+        artist: request.query.artist.clone(),
     });
     pump.progress(LyricsSweepEvent::Try {
         session,

@@ -5449,12 +5449,21 @@ impl App {
         let now_ms = self.lyrics_now_ms();
         use crate::lyrics_view::{LyricsSweepEvent, OverlaySessionKind};
         let total = self.lyrics_track.results.len() + miss_ids.len();
+        let now = self.now_playing();
         self.lyrics_overlay.apply(
             &LyricsSweepEvent::SessionStarted {
                 session,
                 kind: OverlaySessionKind::CacheHit,
                 queue_size: total,
                 reason: "cache".to_string(),
+                title: now
+                    .as_ref()
+                    .map(|now| now.title.clone())
+                    .unwrap_or_default(),
+                artist: now
+                    .as_ref()
+                    .map(|now| now.subtitle.clone())
+                    .unwrap_or_default(),
             },
             now_ms,
         );
