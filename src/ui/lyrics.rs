@@ -1840,7 +1840,10 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     // every button included, exactly as the Ctrl+K palette dims), the
     // panel sits topmost, and a click on the backdrop (or Esc) closes it.
     let panel_width = 620.0f32.min((viewport.width() - 48.0).max(280.0));
-    let panel_max_height = (viewport.height() - 48.0).max(240.0);
+    // The scroll body fills this height (title, margins and section
+    // spacing aside), so the panel stands tall in the window instead
+    // of shrink-wrapping to the first screenful of rows.
+    let panel_max_height = (viewport.height() - 150.0).max(240.0);
     let modal_area =
         egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0));
     let modal = egui::Modal::new(id)
@@ -1865,6 +1868,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
         )
         .show(&ctx, |ui| {
                     ui.set_width(panel_width);
+                    ui.set_min_height(panel_max_height + 96.0);
                     ui.horizontal(|ui| {
                         theme::text(
                             ui,
@@ -1892,6 +1896,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                         .max_height(panel_max_height)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
+                            ui.set_min_height(panel_max_height);
                             // > Options
                             modal_section(ui, palette, &gettext(locale, "Options"));
                             modal_row(
