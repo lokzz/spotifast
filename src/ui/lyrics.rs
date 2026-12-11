@@ -2854,7 +2854,7 @@ fn render_body(
     let Some(result) = result else {
         match &app.lyrics {
             Loadable::NotLoaded | Loadable::Loading => {
-                widgets::loading_row(ui, palette, app.locale);
+                centred_loading(ui, palette, app.locale, viewport);
             }
             Loadable::Failed(error) => {
                 let message = gettext(
@@ -2873,13 +2873,7 @@ fn render_body(
                 }
             }
             Loadable::Loaded(_) => {
-                widgets::empty_state(
-                    ui,
-                    palette,
-                    Icon::Mic,
-                    &gettext(app.locale, "No lyrics"),
-                    &gettext(app.locale, "No lyrics found for this track."),
-                );
+                centred_no_lyrics(ui, palette, app.locale, viewport);
             }
         }
         return (None, None);
@@ -2995,6 +2989,78 @@ fn render_body(
             (now.playing.then_some(mode), Some(result.clone()))
         }
     }
+}
+
+/// A block of `height` centred in `viewport` both ways: the reference
+/// overlay's loading and empty states sit in the middle of the view, not
+/// anchored to its top-left.
+fn centred_block(viewport: Rect, height: f32) -> Rect {
+    Rect::from_center_size(
+        viewport.center(),
+        vec2(viewport.width(), height.min(viewport.height())),
+    )
+}
+
+/// The loading spinner and its word, centred in the view.
+fn centred_loading(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: crate::i18n::Locale,
+    viewport: Rect,
+) {
+    let painter = ui.painter().clone();
+    let label = gettext(locale, "Loading…");
+    let font = theme::regular(13.0);
+    let text_w = painter
+        .layout_no_wrap(label.to_string(), font.clone(), palette.secondary)
+        .size()
+        .x;
+    let spinner_size = 18.0;
+    let total = spinner_size + 8.0 + text_w;
+    let centre = viewport.center();
+    let spinner_rect = Rect::from_center_size(
+        pos2(centre.x - total / 2.0 + spinner_size / 2.0, centre.y),
+        vec2(spinner_size, spinner_size),
+    );
+    let mut child = ui.new_child(UiBuilder::new().max_rect(spinner_rect));
+    theme::spinner(&mut child, spinner_size, palette.accent);
+    painter.text(
+        pos2(centre.x - total / 2.0 + spinner_size + 8.0, centre.y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        palette.secondary,
+    );
+}
+
+/// The no-lyrics state: icon tile, title and body centred in the view.
+fn centred_no_lyrics(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: crate::i18n::Locale,
+    viewport: Rect,
+) {
+    // tile 48 + gap 12 + title + gap 4 + body
+    let block = centred_block(viewport, 98.0);
+    let painter = ui.painter().clone();
+    let tile = Rect::from_min_size(block.min, vec2(48.0, 48.0));
+    let tile = Rect::from_center_size(pos2(block.center().x, tile.center().y), vec2(48.0, 48.0));
+    painter.rect_filled(tile, 10.0, palette.secondary.gamma_multiply(0.16));
+    theme::paint_icon(ui, Icon::Mic, tile, 24.0, palette.dim);
+    let title_rect = painter.text(
+        pos2(block.center().x, tile.bottom() + 12.0),
+        egui::Align2::CENTER_TOP,
+        gettext(locale, "No lyrics"),
+        theme::semibold(15.0),
+        palette.text,
+    );
+    painter.text(
+        pos2(block.center().x, title_rect.bottom() + 4.0),
+        egui::Align2::CENTER_TOP,
+        gettext(locale, "No lyrics found for this track."),
+        theme::regular(12.0),
+        palette.secondary,
+    );
 }
 
 /// The `(• _ • )` face for a mode no stored result fills.
@@ -4465,10 +4531,29 @@ fn overlay_row_parts(
 #[cfg(test)]
 mod tests {
     use super::{
-        ACTIVE_GROWTH, centred_slot_height, content_margin, karaoke_word_blend,
+        ACTIVE_GROWTH, centred_block, centred_slot_height, content_margin, karaoke_word_blend,
         preferred_backdrop_art, seek_target, shaded_image,
     };
     use crate::lyrics_view::accounted_row_tops;
+
+    /// The centred loading/no-lyrics blocks sit in the middle of the view
+    /// at any viewport size, not at its top-left.
+    #[test]
+    fn centred_blocks_centre_in_the_viewport() {
+        for viewport in [
+            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0)),
+            egui::Rect::from_min_size(egui::pos2(260.0, 90.0), egui::vec2(980.0, 710.0)),
+            egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(320.0, 200.0)),
+        ] {
+            let block = centred_block(viewport, 98.0);
+            assert_eq!(
+                block.center(),
+                viewport.center(),
+                "off-centre in {viewport:?}"
+            );
+            assert!(block.top() > viewport.top() && block.bottom() < viewport.bottom());
+        }
+    }
 
     /// A line growing into the sung line keeps its layout at every growth
     /// step: same breaks, same line count, height scaling linearly — the
