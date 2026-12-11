@@ -15262,6 +15262,30 @@ impl App {
                     self.invalidate_lyrics_provider(&provider);
                 }
             }
+            Action::TestLyricsServer => {
+                // A warm-only sweep of the playing track: the meta and
+                // roster answers refresh the settings panel's status.
+                if let Some(now) = self.now_playing()
+                    && !now.is_episode
+                    && !self.offline
+                {
+                    let query = crate::lyrics::Query {
+                        artist: now
+                            .artists
+                            .first()
+                            .map(|artist| artist.name.clone())
+                            .unwrap_or_default(),
+                        title: now.title.clone(),
+                        album: now.album_name.clone(),
+                        duration_ms: now.duration_ms,
+                    };
+                    self.send_lyrics_request(now.uri.clone(), query, None, None, None, true, true);
+                }
+            }
+            Action::SetLyricsServerProviders(order) => {
+                self.settings.lyrics_server_providers = order;
+                self.mark_settings_dirty();
+            }
             Action::SetLyricsDebugButton(on) => {
                 self.settings.lyrics_debug_button = on;
                 self.mark_settings_dirty();

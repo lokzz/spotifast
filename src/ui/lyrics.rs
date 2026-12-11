@@ -1852,166 +1852,756 @@ fn language_code(app: &mut App, result: Option<&FetchedLyrics>) -> Option<String
     detected
 }
 
-// ---- Provider Server menu ---------------------------------------------------
+// ---- Provider Server settings modal ------------------------------------------
 
-/// The Provider Server settings: enabled, URL, proxy toggle and template,
-/// the FlareSolverr URL, and the roster with per-provider enablement and
-/// config values.
+/// One modal row: description (label plus its dim sub-note) on the left,
+/// the control right-aligned, in two fresh columns per row — no shared
+/// grid id for egui to warn about (the old menu reused one grid id for
+/// every section and painted duplicate-ID warnings over the panel).
+fn modal_row(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    label: &str,
+    desc: Option<&str>,
+    control: impl FnOnce(&mut egui::Ui),
+) {
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(300.0);
+            theme::text(ui, label, theme::semibold(13.0), palette.text);
+            if let Some(desc) = desc {
+                ui.add_space(2.0);
+                theme::text(ui, desc, theme::regular(12.0), palette.dim);
+            }
+        });
+        // The control cell is height-capped: an uncapped right-to-left
+        // child inherits the scroll area's full height and stretches
+        // every row to fill the panel.
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 28.0),
+            Layout::right_to_left(Align::Center),
+            control,
+        );
+    });
+    ui.add_space(8.0);
+}
+
+/// A section divider, the dump's `> Title` headings with their rule.
+fn modal_section(ui: &mut egui::Ui, palette: &theme::Palette, title: &str) {
+    ui.add_space(10.0);
+    theme::text(ui, &format!("> {title}"), theme::bold(15.0), palette.text);
+    ui.separator();
+    ui.add_space(8.0);
+}
+
+/// A switch as the reference draws it: a check button, lit when on.
+fn modal_switch(ui: &mut egui::Ui, palette: &theme::Palette, checked: bool) -> bool {
+    let color = if checked { palette.text } else { palette.dim };
+    theme::icon_button(ui, Icon::Check, 16.0, palette.secondary, color, "").clicked()
+}
+
+/// The lyric server settings as a centred modal (the reference config
+/// container): title and close, dimmed backdrop behind, its own scroll,
+/// width-constrained so nothing reaches past the window edge. Sections
+/// follow the dump: Options, Providers, Provider Server, Proxy Services,
+/// Debug; rows only exist where the corresponding surface is ported.
 fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let locale = app.locale;
+    let id = ui.make_persistent_id("lyrics-server-modal-open");
+    let mut open = ui
+        .ctx()
+        .data_mut(|data| data.get_temp::<bool>(id))
+        .unwrap_or(false);
     let response = cluster_icon_button(
         ui,
         palette,
         Icon::Settings,
         &gettext(locale, "Lyric server"),
     );
-    let enabled = app.settings.lyrics_server_enabled;
-    let url = app.settings.lyrics_server_url.clone();
-    let proxy = app.settings.lyrics_server_proxy;
-    let template = app.settings.lyrics_server_proxy_template.clone();
-    let flare = app.settings.lyrics_server_flaresolverr_url.clone();
+    if response.clicked() {
+        open = !open;
+    }
+    if !open {
+        ui.ctx().data_mut(|data| data.insert_temp(id, false));
+        return;
+    }
+    let settings = &app.settings;
+    let font_size = crate::settings::clamp_lyrics_font_size(settings.lyrics_font_size);
+    let global_delay = settings.lyrics_global_delay_ms;
+    let nextup = crate::settings::clamp_lyrics_nextup_time(settings.lyrics_nextup_time);
+    let alignment = settings.lyrics_alignment;
+    let lines_before = settings.lyrics_lines_before;
+    let lines_after = settings.lyrics_lines_after;
+    let nextup_scroll = settings.lyrics_nextup_scroll;
+    let timer_on = settings.lyrics_nextline_timer;
+    let ja_threshold = settings.lyrics_ja_threshold;
+    let hans_threshold = settings.lyrics_hans_threshold;
+    let server_enabled = settings.lyrics_server_enabled;
+    let server_url = settings.lyrics_server_url.clone();
+    let proxy_on = settings.lyrics_server_proxy;
+    let proxy_template = settings.lyrics_server_proxy_template.clone();
+    let flare_url = settings.lyrics_server_flaresolverr_url.clone();
+    let debug_on = settings.lyrics_debug_button;
     let roster = app.lyrics_roster.clone();
-    let disabled = app.settings.lyrics_server_disabled_providers.clone();
-    let preferred = app.settings.lyrics_server_providers.clone();
-    let values = app.settings.lyrics_server_values.clone();
+    let disabled = settings.lyrics_server_disabled_providers.clone();
+    let preferred = settings.lyrics_server_providers.clone();
+    let values = settings.lyrics_server_values.clone();
+    let status = match &app.lyrics_server_meta {
+        Some(meta) if !meta.server_version.is_empty() => {
+            format!("connected ({})", meta.server_version)
+        }
+        Some(_) => "connected".to_string(),
+        None => gettext(locale, "not checked yet").to_string(),
+    };
+    let mut close = false;
+    let mut new_delay: Option<i32> = None;
+    let mut new_font: Option<f32> = None;
+    let mut new_nextup: Option<f32> = None;
+    let mut new_alignment: Option<LyricsAlignment> = None;
+    let mut new_before: Option<u32> = None;
+    let mut new_after: Option<u32> = None;
+    let mut new_scroll: Option<bool> = None;
+    let mut new_timer: Option<bool> = None;
+    let mut new_ja: Option<u32> = None;
+    let mut new_hans: Option<u32> = None;
+    let mut toggled: Vec<(String, bool)> = Vec::new();
+    let mut reordered: Option<Vec<String>> = None;
+    let mut edited: Vec<(String, String, String)> = Vec::new();
     let mut new_enabled: Option<bool> = None;
-    let mut new_url: Option<String> = None;
     let mut new_proxy: Option<bool> = None;
+    let mut new_url: Option<String> = None;
+    let mut test_server = false;
     let mut new_template: Option<String> = None;
     let mut new_flare: Option<String> = None;
-    let mut toggled: Vec<(String, bool)> = Vec::new();
-    let mut edited: Vec<(String, String, String)> = Vec::new();
-    fastframe_ui::Menu::new()
-        .id(egui::Id::unique("lyrics-server-menu"))
-        .close_on_click_outside(true)
-        .show(&response, |menu| {
-            let ui = menu.ui();
-            widgets::settings_popup(ui, |ui| {
-                toggle_row(ui, &gettext(locale, "Enabled"), enabled, &mut new_enabled);
-                if let Some(value) = menu_text_field(
-                    ui,
-                    "server-url",
-                    &gettext(locale, "Server URL"),
-                    &url,
-                    crate::settings::DEFAULT_LYRICS_SERVER_URL,
-                ) {
-                    new_url = Some(value);
-                }
-                toggle_row(ui, &gettext(locale, "Proxy"), proxy, &mut new_proxy);
-            });
-            if proxy {
-                widgets::settings_popup(ui, |ui| {
-                    if let Some(value) = menu_text_field(
-                        ui,
-                        "server-proxy-template",
-                        &gettext(locale, "Proxy template"),
-                        &template,
-                        "https://example.invalid/{url}",
-                    ) {
-                        new_template = Some(value);
-                    }
-                });
-            }
-            widgets::settings_popup(ui, |ui| {
-                if let Some(value) = menu_text_field(
-                    ui,
-                    "server-flaresolverr",
-                    &gettext(locale, "FlareSolverr URL"),
-                    &flare,
-                    "",
-                ) {
-                    new_flare = Some(value);
-                }
-            });
-            ui.add_space(8.0);
-            if roster.is_empty() {
-                theme::text(
-                    ui,
-                    gettext(locale, "No roster yet. Run a fetch first."),
-                    theme::regular(13.0),
-                    palette.secondary,
-                );
-            } else {
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for provider in &roster {
-                            let on = !disabled.contains(&provider.id)
-                                && (preferred.is_empty() || preferred.contains(&provider.id));
-                            ui.horizontal(|ui| {
-                                let mut checked = on;
-                                if ui.checkbox(&mut checked, "").changed() {
-                                    toggled.push((provider.id.clone(), checked));
-                                }
-                                theme::text(
-                                    ui,
-                                    &provider.display_name,
-                                    theme::semibold(13.0),
-                                    palette.text,
-                                );
-                            });
-                            if !provider.desc.is_empty() {
-                                theme::text(
-                                    ui,
-                                    &provider.desc,
-                                    theme::regular(12.0),
-                                    palette.secondary,
-                                );
+    let mut reset_template = false;
+    let mut reset_flare = false;
+    let mut new_debug: Option<bool> = None;
+
+    let ctx = ui.ctx().clone();
+    let viewport = ctx.viewport_rect();
+    // Dimmed backdrop behind the panel.
+    ui.painter()
+        .rect_filled(viewport, 0.0, Color32::from_black_alpha(165));
+    let panel_width = 620.0f32.min((viewport.width() - 48.0).max(280.0));
+    let panel_max_height = (viewport.height() - 96.0).max(200.0);
+    egui::Area::new(id)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .show(&ctx, |ui| {
+            egui::Frame::new()
+                .fill(palette.panel)
+                .corner_radius(10.0)
+                .inner_margin(egui::Margin::same(20))
+                .show(ui, |ui| {
+                    ui.set_width(panel_width);
+                    ui.horizontal(|ui| {
+                        theme::text(
+                            ui,
+                            gettext(locale, "Lyrics settings"),
+                            theme::bold(16.0),
+                            palette.text,
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if theme::icon_button(
+                                ui,
+                                Icon::X,
+                                16.0,
+                                palette.secondary,
+                                palette.text,
+                                &gettext(locale, "Close"),
+                            )
+                            .clicked()
+                            {
+                                close = true;
                             }
-                            for item in &provider.config {
-                                let current = values
-                                    .get(&provider.id)
-                                    .and_then(|held| held.get(&item.key))
-                                    .cloned()
-                                    .or_else(|| {
-                                        item.default
-                                            .as_ref()
-                                            .and_then(|value| value.as_str().map(str::to_string))
-                                    })
-                                    .unwrap_or_default();
-                                if item.kind == "select" && !item.options.is_empty() {
-                                    ui.horizontal(|ui| {
-                                        ui.label(&item.label);
-                                        for option in &item.options {
-                                            if ui
-                                                .selectable_label(
-                                                    current == *option,
-                                                    option.as_str(),
-                                                )
-                                                .clicked()
-                                            {
-                                                edited.push((
-                                                    provider.id.clone(),
-                                                    item.key.clone(),
-                                                    option.clone(),
-                                                ));
-                                            }
-                                        }
-                                    });
-                                } else if let Some(value) = menu_text_field(
-                                    ui,
-                                    &format!("{}:{}", provider.id, item.key),
-                                    &item.label,
-                                    &current,
-                                    &item.hint.clone().unwrap_or_default(),
-                                ) {
-                                    edited.push((provider.id.clone(), item.key.clone(), value));
-                                }
-                            }
-                            ui.add_space(6.0);
-                        }
+                        });
                     });
-            }
+                    ui.add_space(8.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(panel_max_height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            // > Options
+                            modal_section(ui, palette, &gettext(locale, "Options"));
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Global delay"),
+                                Some("Offset (in ms) across all tracks."),
+                                |ui| {
+                                    let (minus, plus) = panel_stepper(
+                                        ui,
+                                        palette,
+                                        &format!("{global_delay}"),
+                                        &gettext(locale, "Decrease"),
+                                        &gettext(locale, "Increase"),
+                                    );
+                                    if minus || plus {
+                                        new_delay = Some(
+                                            global_delay + step_delta(minus, plus, 250.0) as i32,
+                                        );
+                                    }
+                                },
+                            );
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Font size"),
+                                Some("(or Ctrl + Mouse scroll in main app)"),
+                                |ui| {
+                                    let (minus, plus) = panel_stepper(
+                                        ui,
+                                        palette,
+                                        &format!("{font_size:.0}"),
+                                        &gettext(locale, "Smaller text"),
+                                        &gettext(locale, "Larger text"),
+                                    );
+                                    if minus || plus {
+                                        new_font =
+                                            Some(font_size + step_delta(minus, plus, 4.0));
+                                    }
+                                },
+                            );
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Next-up time"),
+                                Some("Synced lyrics: how long before its start the next line takes the next-up colour. 0 disables it."),
+                                |ui| {
+                                    let (minus, plus) = panel_stepper(
+                                        ui,
+                                        palette,
+                                        &format!("{nextup:.2}s"),
+                                        &gettext(locale, "Decrease"),
+                                        &gettext(locale, "Increase"),
+                                    );
+                                    if minus || plus {
+                                        new_nextup =
+                                            Some(nextup + step_delta(minus, plus, 0.25));
+                                    }
+                                },
+                            );
+                            let alignment_options: Vec<(String, String)> = vec![
+                                (gettext(locale, "Left").to_string(), "left".to_string()),
+                                (gettext(locale, "Centre").to_string(), "centre".to_string()),
+                                (gettext(locale, "Right").to_string(), "right".to_string()),
+                            ];
+                            let alignment_value = match alignment {
+                                LyricsAlignment::Left => "left",
+                                LyricsAlignment::Centre => "centre",
+                                LyricsAlignment::Right => "right",
+                            };
+                            let alignment_label = alignment_options
+                                .iter()
+                                .find(|(_, value)| value == alignment_value)
+                                .map(|(label, _)| label.clone())
+                                .unwrap_or_default();
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Alignment"),
+                                None,
+                                |ui| {
+                                    if let Some(value) = panel_dropdown(
+                                        ui,
+                                        palette,
+                                        &alignment_label,
+                                        &alignment_options,
+                                        alignment_value,
+                                    ) {
+                                        new_alignment = Some(match value.as_str() {
+                                            "left" => LyricsAlignment::Left,
+                                            "right" => LyricsAlignment::Right,
+                                            _ => LyricsAlignment::Centre,
+                                        });
+                                    }
+                                },
+                            );
+                            for (label, current, out) in [
+                                (
+                                    gettext(locale, "Compact synced: Lines to show before"),
+                                    lines_before,
+                                    &mut new_before,
+                                ),
+                                (
+                                    gettext(locale, "Compact synced: Lines to show after"),
+                                    lines_after,
+                                    &mut new_after,
+                                ),
+                            ] {
+                                let options: Vec<(String, String)> = (0..=4)
+                                    .map(|n| (n.to_string(), n.to_string()))
+                                    .collect();
+                                let current_value = current.to_string();
+                                modal_row(ui, palette, &label.to_string(), None, |ui| {
+                                    if let Some(value) = panel_dropdown(
+                                        ui,
+                                        palette,
+                                        &current_value,
+                                        &options,
+                                        &current_value,
+                                    ) && let Ok(parsed) = value.parse::<u32>()
+                                    {
+                                        *out = Some(parsed);
+                                    }
+                                });
+                            }
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Compact Synced: Next-up scroll"),
+                                None,
+                                |ui| {
+                                    if modal_switch(ui, palette, nextup_scroll) {
+                                        new_scroll = Some(!nextup_scroll);
+                                    }
+                                },
+                            );
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Compact Synced: Next-line timer"),
+                                None,
+                                |ui| {
+                                    if modal_switch(ui, palette, timer_on) {
+                                        new_timer = Some(!timer_on);
+                                    }
+                                },
+                            );
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Text convertion: Japanese Detection threshold (Advanced)"),
+                                Some("Checks if whenever Kana is dominant in lyrics. If the result passes the threshold, it's most likely Japanese, and vice versa. This setting is in percentage."),
+                                |ui| {
+                                    let (minus, plus) = panel_stepper(
+                                        ui,
+                                        palette,
+                                        &format!("{ja_threshold}"),
+                                        &gettext(locale, "Decrease"),
+                                        &gettext(locale, "Increase"),
+                                    );
+                                    if minus || plus {
+                                        new_ja = Some(
+                                            (ja_threshold as i32
+                                                + step_delta(minus, plus, 5.0) as i32)
+                                                .clamp(0, 100) as u32,
+                                        );
+                                    }
+                                },
+                            );
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Text convertion: Traditional-Simplified Detection threshold (Advanced)"),
+                                Some("Checks if whenever Traditional or Simplified is dominant in lyrics. If the result passes the threshold, it's most likely Simplified, and vice versa. This setting is in percentage."),
+                                |ui| {
+                                    let (minus, plus) = panel_stepper(
+                                        ui,
+                                        palette,
+                                        &format!("{hans_threshold}"),
+                                        &gettext(locale, "Decrease"),
+                                        &gettext(locale, "Increase"),
+                                    );
+                                    if minus || plus {
+                                        new_hans = Some(
+                                            (hans_threshold as i32
+                                                + step_delta(minus, plus, 5.0) as i32)
+                                                .clamp(0, 100) as u32,
+                                        );
+                                    }
+                                },
+                            );
+
+                            // > Providers (the server roster)
+                            modal_section(ui, palette, &gettext(locale, "Providers"));
+                            if roster.is_empty() {
+                                theme::text(
+                                    ui,
+                                    gettext(locale, "No roster yet. Run a fetch first."),
+                                    theme::regular(13.0),
+                                    palette.dim,
+                                );
+                            } else {
+                                let merged =
+                                    crate::lyrics_server::ServerConfig {
+                                        enabled: server_enabled,
+                                        url: server_url.clone(),
+                                        proxy: proxy_on,
+                                        proxy_template: proxy_template.clone(),
+                                        flaresolverr_url: flare_url.clone(),
+                                        providers: preferred.clone(),
+                                        disabled: disabled.clone(),
+                                        values: values.clone(),
+                                    }
+                                    .merged_queue(&roster);
+                                for provider in &roster {
+                                    let on = !disabled.contains(&provider.id);
+                                    ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
+                                            theme::text(
+                                                ui,
+                                                &provider.display_name,
+                                                theme::semibold(13.0),
+                                                palette.text,
+                                            );
+                                            if !provider.desc.is_empty() {
+                                                theme::text(
+                                                    ui,
+                                                    &provider.desc,
+                                                    theme::regular(12.0),
+                                                    palette.dim,
+                                                );
+                                            }
+                                            for transport in &provider.transport {
+                                                let (tag, color) = match transport.as_str() {
+                                                    "CORS" => (
+                                                        "[CORS]",
+                                                        Color32::from_rgb(0x21, 0xdf, 0x65),
+                                                    ),
+                                                    "FLARESOLVERR" => (
+                                                        "[FlareSolverr]",
+                                                        Color32::from_rgb(0xff, 0xcc, 0x00),
+                                                    ),
+                                                    _ => (
+                                                        "[Direct]",
+                                                        Color32::from_rgb(0xc7, 0xc7, 0xc7),
+                                                    ),
+                                                };
+                                                theme::text(
+                                                    ui,
+                                                    tag,
+                                                    theme::regular(12.0),
+                                                    color,
+                                                );
+                                            }
+                                        });
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                let mut checked = on;
+                                                if ui.checkbox(&mut checked, "").changed() {
+                                                    toggled
+                                                        .push((provider.id.clone(), checked));
+                                                }
+                                                let position = merged
+                                                    .iter()
+                                                    .position(|id| id == &provider.id);
+                                                if let Some(index) = position {
+                                                    if theme::icon_button(
+                                                        ui,
+                                                        Icon::ChevronDown,
+                                                        12.0,
+                                                        palette.secondary,
+                                                        palette.text,
+                                                        &gettext(locale, "Move down"),
+                                                    )
+                                                    .clicked()
+                                                        && index + 1 < merged.len()
+                                                    {
+                                                        let mut next = merged.clone();
+                                                        next.swap(index, index + 1);
+                                                        reordered = Some(next);
+                                                    }
+                                                    if theme::icon_button(
+                                                        ui,
+                                                        Icon::ChevronUp,
+                                                        12.0,
+                                                        palette.secondary,
+                                                        palette.text,
+                                                        &gettext(locale, "Move up"),
+                                                    )
+                                                    .clicked()
+                                                        && index > 0
+                                                    {
+                                                        let mut next = merged.clone();
+                                                        next.swap(index, index - 1);
+                                                        reordered = Some(next);
+                                                    }
+                                                }
+                                            },
+                                        );
+                                    });
+                                    for item in &provider.config {
+                                        let current = values
+                                            .get(&provider.id)
+                                            .and_then(|held| held.get(&item.key))
+                                            .cloned()
+                                            .or_else(|| {
+                                                item.default.as_ref().and_then(|value| {
+                                                    value.as_str().map(str::to_string)
+                                                })
+                                            })
+                                            .unwrap_or_default();
+                                        if item.kind == "select" && !item.options.is_empty() {
+                                            panel_row(
+                                                ui,
+                                                palette,
+                                                locale,
+                                                &item.label,
+                                                |ui| {
+                                                    let options: Vec<(String, String)> =
+                                                        item.options
+                                                            .iter()
+                                                            .map(|option| {
+                                                                (
+                                                                    option.clone(),
+                                                                    option.clone(),
+                                                                )
+                                                            })
+                                                            .collect();
+                                                    let label = if current.is_empty() {
+                                                        options
+                                                            .first()
+                                                            .map(|(label, _)| label.clone())
+                                                            .unwrap_or_default()
+                                                    } else {
+                                                        current.clone()
+                                                    };
+                                                    if let Some(value) = panel_dropdown(
+                                                        ui,
+                                                        palette,
+                                                        &label,
+                                                        &options,
+                                                        &current,
+                                                    ) {
+                                                        edited.push((
+                                                            provider.id.clone(),
+                                                            item.key.clone(),
+                                                            value,
+                                                        ));
+                                                    }
+                                                },
+                                            );
+                                        } else if let Some(value) = menu_text_field(
+                                            ui,
+                                            &format!("{}:{}", provider.id, item.key),
+                                            &item.label,
+                                            &current,
+                                            &item.hint.clone().unwrap_or_default(),
+                                        ) {
+                                            edited.push((
+                                                provider.id.clone(),
+                                                item.key.clone(),
+                                                value,
+                                            ));
+                                        }
+                                    }
+                                    ui.add_space(8.0);
+                                }
+                            }
+
+                            // > Provider Server
+                            modal_section(ui, palette, &gettext(locale, "Provider Server"));
+                            theme::text(
+                                ui,
+                                gettext(
+                                    locale,
+                                    "Runs the provider fetch layer in a standalone server (server_v1/). Off = the local fallback chain answers.",
+                                ),
+                                theme::regular(12.0),
+                                palette.dim,
+                            );
+                            ui.add_space(6.0);
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Use provider server"),
+                                None,
+                                |ui| {
+                                    if modal_switch(ui, palette, server_enabled) {
+                                        new_enabled = Some(!server_enabled);
+                                    }
+                                },
+                            );
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Route provider server through the CORS proxy"),
+                                None,
+                                |ui| {
+                                    if modal_switch(ui, palette, proxy_on) {
+                                        new_proxy = Some(!proxy_on);
+                                    }
+                                },
+                            );
+                            theme::text(
+                                ui,
+                                gettext(locale, "Server URL"),
+                                theme::semibold(13.0),
+                                palette.text,
+                            );
+                            ui.horizontal(|ui| {
+                                if let Some(value) = menu_text_field(
+                                    ui,
+                                    "server-url",
+                                    "",
+                                    &server_url,
+                                    crate::settings::DEFAULT_LYRICS_SERVER_URL,
+                                ) {
+                                    new_url = Some(value);
+                                }
+                                if theme::pill_button(
+                                    ui,
+                                    palette,
+                                    &gettext(locale, "Test"),
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    test_server = true;
+                                }
+                            });
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Server status"),
+                                None,
+                                |ui| {
+                                    theme::text(
+                                        ui,
+                                        &status,
+                                        theme::regular(13.0),
+                                        palette.text,
+                                    );
+                                },
+                            );
+
+                            // > Proxy Services
+                            modal_section(ui, palette, &gettext(locale, "Proxy Services"));
+                            theme::text(
+                                ui,
+                                gettext(
+                                    locale,
+                                    "Changes apply to the next fetch. {url} in the CORS proxy template is replaced with the request URL.",
+                                ),
+                                theme::regular(12.0),
+                                palette.dim,
+                            );
+                            ui.add_space(6.0);
+                            theme::text(
+                                ui,
+                                gettext(locale, "CORS Proxy"),
+                                theme::semibold(13.0),
+                                palette.text,
+                            );
+                            ui.horizontal(|ui| {
+                                if let Some(value) = menu_text_field(
+                                    ui,
+                                    "server-proxy-template",
+                                    "",
+                                    &proxy_template,
+                                    "CORS Proxy Template",
+                                ) {
+                                    new_template = Some(value);
+                                }
+                                if theme::pill_button(
+                                    ui,
+                                    palette,
+                                    &gettext(locale, "Reset"),
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    reset_template = true;
+                                }
+                            });
+                            ui.add_space(8.0);
+                            theme::text(
+                                ui,
+                                gettext(locale, "FlareSolverr"),
+                                theme::semibold(13.0),
+                                palette.text,
+                            );
+                            ui.horizontal(|ui| {
+                                if let Some(value) = menu_text_field(
+                                    ui,
+                                    "server-flaresolverr",
+                                    "",
+                                    &flare_url,
+                                    "FlareSolverr URL",
+                                ) {
+                                    new_flare = Some(value);
+                                }
+                                if theme::pill_button(
+                                    ui,
+                                    palette,
+                                    &gettext(locale, "Reset"),
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    reset_flare = true;
+                                }
+                            });
+
+                            // > Debug
+                            modal_section(ui, palette, &gettext(locale, "Debug"));
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Show debug button"),
+                                Some("Adds a debug button next to the lyrics providers button (fetch-overlay controls)."),
+                                |ui| {
+                                    if modal_switch(ui, palette, debug_on) {
+                                        new_debug = Some(!debug_on);
+                                    }
+                                },
+                            );
+                        });
+                });
         });
+    ctx.data_mut(|data| data.insert_temp(id, open && !close));
+    if let Some(delay) = new_delay {
+        app.actions.push(Action::SetLyricsGlobalDelayMs(delay));
+    }
+    if let Some(size) = new_font {
+        app.actions.push(Action::SetLyricsFontSize(size));
+    }
+    if let Some(seconds) = new_nextup {
+        app.actions.push(Action::SetLyricsNextupTime(seconds));
+    }
+    if let Some(alignment) = new_alignment {
+        app.actions.push(Action::SetLyricsAlignment(alignment));
+    }
+    if let Some(count) = new_before {
+        app.actions.push(Action::SetLyricsLinesBefore(count));
+    }
+    if let Some(count) = new_after {
+        app.actions.push(Action::SetLyricsLinesAfter(count));
+    }
+    if let Some(on) = new_scroll {
+        app.actions.push(Action::SetLyricsNextupScroll(on));
+    }
+    if let Some(on) = new_timer {
+        app.actions.push(Action::SetLyricsNextlineTimer(on));
+    }
+    if let Some(threshold) = new_ja {
+        app.actions.push(Action::SetLyricsJaThreshold(threshold));
+    }
+    if let Some(threshold) = new_hans {
+        app.actions.push(Action::SetLyricsHansThreshold(threshold));
+    }
     if let Some(on) = new_enabled {
         app.actions.push(Action::SetLyricsServerEnabled(on));
+    }
+    if let Some(on) = new_proxy {
+        app.actions.push(Action::SetLyricsServerProxy(on));
     }
     if let Some(url) = new_url {
         app.actions.push(Action::SetLyricsServerUrl(url));
     }
-    if let Some(on) = new_proxy {
-        app.actions.push(Action::SetLyricsServerProxy(on));
+    if test_server {
+        app.actions.push(Action::TestLyricsServer);
+    }
+    if reset_template {
+        app.actions.push(Action::SetLyricsServerProxyTemplate(
+            "https://lokzz.uk.to:43213/{url}".to_string(),
+        ));
+    }
+    if reset_flare {
+        app.actions.push(Action::SetLyricsServerFlaresolverrUrl(
+            "http://lokzz.uk.to:8191/v1".to_string(),
+        ));
     }
     if let Some(template) = new_template {
         app.actions
@@ -2020,6 +2610,12 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     if let Some(url) = new_flare {
         app.actions
             .push(Action::SetLyricsServerFlaresolverrUrl(url));
+    }
+    if let Some(on) = new_debug {
+        app.actions.push(Action::SetLyricsDebugButton(on));
+    }
+    if let Some(order) = reordered {
+        app.actions.push(Action::SetLyricsServerProviders(order));
     }
     for (id, on) in toggled {
         app.actions

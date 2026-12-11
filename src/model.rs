@@ -1460,6 +1460,11 @@ pub enum Action {
     SetLyricsServerProviderEnabled(String, bool),
     /// One provider config value, by provider id and key.
     SetLyricsServerProviderValue(String, String, String),
+    /// Ask the lyric server for a sweep of the current track (its meta
+    /// and roster answers refresh the settings panel's status).
+    TestLyricsServer,
+    /// Replace the preferred lyric-server provider queue order.
+    SetLyricsServerProviders(Vec<String>),
     /// Show the lyrics debug button.
     SetLyricsDebugButton(bool),
     /// Freeze the overlay removal sequence.
