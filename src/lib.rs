@@ -30,8 +30,8 @@ pub mod look;
 pub mod lyrics;
 pub mod lyrics_convert;
 pub mod lyrics_detect_data;
-pub mod lyrics_view;
 pub mod lyrics_server;
+pub mod lyrics_view;
 #[cfg(target_os = "macos")]
 pub mod mac_links;
 pub mod mac_menu;
