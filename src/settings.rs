@@ -142,8 +142,8 @@ pub fn lyrics_anchor_fraction(percent: f32) -> f32 {
 #[serde(rename_all = "snake_case")]
 pub enum LyricsAlignment {
     Left,
-    #[default]
     Centre,
+    #[default]
     Right,
 }
 
@@ -922,7 +922,7 @@ impl Default for Settings {
             lyrics_font_size: LYRICS_FONT_SIZE_DEFAULT,
             lyrics_lines_before: 0,
             lyrics_lines_after: 2,
-            lyrics_alignment: LyricsAlignment::Centre,
+            lyrics_alignment: LyricsAlignment::Right,
             lyrics_nextup_time: LYRICS_NEXTUP_DEFAULT,
             lyrics_nextup_scroll: true,
             lyrics_nextline_timer: true,
@@ -1939,7 +1939,7 @@ mod tests {
         assert_eq!(old.lyrics_font_size, super::LYRICS_FONT_SIZE_DEFAULT);
         assert_eq!(old.lyrics_lines_before, 0);
         assert_eq!(old.lyrics_lines_after, 2);
-        assert_eq!(old.lyrics_alignment, super::LyricsAlignment::Centre);
+        assert_eq!(old.lyrics_alignment, super::LyricsAlignment::Right);
         assert_eq!(old.lyrics_nextup_time, super::LYRICS_NEXTUP_DEFAULT);
         assert!(old.lyrics_nextup_scroll && old.lyrics_nextline_timer);
         assert_eq!(old.lyrics_global_delay_ms, 0);

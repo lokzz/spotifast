@@ -614,26 +614,60 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
 
 // ---- header: mode tabs and the config cluster ------------------------------
 
-/// A mode tab's label, with the lock's bullet when this tab is pinned.
-fn mode_tab_label(app: &App, mode: LyricsMode) -> String {
+/// The mode the tabs should mark as shown: the store derivation, falling
+/// back to the legacy-derived result (demo surfaces seed only that).
+fn shown_mode(app: &App) -> Option<LyricsMode> {
+    if let Some(mode) = app.lyrics_mode() {
+        return Some(mode);
+    }
+    let fetched = displayed_fetched(app)?;
+    derive_mode(
+        app.lyrics_track.explicit_mode,
+        app.settings.lyrics_mode_lock,
+        |mode| fetched.fills(mode),
+    )
+}
+
+/// A mode tab's label: a bullet marks the shown tab (and, as in the
+/// reference, a pinned lock on any tab).
+fn mode_tab_label(app: &App, mode: LyricsMode, shown_mode: Option<LyricsMode>) -> String {
     let name = match mode {
         LyricsMode::Karaoke => gettext(app.locale, "Karaoke"),
         LyricsMode::Synced => gettext(app.locale, "Synced"),
         LyricsMode::Unsynced => gettext(app.locale, "Unsynced"),
     };
-    if app.settings.lyrics_mode_lock == Some(mode) {
+    if shown_mode == Some(mode) || app.settings.lyrics_mode_lock == Some(mode) {
         format!("\u{2022} {name}")
     } else {
         name.to_string()
     }
 }
 
-/// One mode tab: click chooses it for this track; double-click or
-/// right-click pins (or unpins) it as the persisted lock.
-fn mode_tab(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, mode: LyricsMode) {
-    let shown = app.lyrics_mode() == Some(mode);
-    let label = mode_tab_label(app, mode);
-    let response = theme::soft_button(ui, palette, None, &label, shown);
+/// One mode tab: plain text (no pill), bright when shown with its bullet;
+/// click chooses it for this track; double-click or right-click pins (or
+/// unpins) it as the persisted lock.
+fn mode_tab(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    mode: LyricsMode,
+    shown_mode: Option<LyricsMode>,
+) {
+    let shown = shown_mode == Some(mode);
+    let label = mode_tab_label(app, mode, shown_mode);
+    let color = if shown {
+        palette.text
+    } else {
+        palette.secondary
+    };
+    let response = ui.add(
+        egui::Label::new(
+            egui::RichText::new(&label)
+                .font(theme::semibold(13.0))
+                .color(color),
+        )
+        .sense(Sense::click()),
+    );
     if response.double_clicked() || response.secondary_clicked() {
         app.actions.push(Action::LockLyricsMode(mode));
     } else if response.clicked() {
@@ -643,34 +677,30 @@ fn mode_tab(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, mode: Ly
 
 fn header(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     ui.horizontal(|ui| {
-        theme::text(
-            ui,
-            gettext(app.locale, "Lyrics"),
-            theme::bold(18.0),
-            palette.text,
-        );
-        ui.add_space(16.0);
+        // No heading: the tabs sit where the reference puts them, at the
+        // top left of the view.
         // The three data tabs are always offered, data or not; a missing
         // slot shows the unavailable face in the body.
+        let shown_mode = shown_mode(app);
         let reserve = 190.0;
         let available = (ui.available_width() - reserve).max(80.0);
         let mut needed = 0.0;
         let mut widths = Vec::new();
         for mode in LyricsMode::ALL {
-            let label = mode_tab_label(app, mode);
+            let label = mode_tab_label(app, mode, shown_mode);
             let w = ui
                 .painter()
                 .layout_no_wrap(label, theme::semibold(13.0), palette.text)
                 .size()
                 .x
-                + 22.0;
+                + 6.0;
             widths.push(w);
-            needed += w + 4.0;
+            needed += w + 14.0;
         }
         if needed <= available {
             for mode in LyricsMode::ALL {
-                mode_tab(app, ui, palette, mode);
-                ui.add_space(4.0);
+                mode_tab(app, ui, palette, mode, shown_mode);
+                ui.add_space(14.0);
             }
         } else {
             // Overflow collapses into a More menu, narrowest tabs last.
@@ -685,8 +715,8 @@ fn header(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                 shown_width += w + 4.0;
             }
             for mode in &shown {
-                mode_tab(app, ui, palette, *mode);
-                ui.add_space(4.0);
+                mode_tab(app, ui, palette, *mode, shown_mode);
+                ui.add_space(14.0);
             }
             let hidden: Vec<LyricsMode> = LyricsMode::ALL
                 .into_iter()
@@ -702,9 +732,8 @@ fn header(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                 .show(&response, |menu| {
                     let ui = menu.ui();
                     for mode in &hidden {
-                        let label = mode_tab_label(app, *mode);
-                        let item =
-                            ui.selectable_label(app.lyrics_mode() == Some(*mode), label.as_str());
+                        let label = mode_tab_label(app, *mode, shown_mode);
+                        let item = ui.selectable_label(shown_mode == Some(*mode), label.as_str());
                         if item.double_clicked() || item.secondary_clicked() {
                             locked = Some(*mode);
                         } else if item.clicked() {
@@ -730,6 +759,24 @@ fn header(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
             }
         });
     });
+}
+
+/// One config-cluster button: its icon centred in a dark rounded square,
+/// as the reference's bottom-right icon row draws them.
+fn cluster_icon_button(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    icon: Icon,
+    tip: &str,
+) -> egui::Response {
+    egui::Frame::new()
+        .fill(palette.surface)
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::same(7))
+        .show(ui, |ui| {
+            theme::icon_button(ui, icon, 16.0, palette.secondary, palette.text, tip)
+        })
+        .inner
 }
 
 /// The bottom-right config cluster: providers, translation, adjustments,
@@ -846,14 +893,7 @@ fn menu_text_field(
 /// footers, and Find one more / Find all.
 fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let locale = app.locale;
-    let response = theme::icon_button(
-        ui,
-        Icon::ListMusic,
-        18.0,
-        palette.secondary,
-        palette.text,
-        &gettext(locale, "Providers"),
-    );
+    let response = cluster_icon_button(ui, palette, Icon::ListMusic, &gettext(locale, "Providers"));
     let mode = app.lyrics_mode();
     let displayed_id = app.lyrics_track.displayed_id.clone();
     let searching_rows: Vec<String> = app
@@ -1055,14 +1095,7 @@ fn support_cells(ui: &mut egui::Ui, palette: &theme::Palette, result: &FetchedLy
 /// detect thresholds.
 fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let locale = app.locale;
-    let response = theme::icon_button(
-        ui,
-        Icon::Globe,
-        18.0,
-        palette.secondary,
-        palette.text,
-        &gettext(locale, "Translation"),
-    );
+    let response = cluster_icon_button(ui, palette, Icon::Globe, &gettext(locale, "Translation"));
     let result = displayed_fetched(app);
     let family_modes: Option<(&'static str, Vec<&'static str>, String)> = {
         let language = language_code(app, result.as_ref());
@@ -1328,12 +1361,10 @@ fn language_code(app: &mut App, result: Option<&FetchedLyrics>) -> Option<String
 /// timer, centred stack, delays and the tempo override pin.
 fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let locale = app.locale;
-    let response = theme::icon_button(
+    let response = cluster_icon_button(
         ui,
+        palette,
         Icon::AudioLines,
-        18.0,
-        palette.secondary,
-        palette.text,
         &gettext(locale, "Adjustments"),
     );
     let settings = &app.settings;
@@ -1543,12 +1574,10 @@ fn toggle_row(ui: &mut egui::Ui, label: &str, checked: bool, out: &mut Option<bo
 /// config values.
 fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let locale = app.locale;
-    let response = theme::icon_button(
+    let response = cluster_icon_button(
         ui,
+        palette,
         Icon::Settings,
-        18.0,
-        palette.secondary,
-        palette.text,
         &gettext(locale, "Lyric server"),
     );
     let enabled = app.settings.lyrics_server_enabled;
@@ -1721,14 +1750,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
 /// freeze the overlay removal, or hide the button again.
 fn debug_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let locale = app.locale;
-    let response = theme::icon_button(
-        ui,
-        Icon::CircleAlert,
-        18.0,
-        palette.secondary,
-        palette.text,
-        &gettext(locale, "Debug"),
-    );
+    let response = cluster_icon_button(ui, palette, Icon::CircleAlert, &gettext(locale, "Debug"));
     let no_remove = app.settings.lyrics_overlay_no_remove;
     let debug_on = app.settings.lyrics_debug_button;
     let mut new_no_remove: Option<bool> = None;
@@ -1797,9 +1819,10 @@ impl MakePause for TimedRow {
     }
 }
 
-/// The view colours, mapped from the palette as the reference settings
-/// intend: active is the accent, inactive the quiet tone, next-up its own
-/// step between them.
+/// The view colours: the sung line takes the palette's text colour
+/// (white on dark, as the reference's active colour defaults to its text
+/// colour — never the accent), inactive lines the quiet tone, next-up its
+/// own step between them.
 struct RowColours {
     active: Color32,
     quiet: Color32,
@@ -1818,7 +1841,7 @@ fn row_colours(app: &App, palette: &theme::Palette) -> RowColours {
     } else {
         palette.secondary
     };
-    let active = app.palette.accent;
+    let active = palette.text;
     RowColours {
         next_up: blend(quiet, active, 0.55),
         active,
@@ -1849,7 +1872,10 @@ fn body(
             }
         }
     }
-    let playing_timed = render_body(app, ui, palette, viewport, salt);
+    let (playing_timed, credit_result) = render_body(app, ui, palette, viewport, salt);
+    if let Some(found) = &credit_result {
+        credit_caption(app, ui, palette, viewport, found);
+    }
     config_cluster(app, ui, palette, viewport);
     overlay_blocks(app, ui, palette, viewport);
     if let Some(mode) = playing_timed {
@@ -1859,15 +1885,57 @@ fn body(
     }
 }
 
+/// The provider credit caption at the viewport's bottom right, as the
+/// reference draws it: who provided the words, plus any copyright lines.
+fn credit_caption(
+    app: &App,
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    viewport: Rect,
+    result: &FetchedLyrics,
+) {
+    // A local file's own words carry no credit, as in the reference.
+    if result.fallback && result.source_id.as_deref() == Some("local") {
+        return;
+    }
+    let name = result
+        .source_name
+        .clone()
+        .filter(|name| !name.is_empty())
+        .or_else(|| result.source_id.clone());
+    let Some(name) = name else {
+        return;
+    };
+    let mut text = gettext(app.locale, "Lyrics provided by {name}")
+        .replace("{name}", &name)
+        .to_string();
+    if let Some(copyright) = &result.copyright {
+        for line in copyright.lines() {
+            let line = line.trim();
+            if !line.is_empty() {
+                text.push_str(&format!(" • {line}"));
+            }
+        }
+    }
+    ui.painter().text(
+        pos2(viewport.right() - 16.0, viewport.bottom() - 60.0),
+        egui::Align2::RIGHT_TOP,
+        text,
+        theme::regular(12.0),
+        palette.dim,
+    );
+}
+
 /// Renders the state and the lines; returns the mode when a timed view is
-/// playing (for the repaint cadence), else `None`.
+/// playing (for the repaint cadence) and the displayed result (for the
+/// credit caption), each when there is one.
 fn render_body(
     app: &mut App,
     ui: &mut egui::Ui,
     palette: &theme::Palette,
     viewport: Rect,
     salt: &'static str,
-) -> Option<LyricsMode> {
+) -> (Option<LyricsMode>, Option<FetchedLyrics>) {
     let Some(now) = app.now_playing() else {
         widgets::empty_state(
             ui,
@@ -1876,7 +1944,7 @@ fn render_body(
             &gettext(app.locale, "Nothing playing"),
             &gettext(app.locale, "Play a song to see its lyrics."),
         );
-        return None;
+        return (None, None);
     };
     // Resolve the mode and the displayed result over stored results (or
     // the legacy-derived one for surfaces that seed the old field).
@@ -1933,7 +2001,7 @@ fn render_body(
                 );
             }
         }
-        return None;
+        return (None, None);
     };
     if result.instrumental {
         widgets::empty_state(
@@ -1943,15 +2011,15 @@ fn render_body(
             &gettext(app.locale, "Instrumental"),
             &gettext(app.locale, "No timed lyrics for this track."),
         );
-        return None;
+        return (None, None);
     }
     let Some(mode) = derived_mode else {
         unavailable_face(ui, palette);
-        return None;
+        return (None, None);
     };
     if !result.fills(mode) {
         unavailable_face(ui, palette);
-        return None;
+        return (None, None);
     }
 
     let delay = app.lyrics_delay_for(&now.uri);
@@ -1968,7 +2036,7 @@ fn render_body(
             let lines = result.unsynced.clone().unwrap_or_default();
             let composed = compose_for(app, &result, mode, &lines, display_below);
             unsynced_rows(app, ui, palette, viewport, &composed, font_size, &colours);
-            None
+            (None, Some(result.clone()))
         }
         LyricsMode::Synced => {
             let lines = result.synced.clone().unwrap_or_default();
@@ -1993,7 +2061,7 @@ fn render_body(
                 false,
                 now.playing,
             );
-            now.playing.then_some(mode)
+            (now.playing.then_some(mode), Some(result.clone()))
         }
         LyricsMode::Karaoke => {
             let lines = result.karaoke.clone().unwrap_or_default();
@@ -2043,7 +2111,7 @@ fn render_body(
                 true,
                 now.playing,
             );
-            now.playing.then_some(mode)
+            (now.playing.then_some(mode), Some(result.clone()))
         }
     }
 }
