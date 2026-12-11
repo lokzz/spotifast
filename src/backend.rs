@@ -5023,6 +5023,7 @@ impl Worker {
                 events: events.clone(),
                 uri: request.uri.clone(),
                 generation: request.generation,
+                session: request.generation,
             };
             let prefetch = request.prefetch;
             let outcome = match (&http, request.server.enabled) {
@@ -6728,13 +6729,16 @@ struct LyricsPump {
     events: std::sync::mpsc::Sender<Event>,
     uri: String,
     generation: u64,
+    /// The overlay session these progress events belong to. Usually the
+    /// request's generation; a promoted prefetch keeps its own block.
+    session: u64,
 }
 
 impl LyricsPump {
     fn progress(&self, event: crate::lyrics_view::LyricsSweepEvent) {
         let _ = self.events.send(Event::LyricsProgress {
             uri: self.uri.clone(),
-            generation: self.generation,
+            generation: self.session,
             event,
         });
     }
@@ -6795,6 +6799,161 @@ fn filled_modes(result: &crate::lyrics::FetchedLyrics) -> Vec<crate::lyrics::Lyr
         .collect()
 }
 
+/// Translates one sweep's wire frames into overlay progress and store
+/// events. The wire `done` only records that the queue drained: the
+/// overlay's `Settled` is held until [`Self::finish`] at stream end, so a
+/// parked provider's row stays searching (hourglass) through its late
+/// landing instead of reconciling to a miss at `done` — the reference's
+/// done/settled split.
+struct SweepTranslator<'a> {
+    pump: &'a LyricsPump,
+    session: u64,
+    prefetch: bool,
+    uri: String,
+    cache_dir: std::path::PathBuf,
+    server_version: String,
+    seen_try: Vec<String>,
+    seen_outcome: Vec<String>,
+    stored: Vec<crate::lyrics::FetchedLyrics>,
+    done_seen: bool,
+}
+
+impl<'a> SweepTranslator<'a> {
+    fn on_wire(&mut self, event: crate::lyrics_server::WireEvent) {
+        use crate::lyrics_server::WireEvent;
+        use crate::lyrics_view::LyricsSweepEvent;
+        let session = self.session;
+        // An outcome must never reach the overlay before its try.
+        if event.is_outcome()
+            && let Some(id) = event.id()
+            && !self.seen_try.iter().any(|seen| seen == id)
+        {
+            self.seen_try.push(id.to_string());
+            self.pump.progress(LyricsSweepEvent::Try {
+                session,
+                id: id.to_string(),
+            });
+        }
+        match event {
+            WireEvent::Try { id } => {
+                if !self.seen_try.contains(&id) {
+                    self.seen_try.push(id.clone());
+                }
+                self.pump.progress(LyricsSweepEvent::Try { session, id });
+            }
+            WireEvent::Stage { id, n, total, name } => {
+                self.pump.progress(LyricsSweepEvent::Stage {
+                    session,
+                    id,
+                    n,
+                    total,
+                    name,
+                });
+            }
+            WireEvent::Stored {
+                id,
+                slots,
+                cached,
+                payload,
+            } => {
+                self.seen_outcome.push(id.clone());
+                ingest_stored(
+                    self.pump,
+                    session,
+                    &id,
+                    payload,
+                    &slots,
+                    false,
+                    cached,
+                    self.prefetch,
+                    &self.uri.clone(),
+                    &self.cache_dir.clone(),
+                    &self.server_version.clone(),
+                    &mut self.stored,
+                );
+            }
+            WireEvent::LateStored { id, slots, payload } => {
+                self.seen_outcome.push(id.clone());
+                ingest_stored(
+                    self.pump,
+                    session,
+                    &id,
+                    payload,
+                    &slots,
+                    true,
+                    false,
+                    self.prefetch,
+                    &self.uri.clone(),
+                    &self.cache_dir.clone(),
+                    &self.server_version.clone(),
+                    &mut self.stored,
+                );
+            }
+            WireEvent::Miss { id, reason } => {
+                self.seen_outcome.push(id.clone());
+                self.pump.progress(LyricsSweepEvent::MissRow {
+                    session,
+                    id,
+                    reason,
+                });
+            }
+            WireEvent::LateDropped { id, reason } => {
+                self.seen_outcome.push(id.clone());
+                self.pump.progress(LyricsSweepEvent::MissRow {
+                    session,
+                    id,
+                    reason,
+                });
+            }
+            WireEvent::Parked { id } => {
+                self.pump.progress(LyricsSweepEvent::Parked { session, id });
+            }
+            WireEvent::Done { .. } => {
+                self.done_seen = true;
+            }
+            WireEvent::Unknown(_) => {}
+        }
+    }
+
+    /// The ids with a validated stored result, for the settled footer.
+    fn found_ids(&self) -> Vec<String> {
+        self.stored
+            .iter()
+            .filter_map(|result| result.source_id.clone())
+            .collect()
+    }
+
+    /// Ends the sweep at stream close. On transport failure every queued
+    /// provider the stream never answered first reads as a miss, so the
+    /// overlay finishes instead of spinning rows forever; either way the
+    /// one `Settled` lands here, after every late frame.
+    fn finish(&mut self, queue: &[String], transport_failure: bool) {
+        use crate::lyrics_view::LyricsSweepEvent;
+        let session = self.session;
+        if transport_failure {
+            let found_ids = self.found_ids();
+            for id in queue {
+                if !self.seen_outcome.contains(id) && !found_ids.contains(id) {
+                    if !self.seen_try.contains(id) {
+                        self.pump.progress(LyricsSweepEvent::Try {
+                            session,
+                            id: id.clone(),
+                        });
+                    }
+                    self.pump.progress(LyricsSweepEvent::MissRow {
+                        session,
+                        id: id.clone(),
+                        reason: "server unreachable".to_string(),
+                    });
+                }
+            }
+        }
+        let found_ids = self.found_ids();
+        self.pump
+            .progress(LyricsSweepEvent::Settled { session, found_ids });
+    }
+}
+
 /// Runs the server fetch for one request: meta and roster, a disk-cache
 /// seed, then the SSE sweep over whatever is left. Transport failure is
 /// not an answer: with nothing stored it reports `Fallback` so the data
@@ -6806,10 +6965,9 @@ async fn run_server_sweep(
     request: &LyricsRequest,
     cache_dir: &std::path::Path,
 ) -> LyricsFetchOutcome {
-    use crate::lyrics_server::WireEvent;
     use crate::lyrics_view::{LyricsSweepEvent, OverlaySessionKind};
     let config = &request.server;
-    let session = request.generation;
+    let session = pump.session;
     let prefetch = request.prefetch;
     let meta = match crate::lyrics_server::fetch_meta(http, config).await {
         Ok(meta) => meta,
@@ -6932,149 +7090,37 @@ async fn run_server_sweep(
         park_ms: crate::lyrics_server::PARK_MS,
         sweep_id: format!("{}-{session}", request.uri.len()),
     };
-    let mut seen_try: Vec<String> = Vec::new();
-    let mut seen_outcome: Vec<String> = Vec::new();
-    let mut sweep_stored: Vec<crate::lyrics::FetchedLyrics> = stored;
     let chunk_timeout =
         std::time::Duration::from_millis(u64::from(crate::lyrics_server::PARK_MS) + 5000);
-    let transport_failure = {
-        let cache_dir = cache_dir.to_path_buf();
-        let server_version = meta.server_version.clone();
-        let uri = request.uri.clone();
-        let outcome =
-            crate::lyrics_server::sweep(http, config, &body, chunk_timeout, |event: WireEvent| {
-                // An outcome must never reach the overlay before its try.
-                if event.is_outcome()
-                    && let Some(id) = event.id()
-                    && !seen_try.iter().any(|seen| seen == id)
-                {
-                    seen_try.push(id.to_string());
-                    pump.progress(LyricsSweepEvent::Try {
-                        session,
-                        id: id.to_string(),
-                    });
-                }
-                match event {
-                    WireEvent::Try { id } => {
-                        if !seen_try.contains(&id) {
-                            seen_try.push(id.clone());
-                        }
-                        pump.progress(LyricsSweepEvent::Try { session, id });
-                    }
-                    WireEvent::Stage { id, n, total, name } => {
-                        pump.progress(LyricsSweepEvent::Stage {
-                            session,
-                            id,
-                            n,
-                            total,
-                            name,
-                        });
-                    }
-                    WireEvent::Stored {
-                        id,
-                        slots,
-                        cached,
-                        payload,
-                    } => {
-                        seen_outcome.push(id.clone());
-                        ingest_stored(
-                            pump,
-                            session,
-                            &id,
-                            payload,
-                            &slots,
-                            false,
-                            cached,
-                            prefetch,
-                            &uri,
-                            &cache_dir,
-                            &server_version,
-                            &mut sweep_stored,
-                        );
-                    }
-                    WireEvent::LateStored { id, slots, payload } => {
-                        seen_outcome.push(id.clone());
-                        ingest_stored(
-                            pump,
-                            session,
-                            &id,
-                            payload,
-                            &slots,
-                            true,
-                            false,
-                            prefetch,
-                            &uri,
-                            &cache_dir,
-                            &server_version,
-                            &mut sweep_stored,
-                        );
-                    }
-                    WireEvent::Miss { id, reason } => {
-                        seen_outcome.push(id.clone());
-                        pump.progress(LyricsSweepEvent::MissRow {
-                            session,
-                            id,
-                            reason,
-                        });
-                    }
-                    WireEvent::LateDropped { id, reason } => {
-                        seen_outcome.push(id.clone());
-                        pump.progress(LyricsSweepEvent::MissRow {
-                            session,
-                            id,
-                            reason,
-                        });
-                    }
-                    WireEvent::Parked { id } => {
-                        pump.progress(LyricsSweepEvent::Parked { session, id });
-                    }
-                    WireEvent::Done { hits } => {
-                        pump.progress(LyricsSweepEvent::Settled {
-                            session,
-                            found_ids: hits,
-                        });
-                    }
-                    WireEvent::Unknown(_) => {}
-                }
-            })
-            .await;
-        match outcome {
-            Ok(outcome) if outcome.done_seen => false,
-            Ok(_) => true,
-            Err(error) => {
-                log::debug!("lyric server sweep failed: {error:#}");
-                true
-            }
+    let mut translator = SweepTranslator {
+        pump,
+        session,
+        prefetch,
+        uri: request.uri.clone(),
+        cache_dir: cache_dir.to_path_buf(),
+        server_version: meta.server_version.clone(),
+        seen_try: Vec::new(),
+        seen_outcome: Vec::new(),
+        stored,
+        done_seen: false,
+    };
+    let outcome = crate::lyrics_server::sweep(http, config, &body, chunk_timeout, |event| {
+        translator.on_wire(event);
+    })
+    .await;
+    let transport_failure = match outcome {
+        Ok(outcome) if outcome.done_seen => false,
+        Ok(_) => true,
+        Err(error) => {
+            log::debug!("lyric server sweep failed: {error:#}");
+            true
         }
     };
-    if transport_failure {
-        // Every queued provider the stream never answered reads as a miss,
-        // so the overlay finishes instead of spinning rows forever.
-        let found_ids: Vec<String> = sweep_stored
-            .iter()
-            .filter_map(|result| result.source_id.clone())
-            .collect();
-        for id in &sweep_queue {
-            if !seen_outcome.contains(id) && !found_ids.contains(id) {
-                if !seen_try.contains(id) {
-                    pump.progress(LyricsSweepEvent::Try {
-                        session,
-                        id: id.clone(),
-                    });
-                }
-                pump.progress(LyricsSweepEvent::MissRow {
-                    session,
-                    id: id.clone(),
-                    reason: "server unreachable".to_string(),
-                });
-            }
-        }
-        pump.progress(LyricsSweepEvent::Settled { session, found_ids });
-        if sweep_stored.is_empty() {
-            return LyricsFetchOutcome::Fallback;
-        }
+    translator.finish(&sweep_queue, transport_failure);
+    if transport_failure && translator.stored.is_empty() {
+        return LyricsFetchOutcome::Fallback;
     }
-    LyricsFetchOutcome::Done(best_fetched(&sweep_stored, wanted))
+    LyricsFetchOutcome::Done(best_fetched(&translator.stored, wanted))
 }
 
 /// One `stored`/`late-stored` frame: ingest the payload into the store and
@@ -11492,5 +11538,86 @@ mod tests {
                 .try_iter()
                 .any(|event| matches!(event, Event::Playback(LocalPlayback::Failed(_))))
         );
+    }
+
+    /// The overlay settle is held until the stream ends: a parked
+    /// provider's late hit lands (and turns its row) before any
+    /// `Settled` is emitted, even though the wire `done` came first.
+    #[test]
+    fn sweep_settles_only_after_late_frames_land() {
+        use crate::lyrics_server::WireEvent;
+        use crate::lyrics_view::LyricsSweepEvent;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let root =
+            std::env::temp_dir().join(format!("spotifast-sweep-translator-{}", std::process::id()));
+        let pump = LyricsPump {
+            events: sender,
+            uri: "spotify:track:x".to_string(),
+            generation: 9,
+            session: 7,
+        };
+        let mut translator = SweepTranslator {
+            pump: &pump,
+            session: 7,
+            prefetch: false,
+            uri: "spotify:track:x".to_string(),
+            cache_dir: root.clone(),
+            server_version: "1.0.0".to_string(),
+            seen_try: Vec::new(),
+            seen_outcome: Vec::new(),
+            stored: Vec::new(),
+            done_seen: false,
+        };
+        let payload = |text: &str| {
+            serde_json::json!({
+                "synced": [{"startTime": 1000, "text": text}],
+            })
+        };
+        translator.on_wire(WireEvent::Try {
+            id: "slow".to_string(),
+        });
+        translator.on_wire(WireEvent::Parked {
+            id: "slow".to_string(),
+        });
+        translator.on_wire(WireEvent::Done {
+            hits: vec!["slow".to_string()],
+        });
+        // At the wire `done` the overlay has seen no settle yet.
+        let so_far: Vec<_> = receiver.try_iter().collect();
+        assert!(
+            !so_far.iter().any(|event| matches!(
+                event,
+                Event::LyricsProgress {
+                    event: LyricsSweepEvent::Settled { .. },
+                    ..
+                }
+            )),
+            "settled must wait for the parked provider"
+        );
+        translator.on_wire(WireEvent::LateStored {
+            id: "slow".to_string(),
+            slots: vec!["synced".to_string()],
+            payload: Some(payload("late words")),
+        });
+        translator.finish(&["slow".to_string()], false);
+        let rest: Vec<_> = receiver.try_iter().collect();
+        let kinds: Vec<String> = rest
+            .iter()
+            .filter_map(|event| match event {
+                Event::LyricsProgress { event, .. } => Some(format!("{event:?}")),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            kinds.iter().any(|kind| kind.starts_with("LateRow")),
+            "{kinds:?}"
+        );
+        assert!(
+            kinds.last().is_some_and(|kind| kind.starts_with("Settled")),
+            "{kinds:?}"
+        );
+        assert_eq!(translator.found_ids(), ["slow"]);
+        assert_eq!(translator.stored.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

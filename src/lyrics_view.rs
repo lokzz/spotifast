@@ -741,6 +741,12 @@ pub enum LyricsSweepEvent {
         session: u64,
         found_ids: Vec<String>,
     },
+    /// A newer request for the same track superseded this session: its
+    /// block turns cancelled (crimson header) and its deletion waits for
+    /// its own settle, exactly as a live block's does.
+    Superseded {
+        session: u64,
+    },
     Displayed {
         session: u64,
         id: String,
@@ -1018,6 +1024,11 @@ impl OverlayManager {
                     block.displayed_id = Some(id.clone());
                 }
             }
+            LyricsSweepEvent::Superseded { session } => {
+                if let Some(block) = self.block_mut(*session) {
+                    block.cancelled = true;
+                }
+            }
             LyricsSweepEvent::Settled { session, found_ids } => {
                 if let Some(block) = self.block_mut(*session)
                     && block.phase == OverlayPhase::Fetching
@@ -1236,7 +1247,13 @@ fn tick_block(block: &mut OverlayBlock, now_ms: u64, frozen: bool) -> bool {
             if frozen {
                 return false;
             }
-            let hold = if block.had_miss { 1250 } else { 0 };
+            // The red-to-green pause is only for a block with both: a miss
+            // is what the hits are being separated from.
+            let has_hits = block
+                .rows
+                .iter()
+                .any(|row| row.status == OverlayRowStatus::Found);
+            let hold = if block.had_miss && has_hits { 1250 } else { 0 };
             if now_ms >= block.phase_at_ms + hold {
                 let hits: Vec<usize> = block
                     .rows
@@ -1824,5 +1841,110 @@ mod tests {
         assert_eq!(manager.blocks[0].phase, OverlayPhase::Done);
         manager.tick(OVERLAY_TTL_MS + 1);
         assert!(manager.blocks.is_empty());
+    }
+
+    #[test]
+    fn a_parked_row_stays_searching_until_the_settle_lands_after_its_late_hit() {
+        // The reference holds the finish while a provider is parked: the
+        // block must not reconcile the row to a miss at `done` time.
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(9, OverlaySessionKind::Live, 1), 0);
+        manager.apply(
+            &LyricsSweepEvent::Try {
+                session: 9,
+                id: "slow".to_string(),
+            },
+            1,
+        );
+        manager.apply(
+            &LyricsSweepEvent::Parked {
+                session: 9,
+                id: "slow".to_string(),
+            },
+            2,
+        );
+        manager.tick(10_000);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::Fetching);
+        assert_eq!(
+            manager.blocks[0].rows[0].status,
+            OverlayRowStatus::Searching
+        );
+        manager.apply(
+            &LyricsSweepEvent::LateRow {
+                session: 9,
+                id: "slow".to_string(),
+                slots: vec![LyricsMode::Synced],
+            },
+            20_000,
+        );
+        manager.apply(
+            &LyricsSweepEvent::Settled {
+                session: 9,
+                found_ids: vec!["slow".to_string()],
+            },
+            20_001,
+        );
+        assert_eq!(manager.blocks[0].rows[0].status, OverlayRowStatus::Found);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::Done);
+        assert_eq!(manager.blocks[0].found_count, 1);
+    }
+
+    #[test]
+    fn a_superseded_block_turns_cancelled_and_still_settles() {
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(4, OverlaySessionKind::Live, 1), 0);
+        manager.apply(
+            &LyricsSweepEvent::Try {
+                session: 4,
+                id: "a".to_string(),
+            },
+            1,
+        );
+        manager.apply(&LyricsSweepEvent::Superseded { session: 4 }, 2);
+        assert!(manager.blocks[0].cancelled);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::Fetching);
+        // Its own settle still runs the removal sequence.
+        manager.apply(
+            &LyricsSweepEvent::Settled {
+                session: 4,
+                found_ids: vec![],
+            },
+            3,
+        );
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::Done);
+        assert!(manager.blocks[0].cancelled);
+    }
+
+    #[test]
+    fn the_red_to_green_pause_needs_both_hits_and_misses() {
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(11, OverlaySessionKind::Live, 1), 0);
+        manager.apply(
+            &LyricsSweepEvent::MissRow {
+                session: 11,
+                id: "only".to_string(),
+                reason: "no".to_string(),
+            },
+            1,
+        );
+        manager.apply(
+            &LyricsSweepEvent::Settled {
+                session: 11,
+                found_ids: vec![],
+            },
+            2,
+        );
+        // Done hold, red removal, then straight to header hold: with no
+        // hits there is no pause-before-hits to sit through.
+        manager.tick(1252);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveReds);
+        manager.tick(1402);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveReds);
+        manager.tick(1403);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::PauseBeforeHits);
+        manager.tick(1404);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHits);
+        manager.tick(1405);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::HeaderHold);
     }
 }

@@ -3253,12 +3253,21 @@ fn overlay_blocks(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, vi
                 && block.kind != crate::lyrics_view::OverlaySessionKind::CacheHit
                 && header_removed < 1
             {
-                let footer = format!(
-                    "> {} [{}/{}]",
-                    gettext(app.locale, "Finished!"),
-                    block.found_count,
-                    block.queue_size
-                );
+                let footer = if block.cancelled {
+                    format!(
+                        "{} [{}/{}]",
+                        gettext(app.locale, "Cancelled!"),
+                        block.found_count,
+                        block.rows.len()
+                    )
+                } else {
+                    format!(
+                        "> {} [{}/{}]",
+                        gettext(app.locale, "Finished!"),
+                        block.found_count,
+                        block.queue_size
+                    )
+                };
                 painter.text(
                     pos2(x, y + block_height),
                     egui::Align2::LEFT_TOP,
@@ -3335,6 +3344,9 @@ fn header_color(block: &crate::lyrics_view::OverlayBlock, palette: &theme::Palet
 
 fn overlay_header_line1(block: &crate::lyrics_view::OverlayBlock, fetching: bool) -> String {
     let reason = block.reason_history.join(" -> ");
+    if block.cancelled {
+        return format!("> Fetching providers... cancelled! ({reason})");
+    }
     match block.kind {
         crate::lyrics_view::OverlaySessionKind::CacheHit => {
             format!("> Fetching providers... done! [cached] ({reason})")

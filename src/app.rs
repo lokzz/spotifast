@@ -825,6 +825,9 @@ pub struct App {
     /// (uri, active line, since) of the last active-line change, for the
     /// 0.0s handoff timer's fade.
     pub lyrics_handoff: Option<(String, usize, Instant)>,
+    /// The newest lyric generation whose final answer was accepted; an
+    /// older sweep's final must not paint over a newer sweep's display.
+    pub lyrics_final_generation: u64,
     /// The Provider Server roster and versions, once a sweep names them.
     pub lyrics_roster: Vec<crate::lyrics_server::RosterProvider>,
     pub lyrics_server_meta: Option<crate::lyrics_server::Meta>,
@@ -1668,6 +1671,7 @@ impl App {
             lyrics_track_delays: lyrics_delays,
             lyrics_tempo_cache: Vec::new(),
             lyrics_handoff: None,
+            lyrics_final_generation: 0,
             lyrics_roster: Vec::new(),
             lyrics_server_meta: None,
             lyrics_overlay: Default::default(),
@@ -3385,11 +3389,13 @@ impl App {
                 },
                 Event::Lyrics {
                     uri,
-                    generation: _,
+                    generation,
                     result,
                     tempo_bpm,
                 } => {
-                    if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                    if self.accept_lyrics_final(generation)
+                        && self.lyrics_uri.as_deref() == Some(uri.as_str())
+                    {
                         if let Some(bpm) = tempo_bpm {
                             self.lyrics_tempo_cache.retain(|(held, _)| held != &uri);
                             self.lyrics_tempo_cache.push((uri.clone(), bpm));
@@ -4967,6 +4973,18 @@ impl App {
         }
     }
 
+    /// Whether a lyric sweep's final answer may paint: only the newest
+    /// generation seen so far may, so a superseded sweep finishing late
+    /// cannot overwrite a newer sweep's display (its stored results
+    /// still ingest — data is data — but its final does not paint).
+    pub fn accept_lyrics_final(&mut self, generation: u64) -> bool {
+        if generation < self.lyrics_final_generation {
+            return false;
+        }
+        self.lyrics_final_generation = generation;
+        true
+    }
+
     /// Stores one fetched result for the current track, replacing any
     /// earlier result from the same source, retiring its miss stamps for
     /// the slots it fills, and re-deriving which result is displayed.
@@ -5110,6 +5128,17 @@ impl App {
         stop_on_hit: bool,
         prefetch: bool,
     ) {
+        // A new painting request supersedes a still-running sweep for
+        // this track: its overlay block turns cancelled (its deletion
+        // still waits for its own settle).
+        if !prefetch && self.lyrics_searching() {
+            let previous = self.lyrics_generation;
+            let now_ms = self.lyrics_now_ms();
+            self.lyrics_overlay.apply(
+                &crate::lyrics_view::LyricsSweepEvent::Superseded { session: previous },
+                now_ms,
+            );
+        }
         self.lyrics_generation += 1;
         let generation = self.lyrics_generation;
         if !prefetch {
@@ -18498,6 +18527,19 @@ mod tests {
             at: Instant::now(),
         });
         assert!(app.lyrics_untried_queue(None).is_empty());
+        app.backend.shutdown();
+    }
+
+    /// A superseded sweep finishing late must not paint over a newer
+    /// sweep's display: only the newest final generation is accepted.
+    #[test]
+    fn a_stale_lyrics_final_never_paints_over_a_newer_one() {
+        let mut app = test_app("lyrics-final-generation");
+        assert!(app.accept_lyrics_final(5));
+        assert!(!app.accept_lyrics_final(4));
+        assert!(app.accept_lyrics_final(5));
+        assert!(app.accept_lyrics_final(9));
+        assert!(!app.accept_lyrics_final(7));
         app.backend.shutdown();
     }
 
