@@ -1949,12 +1949,16 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let disabled = settings.lyrics_server_disabled_providers.clone();
     let preferred = settings.lyrics_server_providers.clone();
     let values = settings.lyrics_server_values.clone();
-    let status = match &app.lyrics_server_meta {
-        Some(meta) if !meta.server_version.is_empty() => {
-            format!("connected ({})", meta.server_version)
+    let status = if app.lyrics_server_unreachable {
+        gettext(locale, "unreachable").to_string()
+    } else {
+        match &app.lyrics_server_meta {
+            Some(meta) if !meta.server_version.is_empty() => {
+                format!("connected ({})", meta.server_version)
+            }
+            Some(_) => "connected".to_string(),
+            None => gettext(locale, "not checked yet").to_string(),
         }
-        Some(_) => "connected".to_string(),
-        None => gettext(locale, "not checked yet").to_string(),
     };
     let mut close = false;
     let mut new_delay: Option<i32> = None;

@@ -836,6 +836,9 @@ pub struct App {
     /// The Provider Server roster and versions, once a sweep names them.
     pub lyrics_roster: Vec<crate::lyrics_server::RosterProvider>,
     pub lyrics_server_meta: Option<crate::lyrics_server::Meta>,
+    /// The last settings Test button answer was unreachable (until the
+    /// next successful roster fetch clears it).
+    pub lyrics_server_unreachable: bool,
     /// Fetch-overlay blocks for recent sweeps, driven by sweep events.
     pub lyrics_overlay: crate::lyrics_view::OverlayManager,
     /// Bumped per lyric request; sweep events carry it as their session.
@@ -1681,6 +1684,7 @@ impl App {
             lyrics_find_all_session: None,
             lyrics_roster: Vec::new(),
             lyrics_server_meta: None,
+            lyrics_server_unreachable: false,
             lyrics_overlay: Default::default(),
             lyrics_generation: 0,
             lyrics_overlay_base: Instant::now(),
@@ -3495,7 +3499,18 @@ impl App {
                 Event::LyricsRoster { roster, meta } => {
                     self.lyrics_roster = roster;
                     self.lyrics_server_meta = Some(meta);
+                    self.lyrics_server_unreachable = false;
                 }
+                Event::LyricsServerTested { result } => match result {
+                    Ok((roster, meta)) => {
+                        self.lyrics_roster = roster;
+                        self.lyrics_server_meta = Some(meta);
+                        self.lyrics_server_unreachable = false;
+                    }
+                    Err(()) => {
+                        self.lyrics_server_unreachable = true;
+                    }
+                },
                 Event::PlaylistCache {
                     account_id,
                     id,
@@ -15263,23 +15278,12 @@ impl App {
                 }
             }
             Action::TestLyricsServer => {
-                // A warm-only sweep of the playing track: the meta and
-                // roster answers refresh the settings panel's status.
-                if let Some(now) = self.now_playing()
-                    && !now.is_episode
-                    && !self.offline
-                {
-                    let query = crate::lyrics::Query {
-                        artist: now
-                            .artists
-                            .first()
-                            .map(|artist| artist.name.clone())
-                            .unwrap_or_default(),
-                        title: now.title.clone(),
-                        album: now.album_name.clone(),
-                        duration_ms: now.duration_ms,
-                    };
-                    self.send_lyrics_request(now.uri.clone(), query, None, None, None, true, true);
+                // Meta + roster only, merged at once (the reference's
+                // Test): no sweep runs, so Test never warms a cache or
+                // spins the overlay on the playing track.
+                if !self.offline {
+                    self.backend
+                        .send(Command::LyricsServerCheck(self.lyrics_server_config()));
                 }
             }
             Action::SetLyricsServerProviders(order) => {

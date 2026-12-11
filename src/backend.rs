@@ -921,6 +921,8 @@ pub enum Command {
     },
     /// The words of a track, from LRCLIB.
     Lyrics(Box<LyricsRequest>),
+    /// Meta + roster only, for the settings Test button: no sweep runs.
+    LyricsServerCheck(crate::lyrics_server::ServerConfig),
     /// The account's playlist tree, folders and all, from the session.
     Rootlist,
     /// Internal: a rootlist read completed for this signed-in session.
@@ -1189,6 +1191,17 @@ pub enum Event {
     LyricsRoster {
         roster: Vec<crate::lyrics_server::RosterProvider>,
         meta: crate::lyrics_server::Meta,
+    },
+    /// The settings Test button's answer: meta and roster merged at once,
+    /// or failure. Carries no error detail (the UI shows reachable or not).
+    LyricsServerTested {
+        result: Result<
+            (
+                Vec<crate::lyrics_server::RosterProvider>,
+                crate::lyrics_server::Meta,
+            ),
+            (),
+        >,
     },
     /// The account's playlist tree, folders and all, and which of its
     /// playlists take songs from this account.
@@ -2923,6 +2936,7 @@ impl Worker {
                     });
                 }
                 Command::Lyrics(request) => self.fetch_lyrics(*request),
+                Command::LyricsServerCheck(config) => self.check_lyrics_server(config),
                 Command::Rootlist => self.fetch_rootlist(),
                 Command::RootlistFinished { generation, result } => {
                     self.on_rootlist_finished(generation, result);
@@ -5023,6 +5037,34 @@ impl Worker {
             result,
         });
         self.start_album_type_lookup();
+    }
+
+    /// The settings Test button: meta and roster only, merged at once.
+    /// No sweep runs, so no provider is fetched and nothing is stored.
+    fn check_lyrics_server(&self, config: crate::lyrics_server::ServerConfig) {
+        let http = self.http.client();
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        tokio::spawn(async move {
+            let result = async {
+                let client = http.map_err(|_| ())?;
+                let meta = crate::lyrics_server::fetch_meta(&client, &config)
+                    .await
+                    .map_err(|_| ())?;
+                if meta.protocol_version != 0
+                    && meta.protocol_version != crate::lyrics_server::PROTOCOL_VERSION
+                {
+                    return Err(());
+                }
+                let roster = crate::lyrics_server::fetch_roster(&client, &config)
+                    .await
+                    .map_err(|_| ())?;
+                Ok((roster, meta))
+            }
+            .await;
+            let _ = events.send(Event::LyricsServerTested { result });
+            waker.wake();
+        });
     }
 
     fn fetch_lyrics(&self, request: LyricsRequest) {
