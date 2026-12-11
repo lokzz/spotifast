@@ -3945,14 +3945,16 @@ fn main_color_resolved(main: Color32, colours: &RowColours) -> Color32 {
 }
 
 /// The next-line timer's fixed slot past the content's right edge: the
-/// reference's 58px widened by half at the user's request, so the countdown
-/// sits farther from the lyric text. Fixed at every width (the reference's
-/// S9 decision: no media-query variants), and the scrolling list, which
-/// has no timer by that same design, is untouched.
-const TIMER_SLOT: f32 = 87.0;
+/// reference's 58px widened by a quarter (72px) at the user's request, so
+/// the countdown sits a little farther from the lyric text than the
+/// reference but closer than the earlier 87px. Fixed at every width (the
+/// reference's S9 decision: no media-query variants), and the scrolling
+/// list, which has no timer by that same design, is untouched.
+const TIMER_SLOT: f32 = 72.0;
 
-/// The parenthesised pause lead's wider slot: 1.5× the reference's 68px.
-const PAUSE_TIMER_SLOT: f32 = 102.0;
+/// The parenthesised pause lead's wider slot: the reference's 68px
+/// widened by a quarter (85px, down from 102px).
+const PAUSE_TIMER_SLOT: f32 = 85.0;
 
 fn timer_width(painter: &egui::Painter, text: &str, font_size: f32) -> f32 {
     painter
@@ -5040,12 +5042,13 @@ mod tests {
         assert_eq!(centres[2] + font / 2.0, pause_dots_width(font));
     }
 
-    /// The timer slots sit half again as far past the content edge as the
-    /// reference's fixed 58px/68px, at every width.
+    /// The timer slots sit a quarter again as far past the content edge
+    /// as the reference's fixed 58px/68px (pulled back in from 87px/102px
+    /// at the user's request), at every width.
     #[test]
-    fn timer_slots_are_one_and_a_half_times_the_reference_slots() {
-        assert_eq!(super::TIMER_SLOT, 87.0);
-        assert_eq!(super::PAUSE_TIMER_SLOT, 102.0);
+    fn timer_slots_are_a_quarter_wider_than_the_reference_slots() {
+        assert_eq!(super::TIMER_SLOT, 72.0);
+        assert_eq!(super::PAUSE_TIMER_SLOT, 85.0);
     }
 
     /// Karaoke words wipe by their own progress; past lines go quiet
