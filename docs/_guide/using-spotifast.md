@@ -851,29 +851,40 @@ use your own Client ID, authorize it again in Settings as well.
 
 Choose the microphone button in the player bar, or press **L**, to open the
 lyrics page. A second press, or **Back**, returns to the page you came from.
-A local file from a playlist shows the words in a `.lrc` file of the same name
-beside it, or in its own tags, and the cover in its tags; otherwise lyrics come
-from LRCLIB by its artist, title, album and length.
-Synced lyrics follow the playing line automatically. Scroll to pause following,
-choose **Follow** to resume it, or choose a line to jump to that part of the song.
-Scrolling to the end of synced lyrics removes the empty room once the lines
-below the sung line fill the view. Near the end, just enough room remains for
-the sung line to reach its follow position, about a fifth of the way down by
-default. Untimed lyrics stop with only a small margin below the last line.
+Lyrics come first from your own lyric server (`server_v1`, on this computer
+by default at `http://127.0.0.1:7787`; see the lyric server menu below). When
+the server cannot be reached, the words fall back to the older chain: a local
+file's own `.lrc` file or tags, then Spotify's transcription, then LRCLIB by
+artist, title, album and length. While a fetch runs, a small overlay at the
+top left ticks each provider as it answers.
 
-The **Aa** button beside Follow opens the lyrics' appearance: **Text size**
-from 30% to 300% in 10% steps, **Line spacing** from 8 to 64 points, and
-**Position**, where the highlighted line sits in the visible words, from 10%
-to 90% of the way down in 5% steps. Position starts at 20%, where the page has
-always put it. All three apply at once on the page and in full screen, and are
-saved in `settings.json`.
+Three tabs select what is shown: **Karaoke** (word-by-word, when the result
+has it), **Synced** and **Unsynced**. Clicking a tab shows it for this song;
+double-clicking or right-clicking pins it for every song until you unpin it.
+A timed line can be clicked to jump to that part of the song. Long pauses
+show three dots while the band plays on.
+
+Timed lyrics render either as a **centred stack** (the active line sits in
+the middle, with the next line counting down at its right edge) or as a
+**scrolling list** that follows the song; the **Centred stack** toggle in
+Adjustments chooses. Untimed lyrics always scroll as a plain list.
+
+The buttons at the bottom right open the lyrics menus: **Providers** swaps
+between every result stored for the song and can look for one more or all
+remaining providers; **Translation** chooses a translation and its
+placement, and converts the words (furigana, romaji, romaja, pinyin, or
+another Chinese flavour) when **Convert** is on; **Adjustments** sets the
+font size (Ctrl+wheel over the words does too), lines kept around the
+active line, alignment, the next-up cue and timer, stack or list, delays,
+and the tempo override; the gear opens the **lyric server** settings
+(address, proxy, and each provider's enablement and values). Everything
+here is saved in `settings.json`, except per-track delays, which live in
+`lyrics-delays.json` beside the session file.
 
 The expand button on the lyrics page or at the right of the player bar, or
 **F** when no text field has focus, opens lyrics in full screen. A narrow
 window has no room for the player bar's button. Press **F** or **Esc**, or
-choose the shrink button, to return to your previous window size. Full-screen lyrics
-scroll smoothly and highlight the playing line automatically. Scrolling by
-hand pauses following; choose **Follow** to resume. Since 0.11.0, a wide
+choose the shrink button, to return to your previous window size. A wide
 window shows the song's cover beside the lyrics, the two centred together,
 and a song without words, such as an instrumental, shows just its cover in
 the middle of the screen.

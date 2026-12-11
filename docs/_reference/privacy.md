@@ -55,10 +55,14 @@ Spotifast connects only to the services below.
   service, which answers with the account's feed of new releases; when it
   cannot, the Web API is asked for the followed artists and their latest
   albums. The shelf is saved in the same Home cache.
-- **LRCLIB.** When the lyrics page or full-screen lyrics are open and neither
-  Spotify nor, for a local file, the file itself has lyrics for the song,
-  Spotifast sends its artist, title, album and length to
-  [lrclib.net](https://lrclib.net).
+- **The lyric server and LRCLIB.** When the lyrics page or full-screen
+  lyrics are open, Spotifast first sends the track's uri, artist, title,
+  album and length to your lyric server (`server_v1`, on this computer by
+  default; its address and proxy are in the lyrics view's lyric server
+  menu). Only when that server cannot be reached does the fallback chain
+  send the same track details to [lrclib.net](https://lrclib.net) (a local
+  file's own words and Spotify's transcription are asked first, and need
+  no such send beyond Spotify's own).
   Nothing identifying you is included. Short overloads are retried within a
   20-second lookup budget, respecting `Retry-After`; search can recover when
   the exact lookup is temporarily unavailable. A failed lookup can use older

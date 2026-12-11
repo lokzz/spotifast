@@ -619,14 +619,40 @@ range or not a number is read as 1.0.
 
 ## Lyrics appearance
 
-The lyrics page's **Aa** button opens three settings. **Text size** is
-`lyrics_text_scale`, a multiplier from 0.3 to 3.0 with 1.0 at the ordinary
-size. **Line spacing** is `lyrics_line_spacing`, a number of points from 8 to
-64, 27 by default. **Position** is `lyrics_anchor`, the percentage of the
-visible lyrics from the top where the highlighted line sits, from 10 to 90 in
-5% steps and 20 by default, where the page has always put it. The control
-writes each one to `settings.json` as soon as it changes, and a value outside
-its range or not a number is read as the default.
+The lyrics view's **Adjustments** menu (bottom right of the lyrics page and
+of full-screen lyrics) holds its appearance and timing settings, each
+written to `settings.json` as soon as it changes, and a value outside its
+range or not a number read as the default. **Font size** is
+`lyrics_font_size` in points, 16 to 256 in steps of 4 (Ctrl+wheel over the
+words adjusts it too), 32 by default. **Lines before** and **Lines after**
+(`lyrics_lines_before`, `lyrics_lines_after`, 0 to 4, defaults 0 and 2) count
+the real lines the centred stack keeps around the active line.
+**Alignment** (`lyrics_alignment`: `left`, `centre`, `right`) picks the edge
+the words hug. **Next-up time** (`lyrics_nextup_time`, 0 to 10 seconds in
+0.25 steps, 1 by default) arms the next-up cue; **Next-line timer**
+(`lyrics_nextline_timer`) and **Next-up glide** (`lyrics_nextup_scroll`)
+switch the countdown and the centred stack's easing toward the incoming
+line. **Centred stack** (`lyrics_centred_stack`, on by default) switches the
+timed tabs between the centred stack and the scrolling list. **Delay**
+(`lyrics_global_delay_ms`, −10000 to 10000 in 250 steps) shifts every
+track's words; a track's own delay from the same menu is kept separately in
+`lyrics-delays.json` in the state directory, not in `settings.json`.
+**Track tempo override** (`lyrics_tempo_override`, `lyrics_tempo_value`
+0 to 0.4 seconds in 0.05 steps) pins the centred stack's animation tempo
+instead of the measured one.
+
+The same cluster's other menus: **Providers** swaps between stored results
+and queues more sweeps; **Translation** holds the translation source
+(`lyrics_translation_source`), its placement (`lyrics_translation_display`:
+`replace` or `below`), the language override, the per-language display
+modes, the convert toggle, and the detection thresholds; the gear holds
+the lyric server settings (`lyrics_server_enabled`, `lyrics_server_url`,
+`lyrics_server_proxy` with its template, `lyrics_server_flaresolverr_url`,
+the provider queue preference and disables, and per-provider values) and
+the roster it last fetched. The mode lock is `lyrics_mode_lock`
+(`karaoke`, `synced` or `unsynced`). The older `lyrics_text_scale`,
+`lyrics_line_spacing` and `lyrics_anchor` fields are still read (and
+ignored) so settings files written by older versions load.
 
 ## Custom themes
 

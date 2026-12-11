@@ -1,8 +1,11 @@
 <!-- TAG::AI generated code -->
 # Lyrics overhaul — `final_v4` complete replacement plan
 
-Status: **decided, not yet built.** Sequencing: starts after the glyph-fix commit
-(`theme.rs` JetBrains cmap patch) lands on `modular`. Base for scoping: `3a228b5`.
+Status: **built** (phases 1–4 landed on `modular` after the glyph-fix commit
+`5c05023`: model and pure maths, the `server_v1` SSE backend, the view and
+native convert subsystem, tempo and persisted per-track delays; docs updated
+with them). Base for scoping was `3a228b5`. The §9 decision log carries the
+lead amendments made during the build (items 13–19).
 
 This document is the durable plan. The brief carries only a pointer to it.
 

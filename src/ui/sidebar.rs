@@ -2866,7 +2866,9 @@ mod ordering_tests {
             .collect();
         assert_eq!(
             shown,
-            ["a", "b", "c", "d"].into_iter().collect(),
+            ["a", "b", "c", "d"]
+                .into_iter()
+                .collect::<std::collections::HashSet<_>>(),
             "every owner's playlist stays"
         );
         let mut app = app;

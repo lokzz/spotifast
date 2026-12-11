@@ -39,7 +39,20 @@ Bamum face, so the letter drew as nothing (`jetbrains_face` in `src/theme.rs`).
 Interface text draws at 0.9 of
 the size a call site asks for, rounded down to a whole even number of points
 (`theme::UI_TEXT_SCALE` and `theme::text_size`); user multipliers such as the
-lyrics text scale and row scales apply before that.
+lyrics font size and row scales apply before that.
+
+## Lyrics
+
+The lyrics view is a complete replacement (`LYRICS_OVERHAUL.md` is the
+durable plan and decision log): zero lines of upstream's lyrics page remain.
+Lyric data comes only from the owner's `server_v1` component (SSE `POST
+/fetch`, default `http://127.0.0.1:7787`, full server settings in the view),
+with the old local-tags/Spotify/LRCLIB chain kept as a data-only fallback
+rendered by the new view. No lyric providers are implemented in Spotifast.
+The convert subsystem (furigana/romaji/hiragana/katakana, romaja, cn/hk/tw,
+pinyin) is native Rust only: lindera, wana_kana, ferrous-opencc, pinyin and
+text-transliterate, each justified next to its dependency in `Cargo.toml`.
+`lyrics-delays.json` in the state directory holds per-track lyric delays.
 
 ## Ground rules kept from upstream
 
