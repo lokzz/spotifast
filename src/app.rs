@@ -5167,6 +5167,17 @@ impl App {
         } else {
             self.take_lyrics_promotion(&uri)
         };
+        let known_misses = if prefetch {
+            Vec::new()
+        } else {
+            let mut ids: Vec<String> = Vec::new();
+            for miss in &self.lyrics_track.misses {
+                if !ids.contains(&miss.id) {
+                    ids.push(miss.id.clone());
+                }
+            }
+            ids
+        };
         self.backend.send(Command::Lyrics(Box::new(LyricsRequest {
             uri,
             query,
@@ -5178,6 +5189,7 @@ impl App {
             prefetch,
             generation,
             promote_session,
+            known_misses,
         })));
     }
 
@@ -5412,6 +5424,70 @@ impl App {
         self.request_lyrics();
     }
 
+    /// Replays this track's ledger as a cached overlay block: found rows
+    /// first, then the tried-and-missed providers in stamp order. Used
+    /// when no sweep runs (a kept store answering, a drained queue, a
+    /// fresh negative cache) so the block still shows what was asked.
+    pub fn spawn_local_cache_block(&mut self) {
+        let mut miss_ids: Vec<String> = Vec::new();
+        for miss in &self.lyrics_track.misses {
+            if !miss_ids.contains(&miss.id)
+                && !self
+                    .lyrics_track
+                    .results
+                    .iter()
+                    .any(|result| result.source_id.as_deref() == Some(miss.id.as_str()))
+            {
+                miss_ids.push(miss.id.clone());
+            }
+        }
+        if self.lyrics_track.results.is_empty() && miss_ids.is_empty() {
+            return;
+        }
+        self.lyrics_generation += 1;
+        let session = self.lyrics_generation;
+        let now_ms = self.lyrics_now_ms();
+        use crate::lyrics_view::{LyricsSweepEvent, OverlaySessionKind};
+        let total = self.lyrics_track.results.len() + miss_ids.len();
+        self.lyrics_overlay.apply(
+            &LyricsSweepEvent::SessionStarted {
+                session,
+                kind: OverlaySessionKind::CacheHit,
+                queue_size: total,
+                reason: "cache".to_string(),
+            },
+            now_ms,
+        );
+        let rows: Vec<(String, Vec<crate::lyrics::LyricsMode>)> = self
+            .lyrics_track
+            .results
+            .iter()
+            .map(|result| {
+                (
+                    result.source_id.clone().unwrap_or_default(),
+                    crate::lyrics::LyricsMode::ALL
+                        .into_iter()
+                        .filter(|mode| result.fills(*mode))
+                        .collect(),
+                )
+            })
+            .collect();
+        for (id, slots) in rows {
+            self.lyrics_overlay
+                .apply(&LyricsSweepEvent::StoredRow { session, id, slots }, now_ms);
+        }
+        for id in miss_ids {
+            self.lyrics_overlay.apply(
+                &LyricsSweepEvent::MissRow {
+                    session,
+                    id,
+                    reason: String::new(),
+                },
+                now_ms,
+            );
+        }
+    }
+
     /// Asks for the playing track's lyrics unless they are here or on the
     /// way. Podcasts have no lyrics to ask for. A kept track store that
     /// already fills the shown slot answers without a sweep, and a fresh
@@ -5451,6 +5527,7 @@ impl App {
             if let Some(found) = self.lyrics_displayed_result() {
                 self.lyrics = Loadable::Loaded(Some(found.legacy()));
             }
+            self.spawn_local_cache_block();
             return;
         }
         let fresh_empty = self.lyrics_track.results.is_empty()
@@ -5465,6 +5542,7 @@ impl App {
         };
         if fresh_empty && queue.as_ref().is_none_or(|queued| queued.is_empty()) {
             self.lyrics = Loadable::Loaded(None);
+            self.spawn_local_cache_block();
             return;
         }
         if let Some(queued) = &queue
@@ -5476,6 +5554,7 @@ impl App {
             if let Some(found) = self.lyrics_displayed_result() {
                 self.lyrics = Loadable::Loaded(Some(found.legacy()));
             }
+            self.spawn_local_cache_block();
             return;
         }
         self.lyrics = match self.lyrics_displayed_result() {
@@ -18551,6 +18630,52 @@ mod tests {
             at: Instant::now(),
         });
         assert!(app.lyrics_untried_queue(None).is_empty());
+        app.backend.shutdown();
+    }
+
+    /// A locally answered (cached) track replays its ledger as a cached
+    /// block: found rows first, then the tried-and-missed providers.
+    #[test]
+    fn a_local_cache_block_lists_found_rows_then_misses() {
+        use crate::lyrics::{FetchedLyrics, LyricsMode, SlotLine};
+        use crate::lyrics_view::{OverlayRowStatus, OverlaySessionKind};
+        let mut app = test_app("lyrics-cache-block");
+        app.store_lyrics_result(FetchedLyrics {
+            source_id: Some("lrclib".to_string()),
+            synced: Some(vec![SlotLine {
+                at_ms: Some(0),
+                text: "words".to_string(),
+                ..SlotLine::default()
+            }]),
+            ..FetchedLyrics::default()
+        });
+        app.lyrics_track.misses.push(LyricsMiss {
+            id: "netease".to_string(),
+            slot: LyricsMode::Synced,
+            at: Instant::now(),
+        });
+        app.lyrics_track.misses.push(LyricsMiss {
+            id: "lrclib".to_string(),
+            slot: LyricsMode::Karaoke,
+            at: Instant::now(),
+        });
+        app.spawn_local_cache_block();
+        assert_eq!(app.lyrics_overlay.blocks.len(), 1);
+        let block = &app.lyrics_overlay.blocks[0];
+        assert_eq!(block.kind, OverlaySessionKind::CacheHit);
+        let described: Vec<(&str, OverlayRowStatus)> = block
+            .rows
+            .iter()
+            .map(|row| (row.id.as_str(), row.status))
+            .collect();
+        // lrclib is conclusive (stored), so only netease is a miss row.
+        assert_eq!(
+            described,
+            [
+                ("lrclib", OverlayRowStatus::Found),
+                ("netease", OverlayRowStatus::Miss),
+            ]
+        );
         app.backend.shutdown();
     }
 

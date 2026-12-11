@@ -1065,6 +1065,10 @@ pub struct LyricsRequest {
     /// painting request joins that overlay block (relabelled) instead of
     /// opening a second one. `None` opens a fresh session.
     pub promote_session: Option<u64>,
+    /// Provider ids this track's ledger already tried and missed (fresh
+    /// stamps): a seeded cache block lists them as its red rows after the
+    /// found ones, as the reference's cached payload rows do.
+    pub known_misses: Vec<String>,
 }
 
 pub enum Event {
@@ -7082,10 +7086,19 @@ async fn run_server_sweep(
     }
     let seeded_fills = stored.iter().any(fills_wanted);
     let emit_cache_block = |pump: &LyricsPump, stored: &[crate::lyrics::FetchedLyrics]| {
+        let miss_rows: Vec<&String> = request
+            .known_misses
+            .iter()
+            .filter(|id| {
+                !stored
+                    .iter()
+                    .any(|result| result.source_id.as_deref() == Some(id.as_str()))
+            })
+            .collect();
         pump.progress(LyricsSweepEvent::SessionStarted {
             session,
             kind: OverlaySessionKind::CacheHit,
-            queue_size: stored.len(),
+            queue_size: stored.len() + miss_rows.len(),
             reason: "cache".to_string(),
         });
         for result in stored {
@@ -7093,6 +7106,13 @@ async fn run_server_sweep(
                 session,
                 id: result.source_id.clone().unwrap_or_default(),
                 slots: filled_modes(result),
+            });
+        }
+        for id in miss_rows {
+            pump.progress(LyricsSweepEvent::MissRow {
+                session,
+                id: id.clone(),
+                reason: String::new(),
             });
         }
     };
