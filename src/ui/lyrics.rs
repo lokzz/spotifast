@@ -2131,12 +2131,25 @@ fn converted_for(
     if let Some(cached) = app.lyrics_conversions.get(&key) {
         return Some(cached.clone());
     }
+    // A missing Japanese dictionary is a failure, not a no-op: leave the
+    // cache alone so the next paint retries (the reference never caches
+    // undefined). Deterministic no-ops (same-language Chinese, unknown
+    // pairs) pin as an empty set.
+    if language == "ja" && !app.lyrics_converter.ja_available() {
+        return None;
+    }
     let converted = app.lyrics_converter.convert_lines(lines, &language, target);
-    // Cache successes and same-language no-ops alike (as an empty set) so
-    // a missing engine is not retried every frame.
-    app.lyrics_conversions
-        .insert(key, converted.clone().unwrap_or_default());
-    converted
+    match converted.clone() {
+        Some(converted) => {
+            app.lyrics_conversions.insert(key, converted.clone());
+            Some(converted)
+        }
+        None if crate::lyrics_convert::Converter::is_noop(&language, target) => {
+            app.lyrics_conversions.insert(key, Vec::new());
+            None
+        }
+        None => None,
+    }
 }
 
 // ---- row layout -------------------------------------------------------------

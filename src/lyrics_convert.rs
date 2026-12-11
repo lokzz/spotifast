@@ -59,6 +59,49 @@ pub struct Converter {
 }
 
 impl Converter {
+    /// Whether this (language, target) pair deterministically needs no
+    /// conversion — an unknown combination, or converting a flavour of
+    /// Chinese to itself. Such outcomes may be pinned by callers; an
+    /// engine failure may not (it retries next time).
+    pub fn is_noop(language: &str, target: ConvertTarget) -> bool {
+        match language {
+            "ja" => !matches!(
+                target,
+                ConvertTarget::Furigana
+                    | ConvertTarget::Romaji
+                    | ConvertTarget::Hiragana
+                    | ConvertTarget::Katakana
+            ),
+            "ko" => target != ConvertTarget::Romaja,
+            "zh-hans" => matches!(
+                target,
+                ConvertTarget::Cn
+                    | ConvertTarget::Furigana
+                    | ConvertTarget::Romaji
+                    | ConvertTarget::Hiragana
+                    | ConvertTarget::Katakana
+                    | ConvertTarget::Romaja
+            ),
+            "zh-hant" => matches!(
+                target,
+                ConvertTarget::Tw
+                    | ConvertTarget::Furigana
+                    | ConvertTarget::Romaji
+                    | ConvertTarget::Hiragana
+                    | ConvertTarget::Katakana
+                    | ConvertTarget::Romaja
+            ),
+            _ => true,
+        }
+    }
+
+    /// Whether the Japanese dictionary tokenizer is loaded (building it
+    /// on first ask). Callers treat a miss here as a retryable failure,
+    /// never a pinned empty conversion.
+    pub fn ja_available(&mut self) -> bool {
+        self.tokenizer().is_some()
+    }
+
     /// Converts `lines` (the original slot lines) into display lines for
     /// `language` (`ja`, `ko`, `zh-hans`, `zh-hant`) at `target`, or
     /// `None` when this language and target need no conversion (unknown
@@ -499,6 +542,25 @@ mod tests {
                 .convert_lines(&ko, "ko", ConvertTarget::Pinyin)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn noop_pairs_are_the_deterministic_ones() {
+        use ConvertTarget::*;
+        // Engine-backed pairs are never no-ops.
+        for target in [Furigana, Romaji, Hiragana, Katakana] {
+            assert!(!Converter::is_noop("ja", target), "ja {target:?}");
+        }
+        assert!(!Converter::is_noop("ko", Romaja));
+        assert!(!Converter::is_noop("zh-hans", Tw));
+        assert!(!Converter::is_noop("zh-hans", Pinyin));
+        assert!(!Converter::is_noop("zh-hant", Cn));
+        // Same-flavour Chinese and mismatched families are no-ops.
+        assert!(Converter::is_noop("zh-hans", Cn));
+        assert!(Converter::is_noop("zh-hant", Tw));
+        assert!(Converter::is_noop("ja", Romaja));
+        assert!(Converter::is_noop("ko", Pinyin));
+        assert!(Converter::is_noop("en", Romaji));
     }
 
     #[test]
