@@ -4265,10 +4265,20 @@ fn unsynced_rows(
 /// provider rows with their slot letters, and the finished footer, with
 /// the reference's reveal curves running the spawns and removals.
 fn overlay_blocks(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewport: Rect) {
+    let now_ms = app.lyrics_now_ms();
+    overlay_blocks_at(app, ui, palette, viewport, now_ms);
+}
+
+fn overlay_blocks_at(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    viewport: Rect,
+    now_ms: u64,
+) {
     if app.lyrics_overlay.blocks.is_empty() {
         return;
     }
-    let now_ms = app.lyrics_now_ms();
     let painter = ui.painter().clone();
     let font = egui::FontId::monospace(14.0);
     let line_height = 18.0;
@@ -4352,8 +4362,17 @@ fn overlay_blocks(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, vi
                 crate::lyrics_view::OverlayRowStatus::Searching => palette.secondary,
             };
             let faded = color.gamma_multiply(alpha);
+            // The status mark is drawn as vector strokes in a fixed 12px
+            // box (the reference's SVG size), never a font glyph: every
+            // row's mark is the same size, hit green and miss red.
+            paint_overlay_marker(
+                &painter,
+                pos2(x, row_y + (line_height - OVERLAY_MARKER_SIZE) / 2.0),
+                row.status,
+                alpha,
+            );
             let rect = painter.text(
-                pos2(x, row_y),
+                pos2(x + OVERLAY_MARKER_SIZE + OVERLAY_MARKER_GAP, row_y),
                 egui::Align2::LEFT_TOP,
                 &prefix,
                 font.clone(),
@@ -4399,13 +4418,8 @@ fn overlay_blocks(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, vi
             }
             if block.displayed_id.as_deref() == Some(row.id.as_str()) {
                 // The picked row's underline covers its provider name only.
-                let icon = match row.status {
-                    crate::lyrics_view::OverlayRowStatus::Found => "\u{2713}",
-                    crate::lyrics_view::OverlayRowStatus::Miss => "\u{2717}",
-                    crate::lyrics_view::OverlayRowStatus::Searching => "\u{231b}",
-                };
                 let name_w = painter
-                    .layout_no_wrap(format!("{icon} {}", row.id), font.clone(), Color32::WHITE)
+                    .layout_no_wrap(row.id.clone(), font.clone(), Color32::WHITE)
                     .size()
                     .x;
                 let hc = header_color(block, palette);
@@ -4489,21 +4503,75 @@ fn overlay_header_galley(
     painter.layout_job(job)
 }
 
+/// The status mark every overlay row carries: a 12x12 box (the
+/// reference's SVG width/height, final_v4 OverlayManager.js ICONS) with
+/// stroked paths in fixed colours. One box and one stroke weight per
+/// status, so hit and miss marks always match in size; the found path is
+/// the green check, the miss path the red cross.
+const OVERLAY_MARKER_SIZE: f32 = 12.0;
+const OVERLAY_MARKER_GAP: f32 = 4.0;
+
+fn overlay_marker(
+    status: crate::lyrics_view::OverlayRowStatus,
+) -> (Color32, f32, &'static [((f32, f32), (f32, f32))]) {
+    use crate::lyrics_view::OverlayRowStatus;
+    match status {
+        OverlayRowStatus::Found => (
+            Color32::from_rgb(0x4c, 0xaf, 0x50),
+            2.0,
+            &[((2.0, 6.0), (5.0, 9.0)), ((5.0, 9.0), (10.0, 3.0))],
+        ),
+        OverlayRowStatus::Miss => (
+            Color32::from_rgb(0xf4, 0x43, 0x36),
+            2.0,
+            &[((3.0, 3.0), (9.0, 9.0)), ((9.0, 3.0), (3.0, 9.0))],
+        ),
+        OverlayRowStatus::Searching => (
+            Color32::from_rgb(0xff, 0x98, 0x00),
+            1.5,
+            &[
+                ((3.0, 2.0), (9.0, 2.0)),
+                ((9.0, 2.0), (6.0, 6.0)),
+                ((6.0, 6.0), (9.0, 10.0)),
+                ((9.0, 10.0), (3.0, 10.0)),
+                ((3.0, 10.0), (6.0, 6.0)),
+                ((6.0, 6.0), (3.0, 2.0)),
+            ],
+        ),
+    }
+}
+
+/// Draws one row's status mark with its top-left at `origin`.
+fn paint_overlay_marker(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    status: crate::lyrics_view::OverlayRowStatus,
+    alpha: f32,
+) {
+    let (color, width, segments) = overlay_marker(status);
+    let stroke = egui::Stroke::new(width, color.gamma_multiply(alpha));
+    for &((x1, y1), (x2, y2)) in segments {
+        painter.line_segment(
+            [
+                pos2(origin.x + x1, origin.y + y1),
+                pos2(origin.x + x2, origin.y + y2),
+            ],
+            stroke,
+        );
+    }
+}
+
 /// One overlay row's plain text and its slot letters (drawn coloured by
-/// the caller). A found row's prefix ends with the opening bracket the
-/// letters sit inside.
+/// the caller). The status mark is drawn separately by the caller (see
+/// `paint_overlay_marker`), so the text starts at the provider name. A
+/// found row's text ends with the opening bracket the letters sit inside.
 fn overlay_row_parts(
     row: &crate::lyrics_view::OverlayRow,
     now_ms: u64,
     locale: crate::i18n::Locale,
 ) -> (String, Vec<LyricsMode>) {
     use crate::lyrics_view::OverlayRowStatus;
-    let icon = match row.status {
-        OverlayRowStatus::Found => "\u{2713}",
-        OverlayRowStatus::Miss => "\u{2717}",
-        OverlayRowStatus::Searching => "\u{231b}",
-    };
-    let mut text = format!("{icon} {}", row.id);
+    let mut text = row.id.clone();
     match row.status {
         OverlayRowStatus::Found => {
             if !row.slots.is_empty() {
@@ -4531,10 +4599,11 @@ fn overlay_row_parts(
 #[cfg(test)]
 mod tests {
     use super::{
-        ACTIVE_GROWTH, centred_block, centred_slot_height, content_margin, karaoke_word_blend,
-        preferred_backdrop_art, seek_target, shaded_image,
+        ACTIVE_GROWTH, OVERLAY_MARKER_SIZE, centred_block, centred_slot_height, content_margin,
+        karaoke_word_blend, overlay_marker, overlay_row_parts, preferred_backdrop_art, seek_target,
+        shaded_image,
     };
-    use crate::lyrics_view::accounted_row_tops;
+    use crate::lyrics_view::{OverlayRow, OverlayRowStatus, accounted_row_tops};
 
     /// The centred loading/no-lyrics blocks sit in the middle of the view
     /// at any viewport size, not at its top-left.
@@ -4552,6 +4621,182 @@ mod tests {
                 "off-centre in {viewport:?}"
             );
             assert!(block.top() > viewport.top() && block.bottom() < viewport.bottom());
+        }
+    }
+
+    /// Every overlay status mark uses the one 12px box and its reference
+    /// stroke colour: found green, miss red (never the row's grey text
+    /// colour), searching orange. All path points stay inside the box.
+    #[test]
+    fn overlay_marks_share_one_box_hit_green_miss_red() {
+        let found = overlay_marker(OverlayRowStatus::Found);
+        let miss = overlay_marker(OverlayRowStatus::Miss);
+        let searching = overlay_marker(OverlayRowStatus::Searching);
+        assert_eq!(OVERLAY_MARKER_SIZE, 12.0);
+        assert_eq!(found.0, egui::Color32::from_rgb(0x4c, 0xaf, 0x50));
+        assert_eq!(miss.0, egui::Color32::from_rgb(0xf4, 0x43, 0x36));
+        assert_eq!(searching.0, egui::Color32::from_rgb(0xff, 0x98, 0x00));
+        // Red means red: the miss mark's red channel dominates.
+        assert!(miss.0.r() > miss.0.g() && miss.0.r() > miss.0.b());
+        assert!(found.0.g() > found.0.r() && found.0.g() > found.0.b());
+        for (_, _, segments) in [found, miss, searching] {
+            for &((x1, y1), (x2, y2)) in segments {
+                for (x, y) in [(x1, y1), (x2, y2)] {
+                    assert!(
+                        (0.0..=OVERLAY_MARKER_SIZE).contains(&x)
+                            && (0.0..=OVERLAY_MARKER_SIZE).contains(&y),
+                        "mark point ({x}, {y}) outside the shared box"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Row text carries no font-glyph status mark (the marks are the
+    /// vector strokes above): it starts at the provider name for every
+    /// status, so no row can render a mismatched emoji for one status and
+    /// an ASCII cross for another.
+    #[test]
+    fn overlay_row_text_has_no_glyph_mark() {
+        for status in [
+            OverlayRowStatus::Found,
+            OverlayRowStatus::Miss,
+            OverlayRowStatus::Searching,
+        ] {
+            let row = OverlayRow {
+                id: "lrclib".to_string(),
+                status,
+                stage_n: 1,
+                stage_total: 1,
+                stage_name: String::new(),
+                slots: Vec::new(),
+                born_ms: 0,
+                removing_since_ms: None,
+            };
+            let (text, slots) = overlay_row_parts(&row, 0, crate::i18n::Locale::English);
+            assert!(text.starts_with("lrclib"), "row text: {text:?}");
+            for glyph in ['\u{2713}', '\u{2717}', '\u{231b}'] {
+                assert!(!text.contains(glyph), "glyph mark in row text: {text:?}");
+            }
+            assert!(slots.is_empty());
+        }
+    }
+
+    /// Painting a block with a found and a miss row emits the green check
+    /// and the red cross as strokes (never grey text glyphs), and no text
+    /// shape carries a glyph mark.
+    #[test]
+    fn overlay_rows_paint_green_and_red_stroke_marks() {
+        use crate::app::{App, AppOptions};
+        use crate::lyrics_view::{LyricsSweepEvent, OverlaySessionKind};
+        use crate::paths::AppDirs;
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-overlay-marks-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let waker = crate::backend::Waker::default();
+        let mut app = App::new(
+            &waker,
+            AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            crate::settings::Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        app.reveal_theme_changes = false;
+        app.lyrics_overlay.apply(
+            &LyricsSweepEvent::SessionStarted {
+                session: 7,
+                kind: OverlaySessionKind::Live,
+                queue_size: 2,
+                reason: "test".to_string(),
+                title: "Song".to_string(),
+                artist: "Singer".to_string(),
+            },
+            0,
+        );
+        app.lyrics_overlay.apply(
+            &LyricsSweepEvent::StoredRow {
+                session: 7,
+                id: "lrclib".to_string(),
+                slots: vec![crate::lyrics::LyricsMode::Synced],
+            },
+            0,
+        );
+        app.lyrics_overlay.apply(
+            &LyricsSweepEvent::MissRow {
+                session: 7,
+                id: "netease".to_string(),
+                reason: "none".to_string(),
+            },
+            0,
+        );
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let viewport = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 600.0));
+        let palette = crate::theme::Palette::dark();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                super::overlay_blocks_at(&mut app, ui, &palette, viewport, 2000);
+            },
+        );
+        // Dropping an output with unapplied deltas panics; clear them so a
+        // failed assertion below reports as itself.
+        output.textures_delta.clear();
+        let mut stroke_colors = Vec::new();
+        let mut texts = Vec::new();
+        fn collect(
+            shape: &egui::epaint::Shape,
+            strokes: &mut Vec<egui::Color32>,
+            texts: &mut Vec<String>,
+        ) {
+            match shape {
+                egui::Shape::LineSegment { stroke, .. } => strokes.push(stroke.color),
+                egui::Shape::Path(path) => {
+                    if let egui::epaint::ColorMode::Solid(color) = path.stroke.color {
+                        strokes.push(color);
+                    }
+                }
+                egui::Shape::Text(text) => texts.push(text.galley.job.text.clone()),
+                egui::Shape::Vec(inner) => {
+                    for shape in inner {
+                        collect(shape, strokes, texts);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut stroke_colors, &mut texts);
+        }
+        assert!(
+            stroke_colors.contains(&egui::Color32::from_rgb(0x4c, 0xaf, 0x50)),
+            "no green check stroke painted; strokes: {stroke_colors:?}"
+        );
+        assert!(
+            stroke_colors.contains(&egui::Color32::from_rgb(0xf4, 0x43, 0x36)),
+            "no red cross stroke painted; strokes: {stroke_colors:?}"
+        );
+        for glyph in ['\u{2713}', '\u{2717}', '\u{231b}'] {
+            assert!(
+                !texts.iter().any(|text| text.contains(glyph)),
+                "glyph mark {glyph:?} painted as text: {texts:?}"
+            );
         }
     }
 
