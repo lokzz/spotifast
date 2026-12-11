@@ -796,15 +796,18 @@ fn config_cluster(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, vi
     );
     let inside = app.lyrics_fullscreen.is_some();
     let _ = inside;
-    if app.settings.lyrics_debug_button {
-        debug_menu(app, &mut cluster, palette);
-    }
+    // Right-to-left layout: the last button added sits left-most. The
+    // reference cluster runs debug, translation, providers, adjustments
+    // left to right (final_v4 index.js), with our settings gear last.
     server_menu(app, &mut cluster, palette);
     adjustments_menu(app, &mut cluster, palette);
+    providers_menu(app, &mut cluster, palette);
     if translation_button_shows(app) {
         translation_menu(app, &mut cluster, palette);
     }
-    providers_menu(app, &mut cluster, palette);
+    if app.settings.lyrics_debug_button {
+        debug_menu(app, &mut cluster, palette);
+    }
 }
 
 /// Whether the translation button shows: a synced or unsynced mode is on
@@ -835,24 +838,6 @@ fn translation_button_shows(app: &mut App) -> bool {
         crate::settings::clamp_lyrics_detect_threshold(app.settings.lyrics_hans_threshold),
     )
     .is_some()
-}
-
-/// One stepper row's result after a menu: minus/plus pressed flags.
-fn stepper_row(
-    ui: &mut egui::Ui,
-    palette: &theme::Palette,
-    locale: crate::i18n::Locale,
-    label: &str,
-    readout: &str,
-) -> (bool, bool) {
-    widgets::popup_stepper(
-        ui,
-        palette,
-        label,
-        readout,
-        &gettext(locale, "Decrease"),
-        &gettext(locale, "Increase"),
-    )
 }
 
 fn step_delta(minus: bool, plus: bool, by: f32) -> f32 {
@@ -902,6 +887,7 @@ fn titled_panel(
 ) {
     egui::Frame::new()
         .fill(palette.panel)
+        .stroke(egui::Stroke::new(1.0, palette.outline))
         .corner_radius(8.0)
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
@@ -978,31 +964,58 @@ fn panel_stepper(
     (minus, plus)
 }
 
-/// A dropdown row control: a button naming the current choice, opening a
-/// menu of options. Returns the chosen value, if any.
+/// A dropdown row control: a button naming the current choice which
+/// expands its options inline below it. Inline (not a nested menu
+/// overlay) so opening and choosing can never be read as a click
+/// outside the panel and close it. Returns the chosen value, if any.
 fn panel_dropdown(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
+    id: &str,
     current_label: &str,
     options: &[(String, String)],
     selected_value: &str,
 ) -> Option<String> {
-    let response = theme::soft_button(ui, palette, None, &format!("{current_label} ▾"), false);
+    let state_id = ui.make_persistent_id(("lyrics-dropdown-open", id.to_string()));
+    let mut expanded = ui
+        .ctx()
+        .data_mut(|data| data.get_temp::<bool>(state_id))
+        .unwrap_or(false);
     let mut picked = None;
-    fastframe_ui::Menu::new()
-        .id(ui.make_persistent_id(("lyrics-dropdown", current_label.to_string())))
-        .close_on_click_outside(true)
-        .show(&response, |menu| {
-            let ui = menu.ui();
+    ui.vertical(|ui| {
+        let arrow = if expanded { "▴" } else { "▾" };
+        if theme::soft_button(
+            ui,
+            palette,
+            None,
+            &format!("{current_label} {arrow}"),
+            false,
+        )
+        .clicked()
+        {
+            expanded = !expanded;
+        }
+        if expanded {
             for (label, value) in options {
+                // A NUL-prefixed value is a display-only entry (the
+                // reference's disabled select options): shown dimmed,
+                // never pickable.
+                if value.starts_with('\0') {
+                    theme::text(ui, label.as_str(), theme::regular(12.0), palette.dim);
+                    continue;
+                }
                 if ui
                     .selectable_label(selected_value == value.as_str(), label.as_str())
                     .clicked()
                 {
                     picked = Some(value.clone());
+                    expanded = false;
                 }
             }
-        });
+        }
+    });
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(state_id, expanded));
     picked
 }
 
@@ -1017,8 +1030,8 @@ fn panel_toggle(ui: &mut egui::Ui, checked: bool, out: &mut Option<bool>) {
 // ---- Providers menu ---------------------------------------------------------
 
 /// The Providers panel: a titled narrow panel whose dropdown picks the
-/// displayed result, a Karaoke/Synced/Unsynced support grid under it,
-/// weaker-slot counts, and outlined Find one more / Find all buttons.
+/// displayed result (weaker-slot counts ride inside it as display-only
+/// entries), and outlined Find one more / Find all buttons.
 #[allow(clippy::too_many_lines)]
 fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let locale = app.locale;
@@ -1094,10 +1107,16 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                             palette.secondary,
                         );
                     } else {
-                        // The dropdown picks the displayed result.
+                        // The dropdown picks the displayed result, as a
+                        // labelled row like every other panel. The
+                        // weaker-slot counts (unlisted results holding a
+                        // strictly weaker slot than the shown mode) ride
+                        // along as display-only dropdown entries: the
+                        // reference's disabled select options, never
+                        // panel rows of their own.
                         let current = ordered[0];
                         let current_label = provider_row_label(current, true);
-                        let options: Vec<(String, String)> = ordered
+                        let mut options: Vec<(String, String)> = ordered
                             .iter()
                             .map(|result| {
                                 (
@@ -1106,110 +1125,53 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                 )
                             })
                             .collect();
-                        let selected_value = current.source_id.clone().unwrap_or_default();
-                        if let Some(id) =
-                            panel_dropdown(ui, palette, &current_label, &options, &selected_value)
-                        {
-                            picked = Some(id);
+                        if let Some(shown_mode) = mode {
+                            for weaker in LyricsMode::ALL {
+                                let strength = |m: LyricsMode| match m {
+                                    LyricsMode::Karaoke => 3,
+                                    LyricsMode::Synced => 2,
+                                    LyricsMode::Unsynced => 1,
+                                };
+                                if strength(weaker) >= strength(shown_mode) {
+                                    continue;
+                                }
+                                let count = results
+                                    .iter()
+                                    .filter(|result| {
+                                        !ordered.iter().any(|held| std::ptr::eq(*held, *result))
+                                            && result.fills(weaker)
+                                    })
+                                    .count();
+                                if count > 0 {
+                                    options.push((
+                                        format!(
+                                            "[{}] {} {}",
+                                            weaker_letter(weaker),
+                                            count,
+                                            if count == 1 {
+                                                gettext(locale, "provider")
+                                            } else {
+                                                gettext(locale, "providers")
+                                            }
+                                        ),
+                                        format!("\0{}", weaker_letter(weaker)),
+                                    ));
+                                }
+                            }
                         }
-                        ui.add_space(8.0);
-                        // Support grid: one row per result, K/S/U columns.
-                        ui.horizontal(|ui| {
-                            let (rect, _) = ui
-                                .allocate_exact_size(egui::vec2(104.0, 18.0), egui::Sense::hover());
-                            let _ = rect;
-                            for heading in [
-                                gettext(locale, "Karaoke"),
-                                gettext(locale, "Synced"),
-                                gettext(locale, "Unsynced"),
-                            ] {
-                                let (cell, _) = ui.allocate_exact_size(
-                                    egui::vec2(44.0, 18.0),
-                                    egui::Sense::hover(),
-                                );
-                                ui.painter().text(
-                                    cell.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    heading,
-                                    theme::semibold(12.0),
-                                    palette.secondary,
-                                );
+                        let selected_value = current.source_id.clone().unwrap_or_default();
+                        panel_row(ui, palette, locale, &gettext(locale, "Provider"), |ui| {
+                            if let Some(id) = panel_dropdown(
+                                ui,
+                                palette,
+                                "providers",
+                                &current_label,
+                                &options,
+                                &selected_value,
+                            ) {
+                                picked = Some(id);
                             }
                         });
-                        for result in &ordered {
-                            let is_current =
-                                displayed_id.is_some() && result.source_id == displayed_id;
-                            ui.horizontal(|ui| {
-                                let (rect, _) = ui.allocate_exact_size(
-                                    egui::vec2(104.0, 18.0),
-                                    egui::Sense::hover(),
-                                );
-                                ui.painter().text(
-                                    rect.left_center(),
-                                    egui::Align2::LEFT_CENTER,
-                                    provider_row_label(result, is_current),
-                                    theme::regular(13.0),
-                                    palette.text,
-                                );
-                                for slot in LyricsMode::ALL {
-                                    let (cell, _) = ui.allocate_exact_size(
-                                        egui::vec2(44.0, 18.0),
-                                        egui::Sense::hover(),
-                                    );
-                                    let (glyph, color) = if result.fills(slot) {
-                                        ("\u{2713}", Color32::from_rgb(0x4c, 0xaf, 0x50))
-                                    } else {
-                                        ("\u{2013}", palette.dim)
-                                    };
-                                    ui.painter().text(
-                                        cell.center(),
-                                        egui::Align2::CENTER_CENTER,
-                                        glyph,
-                                        theme::regular(13.0),
-                                        color,
-                                    );
-                                }
-                            });
-                        }
-                    }
-                    // Weaker-slot footers: counts of unlisted results holding
-                    // a strictly weaker slot than the shown mode.
-                    if let Some(shown_mode) = mode {
-                        for weaker in LyricsMode::ALL {
-                            let strength = |m: LyricsMode| match m {
-                                LyricsMode::Karaoke => 3,
-                                LyricsMode::Synced => 2,
-                                LyricsMode::Unsynced => 1,
-                            };
-                            if strength(weaker) >= strength(shown_mode) {
-                                continue;
-                            }
-                            let count = results
-                                .iter()
-                                .filter(|result| {
-                                    !ordered.iter().any(|held| std::ptr::eq(*held, *result))
-                                        && result.fills(weaker)
-                                })
-                                .count();
-                            if count > 0 {
-                                ui.add_space(4.0);
-                                theme::text(
-                                    ui,
-                                    format!(
-                                        "[{}] {} {}",
-                                        weaker_letter(weaker),
-                                        count,
-                                        if count == 1 {
-                                            gettext(locale, "provider")
-                                        } else {
-                                            gettext(locale, "providers")
-                                        }
-                                    ),
-                                    theme::regular(12.0),
-                                    palette.dim,
-                                );
-                            }
-                        }
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -1361,9 +1323,14 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                     locale,
                     &gettext(locale, "Translation Provider"),
                     |ui| {
-                        if let Some(value) =
-                            panel_dropdown(ui, palette, &current_label, &provider_options, &source)
-                        {
+                        if let Some(value) = panel_dropdown(
+                            ui,
+                            palette,
+                            "translation-provider",
+                            &current_label,
+                            &provider_options,
+                            &source,
+                        ) {
                             new_source = Some(value);
                         }
                     },
@@ -1397,6 +1364,7 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                         if let Some(value) = panel_dropdown(
                             ui,
                             palette,
+                            "translation-display",
                             &display_label,
                             &display_options,
                             display_value,
@@ -1437,6 +1405,7 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                         if let Some(value) = panel_dropdown(
                             ui,
                             palette,
+                            "translation-override",
                             &override_label,
                             &override_options,
                             &override_code,
@@ -1468,9 +1437,14 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                         locale,
                         &gettext(locale, "Display Mode"),
                         |ui| {
-                            if let Some(value) =
-                                panel_dropdown(ui, palette, &current_label, &mode_options, current)
-                            {
+                            if let Some(value) = panel_dropdown(
+                                ui,
+                                palette,
+                                "translation-display-mode",
+                                &current_label,
+                                &mode_options,
+                                current,
+                            ) {
                                 new_mode = Some(value);
                             }
                         },
@@ -1479,30 +1453,46 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                 panel_row(ui, palette, locale, &gettext(locale, "Convert"), |ui| {
                     panel_toggle(ui, convert_on, &mut new_convert);
                 });
-                let (minus, plus) = stepper_row(
+                panel_row(
                     ui,
                     palette,
                     locale,
                     &gettext(locale, "Japanese detection"),
-                    &format!("{ja_threshold}%"),
+                    |ui| {
+                        let (minus, plus) = panel_stepper(
+                            ui,
+                            palette,
+                            &format!("{ja_threshold}%"),
+                            &gettext(locale, "Decrease"),
+                            &gettext(locale, "Increase"),
+                        );
+                        if minus || plus {
+                            let next = (ja_threshold as i32 + step_delta(minus, plus, 5.0) as i32)
+                                .clamp(0, 100) as u32;
+                            new_ja = Some(next);
+                        }
+                    },
                 );
-                if minus || plus {
-                    let next = (ja_threshold as i32 + step_delta(minus, plus, 5.0) as i32)
-                        .clamp(0, 100) as u32;
-                    new_ja = Some(next);
-                }
-                let (minus, plus) = stepper_row(
+                panel_row(
                     ui,
                     palette,
                     locale,
                     &gettext(locale, "Simplified detection"),
-                    &format!("{hans_threshold}%"),
+                    |ui| {
+                        let (minus, plus) = panel_stepper(
+                            ui,
+                            palette,
+                            &format!("{hans_threshold}%"),
+                            &gettext(locale, "Decrease"),
+                            &gettext(locale, "Increase"),
+                        );
+                        if minus || plus {
+                            let next = (hans_threshold as i32 + step_delta(minus, plus, 5.0) as i32)
+                                .clamp(0, 100) as u32;
+                            new_hans = Some(next);
+                        }
+                    },
                 );
-                if minus || plus {
-                    let next = (hans_threshold as i32 + step_delta(minus, plus, 5.0) as i32)
-                        .clamp(0, 100) as u32;
-                    new_hans = Some(next);
-                }
             });
         });
     if let Some(source) = new_source {
@@ -1695,6 +1685,7 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                     if let Some(value) = panel_dropdown(
                         ui,
                         palette,
+                        "adjustments-alignment",
                         &alignment_label,
                         &alignment_options,
                         alignment_value,
@@ -1791,15 +1782,6 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
     }
     if let Some(seconds) = new_tempo {
         app.actions.push(Action::SetLyricsTempoValue(seconds));
-    }
-}
-
-/// One labelled toggle row in a `settings_popup` grid.
-fn toggle_row(ui: &mut egui::Ui, label: &str, checked: bool, out: &mut Option<bool>) {
-    ui.label(label);
-    let mut value = checked;
-    if ui.checkbox(&mut value, "").changed() {
-        *out = Some(value);
     }
 }
 
@@ -2126,6 +2108,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                     if let Some(value) = panel_dropdown(
                                         ui,
                                         palette,
+                                        "modal-alignment",
                                         &alignment_label,
                                         &alignment_options,
                                         alignment_value,
@@ -2154,10 +2137,12 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                     .map(|n| (n.to_string(), n.to_string()))
                                     .collect();
                                 let current_value = current.to_string();
+                                let row_id = format!("modal-lines-{label}");
                                 modal_row(ui, palette, &label.to_string(), None, |ui| {
                                     if let Some(value) = panel_dropdown(
                                         ui,
                                         palette,
+                                        &row_id,
                                         &current_value,
                                         &options,
                                         &current_value,
@@ -2382,6 +2367,10 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                                     if let Some(value) = panel_dropdown(
                                                         ui,
                                                         palette,
+                                                        &format!(
+                                                            "provider-select-{}-{}",
+                                                            provider.id, item.key
+                                                        ),
                                                         &label,
                                                         &options,
                                                         &current,
@@ -2672,18 +2661,24 @@ fn debug_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
         .close_on_click_outside(true)
         .show(&response, |menu| {
             let ui = menu.ui();
-            widgets::settings_popup(ui, |ui| {
-                toggle_row(
+            titled_panel(ui, palette, &gettext(locale, "Debug"), 240.0, |ui| {
+                panel_row(
                     ui,
+                    palette,
+                    locale,
                     &gettext(locale, "Keep overlay blocks"),
-                    no_remove,
-                    &mut new_no_remove,
+                    |ui| {
+                        panel_toggle(ui, no_remove, &mut new_no_remove);
+                    },
                 );
-                toggle_row(
+                panel_row(
                     ui,
+                    palette,
+                    locale,
                     &gettext(locale, "Debug button"),
-                    debug_on,
-                    &mut new_debug,
+                    |ui| {
+                        panel_toggle(ui, debug_on, &mut new_debug);
+                    },
                 );
             });
         });
@@ -4831,6 +4826,101 @@ mod tests {
                 "glyph mark {glyph:?} painted as text: {texts:?}"
             );
         }
+    }
+
+    /// A panel dropdown opens inline on click (its options appear in the
+    /// same pass tree, never closing the host panel), and picking an
+    /// option returns its value and collapses it again.
+    #[test]
+    fn a_panel_dropdown_opens_inline_and_picks() {
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let palette = crate::theme::Palette::dark();
+        let options: Vec<(String, String)> = vec![
+            ("Alpha".to_string(), "a".to_string()),
+            ("Beta".to_string(), "b".to_string()),
+        ];
+        let picked: RefCell<Option<String>> = RefCell::new(None);
+        let mut pass = 0u64;
+        let mut frame = |events: Vec<egui::Event>| {
+            pass += 1;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    time: Some(pass as f64 * 0.1),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let got = super::panel_dropdown(
+                        ui,
+                        &palette,
+                        "test-dropdown",
+                        "Current",
+                        &options,
+                        "a",
+                    );
+                    *picked.borrow_mut() = got;
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        fn text_centre(output: &egui::FullOutput, wanted: &str) -> Option<egui::Pos2> {
+            fn find(shape: &egui::epaint::Shape, wanted: &str) -> Option<egui::Pos2> {
+                match shape {
+                    egui::Shape::Text(text) if text.galley.job.text.contains(wanted) => {
+                        Some(text.galley.rect.translate(text.pos.to_vec2()).center())
+                    }
+                    egui::Shape::Vec(inner) => inner.iter().find_map(|shape| find(shape, wanted)),
+                    _ => None,
+                }
+            }
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| find(&clipped.shape, wanted))
+        }
+        let click = |pos: egui::Pos2| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        // Layout pass: find the dropdown button by its label.
+        let layout = frame(vec![]);
+        let button = text_centre(&layout, "Current").expect("dropdown button painted");
+        // Click it: options appear inline next pass.
+        let _ = frame(click(button));
+        let opened = frame(vec![]);
+        assert!(
+            text_centre(&opened, "Beta").is_some(),
+            "options did not open inline"
+        );
+        // Pick Beta: the value comes back and the list collapses.
+        let beta = text_centre(&opened, "Beta").expect("Beta option painted");
+        let _ = frame(click(beta));
+        assert_eq!(picked.borrow().as_deref(), Some("b"));
+        let closed = frame(vec![]);
+        assert!(
+            text_centre(&closed, "Beta").is_none(),
+            "options stayed open after picking"
+        );
     }
 
     /// A line growing into the sung line keeps its layout at every growth
