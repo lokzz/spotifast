@@ -69,7 +69,12 @@ pub fn look(palette: &Palette) -> Look {
             shape.controls = ControlSizes {
                 heights: PerSize::new(xsmall, small, medium, large),
                 paddings: PerSize::new(8.0, 12.0, 18.0, 20.0),
-                text_sizes: PerSize::new(12.0, 13.0, 13.0, 14.0),
+                text_sizes: PerSize::new(
+                    crate::theme::text_size(12.0),
+                    crate::theme::text_size(13.0),
+                    crate::theme::text_size(13.0),
+                    crate::theme::text_size(14.0),
+                ),
                 icon_sizes: PerSize::new(16.0, 15.0, 19.0, 26.0),
                 gaps: PerSize::new(4.0, 6.0, 6.0, 8.0),
             };
@@ -80,6 +85,24 @@ pub fn look(palette: &Palette) -> Look {
             );
             // Descriptions under a setting's title, at 12.5.
             shape.type_scale.subheadline.size = 12.5;
+            // fastframe-ui builds its fonts from these tokens, not through
+            // `theme::regular` or egui's text styles, so the interface's one
+            // text scale is applied to them here as well. The line heights
+            // stay as they are, so controls keep their room.
+            for style in [
+                &mut shape.type_scale.large_title,
+                &mut shape.type_scale.title,
+                &mut shape.type_scale.title2,
+                &mut shape.type_scale.title3,
+                &mut shape.type_scale.headline,
+                &mut shape.type_scale.body,
+                &mut shape.type_scale.callout,
+                &mut shape.type_scale.subheadline,
+                &mut shape.type_scale.caption,
+                &mut shape.type_scale.section,
+            ] {
+                style.size = crate::theme::text_size(style.size);
+            }
             let metrics = &mut shape.metrics;
             // Menus: 28-point rows, text 10 in, the icon's 16 and 10 to the
             // label, 6 around the rows (widgets.rs before fastframe-ui).

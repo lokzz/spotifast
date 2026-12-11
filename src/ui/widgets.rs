@@ -1598,8 +1598,10 @@ fn plays_fit(width: f32, scale: f32) -> bool {
 /// The room a song row keeps before its number: the 8 points the rows
 /// always started in.
 const NUMBER_LEADING: f32 = 8.0;
-/// One digit of the number column, at the 14-point number size.
-const NUMBER_DIGIT: f32 = 9.0;
+/// One digit of the number column, at the 10-point number size the row's
+/// 14-point request draws at ([`crate::theme::text_size`]): JetBrains Mono's
+/// 0.6 em advance.
+const NUMBER_DIGIT: f32 = 6.0;
 /// The narrowest slot the digits sit in, so even one digit gets the shape
 /// a four-digit list has.
 const NUMBER_SLOT_MIN: f32 = 40.0;
@@ -4217,7 +4219,7 @@ pub fn copyable_text(
             .show(ui, |ui| {
                 let label = egui::Label::new(
                     egui::RichText::new(text)
-                        .font(egui::FontId::monospace(size))
+                        .font(egui::FontId::monospace(crate::theme::text_size(size)))
                         .color(palette.text),
                 )
                 .selectable(true);
@@ -5272,14 +5274,15 @@ mod tests {
             (9, 57.0),
             (99, 57.0),
             (999, 57.0),
-            (1_499, 57.0),
-            (14_999, 62.0),
+            (14_999, 57.0),
+            (999_999, 57.0),
+            (1_000_000, 59.0),
         ] {
             assert_eq!(number_column_width(rows), width, "{rows} rows");
         }
         assert!(
-            number_column_width(100_000) > number_column_width(14_999),
-            "a six-digit list gets more room than a five-digit one"
+            number_column_width(10_000_000) > number_column_width(1_000_000),
+            "an eight-digit list gets more room than a seven-digit one"
         );
     }
 

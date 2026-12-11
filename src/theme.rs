@@ -292,20 +292,34 @@ pub fn titlebar_inset(ctx: &egui::Context) -> f32 {
     }
 }
 
+/// How much smaller the interface's own text draws than the size a call
+/// site asks for.
+pub const UI_TEXT_SCALE: f32 = 0.75;
+
+/// The size interface text is actually drawn at: `size` at
+/// [`UI_TEXT_SCALE`], rounded down to a whole even number of points.
+///
+/// This is the one place the interface's text scale is applied. Sizes a user
+/// controls (the lyrics text scale, queue scales and a row's scale) are
+/// multipliers applied by the caller before this, so they compose with it.
+pub fn text_size(size: f32) -> f32 {
+    (size * UI_TEXT_SCALE / 2.0).floor() * 2.0
+}
+
 pub fn regular(size: f32) -> egui::FontId {
-    fastframe_fonts::Weight::Regular.font_id(size)
+    fastframe_fonts::Weight::Regular.font_id(text_size(size))
 }
 
 pub fn medium(size: f32) -> egui::FontId {
-    fastframe_fonts::Weight::Medium.font_id(size)
+    fastframe_fonts::Weight::Medium.font_id(text_size(size))
 }
 
 pub fn semibold(size: f32) -> egui::FontId {
-    fastframe_fonts::Weight::SemiBold.font_id(size)
+    fastframe_fonts::Weight::SemiBold.font_id(text_size(size))
 }
 
 pub fn bold(size: f32) -> egui::FontId {
-    fastframe_fonts::Weight::Bold.font_id(size)
+    fastframe_fonts::Weight::Bold.font_id(text_size(size))
 }
 
 /// How the desktop renders text, read once per process.
@@ -418,11 +432,20 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
     use egui::FontFamily::{Monospace, Proportional};
     use egui::{FontId, TextStyle};
     style.text_styles = [
-        (TextStyle::Small, FontId::new(11.5, Proportional)),
-        (TextStyle::Body, FontId::new(14.0, Proportional)),
-        (TextStyle::Button, FontId::new(14.0, Proportional)),
-        (TextStyle::Heading, FontId::new(22.0, Proportional)),
-        (TextStyle::Monospace, FontId::new(13.0, Monospace)),
+        (TextStyle::Small, FontId::new(text_size(11.5), Proportional)),
+        (TextStyle::Body, FontId::new(text_size(14.0), Proportional)),
+        (
+            TextStyle::Button,
+            FontId::new(text_size(14.0), Proportional),
+        ),
+        (
+            TextStyle::Heading,
+            FontId::new(text_size(22.0), Proportional),
+        ),
+        (
+            TextStyle::Monospace,
+            FontId::new(text_size(13.0), Monospace),
+        ),
     ]
     .into();
     style.spacing.item_spacing = Vec2::new(8.0, 6.0);
@@ -1649,6 +1672,45 @@ pub(crate) mod tests {
             let blob: &dyn AsRef<[u8]> = &*data.font;
             assert_eq!(blob.as_ref(), bytes, "{weight:?}");
         }
+    }
+
+    /// Every requested size is drawn at three quarters, rounded down to a
+    /// whole even number of points, through the four weights and the style
+    /// table alike.
+    #[test]
+    fn interface_text_draws_at_three_quarters_rounded_down_to_even() {
+        for (requested, drawn) in [
+            (9.0, 6.0),
+            (9.5, 6.0),
+            (11.0, 8.0),
+            (11.5, 8.0),
+            (12.0, 8.0),
+            (12.5, 8.0),
+            (13.0, 8.0),
+            (13.5, 10.0),
+            (14.0, 10.0),
+            (15.0, 10.0),
+            (16.0, 12.0),
+            (18.0, 12.0),
+            (20.0, 14.0),
+            (22.0, 16.0),
+            (30.0, 22.0),
+        ] {
+            assert_eq!(text_size(requested), drawn, "at {requested}");
+        }
+        assert_eq!(regular(14.0).size, 10.0);
+        assert_eq!(medium(13.0).size, 8.0);
+        assert_eq!(semibold(14.0).size, 10.0);
+        assert_eq!(bold(22.0).size, 16.0);
+        let ctx = egui::Context::default();
+        apply(&ctx, &Palette::dark());
+        let style = ctx.global_style();
+        let styles = &style.text_styles;
+        assert_eq!(styles[&egui::TextStyle::Small].size, 8.0);
+        assert_eq!(styles[&egui::TextStyle::Body].size, 10.0);
+        assert_eq!(styles[&egui::TextStyle::Button].size, 10.0);
+        assert_eq!(styles[&egui::TextStyle::Heading].size, 16.0);
+        assert_eq!(styles[&egui::TextStyle::Monospace].size, 8.0);
     }
 
     /// The monochrome emoji face and the Bamum face come right after the

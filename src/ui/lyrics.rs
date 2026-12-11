@@ -1214,7 +1214,10 @@ mod tests {
         });
         assert!(before == after, "a scaled line added letters");
         let resized = atlas_after(&ctx, |ui| {
-            let _galley = line(ui, 31.5);
+            // 32 asks for 24 points drawn; 30 asks for 22, so this is a
+            // drawn size of its own, unlike a request the rounding folds
+            // onto the same even size.
+            let _galley = line(ui, 32.0);
         });
         assert!(after != resized, "a size of its own adds its letters");
     }
