@@ -121,8 +121,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
 /// The main window's narrowest width with these panels open: their least
 /// widths and the page's.
-fn main_min_width(page: f32, sidebar: bool, right_panel: bool) -> f32 {
-    let sidebar = if sidebar { SIDEBAR_MIN_WIDTH } else { 0.0 };
+fn main_min_width(page: f32, sidebar: bool, collapsed: bool, right_panel: bool) -> f32 {
+    let sidebar = if !sidebar {
+        0.0
+    } else if collapsed {
+        sidebar::rail_width()
+    } else {
+        SIDEBAR_MIN_WIDTH
+    };
     let right = if right_panel {
         theme::SIDE_PANEL_MIN_WIDTH
     } else {
@@ -151,6 +157,7 @@ fn keep_room_for_panels(app: &App, ctx: &Context) {
     let width = main_min_width(
         topbar::least_width(ctx),
         panels && app.settings.sidebar_visible,
+        app.settings.sidebar_collapsed,
         panels && (app.show_queue_panel || app.show_friends_panel),
     )
     .round();
@@ -218,6 +225,17 @@ pub(crate) fn yielding_panel(
 pub(crate) fn panel_dragged(ui: &egui::Ui, id: &str) -> bool {
     ui.ctx()
         .is_being_dragged(ui.make_persistent_id(id).with("__resize"))
+}
+
+/// Ask a side panel to draw at `width` on the next frame, as a resize would,
+/// without reading or writing the width chosen in the settings.
+pub(crate) fn set_panel_width(ui: &egui::Ui, id: &str, width: f32) {
+    let ctx = ui.ctx();
+    let id = ui.make_persistent_id(id);
+    if let Some(mut state) = egui::containers::panel::PanelState::load(ctx, id) {
+        state.outer_rect.set_width(width);
+        ctx.data_mut(|data| data.insert_persisted(id, state));
+    }
 }
 
 /// Whether a panel's new width is one the person chose: it moved while not

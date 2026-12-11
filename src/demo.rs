@@ -1357,8 +1357,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             | "library-list-wide"
             | "library-grid"
             | "library-grid-narrow"
-            | "library-grid-wide" => {
+            | "library-grid-wide"
+            | "library-rail" => {
                 app.settings.sidebar_grid = surface.starts_with("library-grid");
+                app.settings.sidebar_collapsed = surface == "library-rail";
                 app.settings.art_expanded = false;
                 app.settings.sidebar_width = if surface.ends_with("-min") {
                     crate::ui::SIDEBAR_MIN_WIDTH
@@ -2790,34 +2792,6 @@ mod tests {
                 vec![keyboard(egui::Key::Enter, egui::Modifiers::NONE)],
             );
             assert_eq!(app.page(), &Page::LikedSongs);
-
-            let tree = accessible_frame(&ctx, &mut app, vec![]);
-            let library_search =
-                accessible_node(&tree, &gettext(locale, "Search Your Library"), Role::Button);
-            accessible_frame(
-                &ctx,
-                &mut app,
-                vec![accessible_action(
-                    library_search,
-                    AccessibleAction::Click,
-                    None,
-                )],
-            );
-            let tree = accessible_frame(&ctx, &mut app, vec![]);
-            accessible_node(
-                &tree,
-                &gettext(locale, "Search in Your Library"),
-                Role::TextInput,
-            );
-            app.library.filter = gettext(locale, "Liked Songs").to_uppercase();
-            let tree = accessible_frame(&ctx, &mut app, vec![]);
-            accessible_node(&tree, &gettext(locale, "Liked Songs"), Role::Button);
-            assert!(
-                !tree
-                    .nodes
-                    .iter()
-                    .any(|(_, node)| node.label() == Some("Discover Weekly"))
-            );
             app.backend.shutdown();
         }
     }
@@ -3866,12 +3840,21 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The grid/list choice lives in Settings now: its switch turns the
+    /// sidebar into cover cards and back, and the header no longer has one.
     #[test]
-    fn library_grid_toggle_is_accessible_and_persistent() {
+    fn library_grid_setting_is_accessible_and_toggles_the_sidebar() {
         use egui::accesskit::{Action as AccessibleAction, Role};
-        let (ctx, mut app) = accessible_app("library-grid-toggle");
+        let (ctx, mut app) = accessible_app("library-grid-setting");
+        app.open(Page::Settings);
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique("settings-filter"),
+                "Library as grid".to_string(),
+            )
+        });
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let grid = accessible_node(&tree, "Show as grid", Role::Button);
+        let grid = accessible_node(&tree, "Library as grid", Role::Switch);
         accessible_frame(
             &ctx,
             &mut app,
@@ -3880,16 +3863,21 @@ mod tests {
         assert!(app.settings.sidebar_grid);
 
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let list = accessible_node(&tree, "Show as list", Role::Button);
-        assert!(tree.nodes.iter().any(|(_, node)| {
-            node.role() == Role::Button && node.label() == Some("Discover Weekly")
-        }));
+        let grid = accessible_node(&tree, "Library as grid", Role::Switch);
         accessible_frame(
             &ctx,
             &mut app,
-            vec![accessible_action(list, AccessibleAction::Click, None)],
+            vec![accessible_action(grid, AccessibleAction::Click, None)],
         );
         assert!(!app.settings.sidebar_grid);
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Show as grid")
+                    || node.label() == Some("Show as list")),
+            "the sidebar header no longer offers the view swap"
+        );
         app.backend.shutdown();
     }
 
@@ -11274,6 +11262,42 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The rail is the derived width, shows covers instead of names, and
+    /// keeps each row clickable and named for screen readers and tooltips.
+    #[test]
+    fn the_library_rail_shows_covers_without_names() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("library-rail");
+        app.settings.sidebar_collapsed = true;
+        let view = crate::ui::sidebar::show;
+        let size = egui::vec2(1280.0, 700.0);
+        view_frame_sized(&ctx, &mut app, vec![], view, size);
+        let painted = view_frame_sized(&ctx, &mut app, vec![], view, size);
+        for label in ["Home", "Search", "Library", "Discover Weekly", "Playlists"] {
+            assert!(
+                !painted.iter().any(|(text, _)| text == label),
+                "the rail draws no {label} text"
+            );
+        }
+
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let home = accessible_node(&tree, "Home", Role::Button);
+        let width = tree
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == home)
+            .and_then(|(_, node)| node.bounds())
+            .map(|bounds| (bounds.x1 - bounds.x0) as f32)
+            .expect("Home bounds");
+        assert_eq!(
+            width,
+            crate::ui::sidebar::rail_content_width(),
+            "the rail's content is the derived cover width"
+        );
+        accessible_node(&tree, "Discover Weekly", Role::Button);
+        app.backend.shutdown();
+    }
+
     /// A single Library row click keeps navigating and never starts playback.
     #[test]
     fn single_clicking_a_sidebar_row_only_navigates() {
@@ -13856,88 +13880,6 @@ mod tests {
         assert_eq!(restored.sidebar_order, settings.sidebar_order);
         let older: Settings = serde_json::from_str("{}").unwrap();
         assert!(older.sidebar_order.is_empty());
-    }
-
-    /// Clicking the search icon in the library header reveals and focuses
-    /// the sidebar search field.
-    #[test]
-    fn clicking_search_in_library_shelf_focuses_search_field() {
-        let root = std::env::temp_dir().join(format!(
-            "spotifast-sidebar-search-focus-test-{}",
-            std::process::id()
-        ));
-        let dirs = AppDirs {
-            config: root.join("config"),
-            state: root.join("state"),
-            cache: root.join("cache"),
-        };
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        let waker = crate::backend::Waker::default();
-        waker.attach(&ctx);
-        let mut app = App::new(
-            &waker,
-            dirs,
-            Settings::default(),
-            AppOptions {
-                media_controls: false,
-                restore_sign_in: false,
-                tray: false,
-                autostart: false,
-            },
-        );
-        app.attach(&ctx);
-        populate(&mut app);
-
-        // Use the button's actual bounds: the header can gain controls
-        // without changing which button this pointer test exercises.
-        let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let search = accessible_node(&tree, "Search Your Library", egui::accesskit::Role::Button);
-        let bounds = tree
-            .nodes
-            .iter()
-            .find(|(id, _)| *id == search)
-            .and_then(|(_, node)| node.bounds())
-            .expect("Search Your Library bounds");
-        let search_pos = egui::pos2(
-            ((bounds.x0 + bounds.x1) / 2.0) as f32,
-            ((bounds.y0 + bounds.y1) / 2.0) as f32,
-        );
-
-        // Click on the search button in the Library shelf header.
-        frame_events(
-            &ctx,
-            &mut app,
-            vec![
-                egui::Event::PointerMoved(search_pos),
-                egui::Event::PointerButton {
-                    pos: search_pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-                egui::Event::PointerButton {
-                    pos: search_pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-        );
-
-        // Advance one frame so the focused widget processes events.
-        frame(&ctx, &mut app);
-
-        // Verify the search field is shown and has keyboard focus.
-        let search_id = egui::Id::unique("sidebar-search");
-        let has_focus = ctx.memory(|m| m.has_focus(search_id));
-        assert!(
-            has_focus,
-            "sidebar-search must have keyboard focus after clicking the search icon"
-        );
-
-        app.backend.shutdown();
-        let _ = std::fs::remove_dir_all(root);
     }
 
     /// The badges at the right end of the top bar sit in a right-to-left

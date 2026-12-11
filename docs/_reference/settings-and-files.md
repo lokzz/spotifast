@@ -402,7 +402,9 @@ main fields are:
 | `pinned_contexts` | `[]` | Local Library pin order; Liked Songs uses `spotifast:liked-songs`, a local key never sent to Spotify |
 | `liked_songs_pinned` | `true` | Keep Liked Songs in the pin block; older settings place it first until moved |
 | `sidebar_compact` | `false` | Names only in the library sidebar, no covers |
-| `sidebar_grid` | `false` | Library entries as responsive cover cards instead of rows |
+| `sidebar_grid` | `false` | Library entries as responsive cover cards instead of rows. Chosen in Settings since the sidebar header no longer offers the swap |
+| `sidebar_collapsed` | `false` | The library sidebar is the narrow icon rail: covers only, with the nav icons and stack of Show/Sort. Set by dragging the sidebar edge inward past the midpoint between the rail and its text minimum; dragging outward restores `sidebar_width` |
+| `sidebar_width` | `250` | The library sidebar's text width; the rail keeps it for the outward drag |
 | `tracklist_compact` | `false` | One-line track rows without covers |
 | `middle_click_autoscroll` | `false` | Linux only: middle-click a list to autoscroll it. Windows always autoscrolls and macOS never does |
 | `winamp_window` | `false` | The window is the Winamp mini player |
@@ -488,12 +490,13 @@ and `--demo-show` adds surfaces on top of it: a comma separated list of
 `focus`, `winamp`, `playlist`, `eq`, `eq-shade`, `compact`, `update`, `personal-app`, `slow-banner`, `audio-key-banner`,
 `palette`, `palette-expanded`,
 `collection-loading`, `shuffle-selected`, `shuffle-started`, `library-list`,
-`library-list-min`, `library-list-narrow`, `library-list-wide`, `library-grid`, `library-grid-narrow`,
+`library-list-min`, `library-list-narrow`, `library-list-wide`, `library-rail`, `library-grid`, `library-grid-narrow`,
 `library-grid-wide`, `eq-user-presets`, `start-in-tray`, `rtl`, `player-bar-spectrum`, `player-bar-waveform`,
 `lyrics-fullscreen-view`, `lyrics-fullscreen-instrumental`, `signed-out`, `connecting`,
 `waiting-for-browser`, `sign-in-returning`, `sign-in-malformed`, `sign-in-shared-retired`,
 `sign-in-unknown-client`, `sign-in-not-allowed`, `shared-grant`, and `own-app`. The Library variants show the list or cover grid with
-a normal, narrow, wide, or minimum-width sidebar and collapsed artwork for matching captures.
+a normal, narrow, wide, or minimum-width sidebar and collapsed artwork for
+matching captures; `library-rail` shows the collapsed icon rail.
 `shuffle-selected` and `shuffle-started` capture the selected-mode and
 playback-started outcomes of a collection Shuffle click. `update` shows a sample
 update badge for checking its layout. `update-aur`, `update-homebrew`,

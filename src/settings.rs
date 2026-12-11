@@ -494,6 +494,9 @@ pub struct Settings {
     pub sidebar_compact: bool,
     /// Show the Library as responsive cover cards instead of rows.
     pub sidebar_grid: bool,
+    /// The library sidebar is the narrow icon rail. Its text width stays in
+    /// [`Self::sidebar_width`], which the rail restores when dragged outward.
+    pub sidebar_collapsed: bool,
     pub sidebar_width: f32,
     /// The old lyrics side panel's width. Lyrics are a page now, so nothing
     /// reads this; it stays so settings written by older versions load.
@@ -702,6 +705,7 @@ impl Default for Settings {
             art_expanded: false,
             sidebar_compact: false,
             sidebar_grid: false,
+            sidebar_collapsed: false,
             sidebar_width: 250.0,
             lyrics_width: 360.0,
             lyrics_text_scale: 1.0,
@@ -1791,6 +1795,25 @@ mod tests {
         let json = serde_json::to_string(&settings).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert!(restored.sidebar_grid);
+    }
+
+    /// A sidebar that was never collapsed opens as text, and a rail stays a
+    /// rail across a restart while keeping the text width it restores.
+    #[test]
+    fn sidebar_rail_round_trips_and_older_settings_open_the_text_sidebar() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!old.sidebar_collapsed);
+        assert_eq!(old.sidebar_width, 250.0);
+
+        let settings = Settings {
+            sidebar_collapsed: true,
+            sidebar_width: 320.0,
+            ..Settings::default()
+        };
+        let json = serde_json::to_string(&settings).unwrap();
+        let restored: Settings = serde_json::from_str(&json).unwrap();
+        assert!(restored.sidebar_collapsed);
+        assert_eq!(restored.sidebar_width, 320.0);
     }
 
     #[test]

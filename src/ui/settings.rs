@@ -1200,6 +1200,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let themes_folder = gettext(locale, "Open themes folder");
     let accent_from_art = gettext(locale, "Colour from album art");
     let sidebar_compact = gettext(locale, "Compact library sidebar");
+    let sidebar_grid = gettext(locale, "Library as grid");
     let tracklist_compact = gettext(locale, "Compact track list");
     let middle_click = gettext(locale, "Middle-click autoscroll");
     let custom_titlebar = gettext(locale, "Custom title bar");
@@ -1268,6 +1269,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             gettext(locale, "Show names without covers in the sidebar."),
         ),
         RowText::new(
+            sidebar_grid.clone(),
+            gettext(
+                locale,
+                "Show the library's playlists, albums, artists and podcasts as cover cards.",
+            ),
+        ),
+        RowText::new(
             tracklist_compact.clone(),
             gettext(locale, "Show each track on one line without a cover."),
         ),
@@ -1322,7 +1330,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         pair_row(fastframe_theme::Base::Light),
         pair_row(fastframe_theme::Base::Dark),
     ];
-    for index in [8, 9, 10] {
+    for index in [9, 10, 11] {
         appearance_rows[index].available &= visualizers;
     }
     if section_matches(&needle, &appearance, &appearance_rows) {
@@ -1427,8 +1435,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 },
             );
             for (row, base) in [
-                (&appearance_rows[11], fastframe_theme::Base::Light),
-                (&appearance_rows[12], fastframe_theme::Base::Dark),
+                (&appearance_rows[12], fastframe_theme::Base::Light),
+                (&appearance_rows[13], fastframe_theme::Base::Dark),
             ] {
                 filtered_row(ui, &palette, &needle, &appearance, row, |ui| {
                     pair_picker(app, ui, base, &row.title);
@@ -1479,7 +1487,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     &palette,
                     &needle,
                     &appearance,
-                    &appearance_rows[8],
+                    &appearance_rows[9],
                     choices_width,
                     |ui| {
                         let mut choose = |ui: &mut egui::Ui, mode: PlayerBarVis, label: &str| {
@@ -1521,7 +1529,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 &palette,
                 &needle,
                 &appearance,
-                &appearance_rows[9],
+                &appearance_rows[10],
                 |ui| {
                     if widgets::switch(
                         ui,
@@ -1540,7 +1548,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 &palette,
                 &needle,
                 &appearance,
-                &appearance_rows[10],
+                &appearance_rows[11],
                 |ui| {
                     if let Some(rate) = frame_rate_dial(
                         ui,
@@ -1580,6 +1588,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 &appearance,
                 &appearance_rows[4],
                 |ui| {
+                    if widgets::switch(ui, &palette, &sidebar_grid, &mut app.settings.sidebar_grid)
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[5],
+                |ui| {
                     if widgets::switch(
                         ui,
                         &palette,
@@ -1597,7 +1619,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 &palette,
                 &needle,
                 &appearance,
-                &appearance_rows[5],
+                &appearance_rows[6],
                 |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
@@ -1628,7 +1650,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     &palette,
                     &needle,
                     &appearance,
-                    &appearance_rows[6],
+                    &appearance_rows[7],
                     |ui| {
                         if widgets::switch(
                             ui,
@@ -1649,7 +1671,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     &palette,
                     &needle,
                     &appearance,
-                    &appearance_rows[7],
+                    &appearance_rows[8],
                     |ui| {
                         let mut custom = app.settings.custom_titlebar;
                         if widgets::switch(ui, &palette, &custom_titlebar, &mut custom).changed() {
