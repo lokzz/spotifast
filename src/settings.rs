@@ -137,6 +137,94 @@ pub fn lyrics_anchor_fraction(percent: f32) -> f32 {
     clamp_lyrics_anchor(percent) / 100.0
 }
 
+/// The lyrics view's text alignment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LyricsAlignment {
+    Left,
+    #[default]
+    Centre,
+    Right,
+}
+
+/// How a translation sits with the original line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LyricsTranslationDisplay {
+    #[default]
+    Replace,
+    Below,
+}
+
+/// The lyrics font size range and default, from the reference settings.
+pub const LYRICS_FONT_SIZE_MIN: f32 = 16.0;
+pub const LYRICS_FONT_SIZE_MAX: f32 = 256.0;
+pub const LYRICS_FONT_SIZE_DEFAULT: f32 = 32.0;
+
+/// Keeps a lyrics font size inside the range the control offers; a broken
+/// value reads as the default size.
+pub fn clamp_lyrics_font_size(size: f32) -> f32 {
+    if size.is_finite() {
+        size.clamp(LYRICS_FONT_SIZE_MIN, LYRICS_FONT_SIZE_MAX)
+    } else {
+        LYRICS_FONT_SIZE_DEFAULT
+    }
+}
+
+/// Lines before/after the active line the centred stack counts as real:
+/// 0–4 each way.
+pub const LYRICS_LINES_MAX: u32 = 4;
+
+/// Clamps a lines-before/after count to the offered range.
+pub fn clamp_lyrics_lines(count: u32) -> u32 {
+    count.min(LYRICS_LINES_MAX)
+}
+
+/// The next-up lead range in seconds (step 0.25 in the control).
+pub const LYRICS_NEXTUP_MAX: f32 = 10.0;
+pub const LYRICS_NEXTUP_DEFAULT: f32 = 1.0;
+
+/// Keeps the next-up lead inside its range; a broken value reads as the
+/// reference default of one second.
+pub fn clamp_lyrics_nextup_time(seconds: f32) -> f32 {
+    if seconds.is_finite() {
+        seconds.clamp(0.0, LYRICS_NEXTUP_MAX)
+    } else {
+        LYRICS_NEXTUP_DEFAULT
+    }
+}
+
+/// The delay range in milliseconds, global and per-track alike.
+pub const LYRICS_DELAY_MIN_MS: i32 = -10_000;
+pub const LYRICS_DELAY_MAX_MS: i32 = 10_000;
+
+/// Keeps a lyrics delay inside its range.
+pub fn clamp_lyrics_delay_ms(delay: i32) -> i32 {
+    delay.clamp(LYRICS_DELAY_MIN_MS, LYRICS_DELAY_MAX_MS)
+}
+
+/// The language-detect thresholds' range (percent, step 5 in the control).
+pub const LYRICS_DETECT_THRESHOLD_MAX: u32 = 100;
+
+/// Clamps a detect threshold to its range.
+pub fn clamp_lyrics_detect_threshold(value: u32) -> u32 {
+    value.min(LYRICS_DETECT_THRESHOLD_MAX)
+}
+
+/// The track-tempo override pin's range in seconds (step 0.05).
+pub const LYRICS_TEMPO_VALUE_MAX: f32 = 0.4;
+pub const LYRICS_TEMPO_VALUE_DEFAULT: f32 = 0.25;
+
+/// Keeps a tempo-override pin inside its range; a broken value reads as
+/// the reference default.
+pub fn clamp_lyrics_tempo_value(seconds: f32) -> f32 {
+    if seconds.is_finite() {
+        seconds.clamp(0.0, LYRICS_TEMPO_VALUE_MAX)
+    } else {
+        LYRICS_TEMPO_VALUE_DEFAULT
+    }
+}
+
 /// One of Home's shelves, in the order Home draws them. `HomeSettings::order`
 /// stores these names; it is the only place their arrangement lives, so
 /// reordering a shelf is a saved preference.
@@ -506,8 +594,86 @@ pub struct Settings {
     /// The blank space between lyric lines, in points.
     pub lyrics_line_spacing: f32,
     /// Where the line being sung sits, as a percentage of the visible lyrics
-    /// from the top.
+    /// from the top. Deprecated with the old view: nothing reads this; it
+    /// stays so settings written by older versions load.
     pub lyrics_anchor: f32,
+    /// The lyrics view's font size in points (reference default 32,
+    /// 16–256, Ctrl+wheel adjusts it).
+    #[serde(default = "default_lyrics_font_size")]
+    pub lyrics_font_size: f32,
+    /// Real lines kept before the active line in the centred stack.
+    #[serde(default)]
+    pub lyrics_lines_before: u32,
+    /// Real lines kept after the active line in the centred stack.
+    #[serde(default = "default_lyrics_lines_after")]
+    pub lyrics_lines_after: u32,
+    /// Which edge the lyric text hugs.
+    #[serde(default)]
+    pub lyrics_alignment: LyricsAlignment,
+    /// How long before the next line's start the next-up cue arms, in
+    /// seconds.
+    #[serde(default = "default_lyrics_nextup_time")]
+    pub lyrics_nextup_time: f32,
+    /// The next-up glide (the centred stack easing toward the incoming
+    /// line while armed).
+    #[serde(default = "default_true")]
+    pub lyrics_nextup_scroll: bool,
+    /// The one-decimal countdown to the incoming line.
+    #[serde(default = "default_true")]
+    pub lyrics_nextline_timer: bool,
+    /// Global lyric delay in milliseconds, added to the play position
+    /// for every track.
+    #[serde(default)]
+    pub lyrics_global_delay_ms: i32,
+    /// Centred stack (on, the reference default) versus scrolling list
+    /// for the timed tabs.
+    #[serde(default = "default_true")]
+    pub lyrics_centred_stack: bool,
+    /// The persisted mode lock: a tab pinned across tracks and restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lyrics_mode_lock: Option<crate::lyrics::LyricsMode>,
+    /// The convert toggle: derive sub-lines (furigana, romaji, pinyin…)
+    /// from the originals at render time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lyrics_convert: bool,
+    /// The translation source key: `none`, `neteaseTranslation`, or
+    /// `musixmatchTranslation:<language>`.
+    #[serde(default = "default_lyrics_translation_source")]
+    pub lyrics_translation_source: String,
+    /// Whether a translation replaces the main line or sits below it.
+    #[serde(default)]
+    pub lyrics_translation_display: LyricsTranslationDisplay,
+    /// Language-detect override: `off` (detect), or a forced code
+    /// (`zh-hans`, `zh-hant`, `ja`, `ko`).
+    #[serde(default = "default_lyrics_detect_override")]
+    pub lyrics_detect_language_override: String,
+    /// Japanese display mode: furigana, romaji, hiragana or katakana.
+    #[serde(default = "default_lyrics_japanese_mode")]
+    pub lyrics_mode_japanese: String,
+    /// Korean display mode: romaja.
+    #[serde(default = "default_lyrics_korean_mode")]
+    pub lyrics_mode_korean: String,
+    /// Chinese display mode: cn, hk, tw or pinyin.
+    #[serde(default = "default_lyrics_chinese_mode")]
+    pub lyrics_mode_chinese: String,
+    /// Japanese-detect threshold percent.
+    #[serde(default = "default_lyrics_detect_threshold")]
+    pub lyrics_ja_threshold: u32,
+    /// Simplified-Chinese-detect threshold percent.
+    #[serde(default = "default_lyrics_detect_threshold")]
+    pub lyrics_hans_threshold: u32,
+    /// Pin the animation tempo instead of measuring the track.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lyrics_tempo_override: bool,
+    /// The pinned tempo period in seconds.
+    #[serde(default = "default_lyrics_tempo_value")]
+    pub lyrics_tempo_value: f32,
+    /// Show the debug (bug) button in the lyrics config cluster.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lyrics_debug_button: bool,
+    /// Freeze the overlay's removal sequence at its settled state.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lyrics_overlay_no_remove: bool,
     /// Whether lyrics come from the local Provider Server (`server_v1`)
     /// first. On by default: the server is the primary lyric source, and
     /// the local/Spotify/LRCLIB chain only answers when it cannot be
@@ -753,6 +919,29 @@ impl Default for Settings {
             lyrics_text_scale: 1.0,
             lyrics_line_spacing: LYRICS_LINE_SPACING_DEFAULT,
             lyrics_anchor: LYRICS_ANCHOR_DEFAULT,
+            lyrics_font_size: LYRICS_FONT_SIZE_DEFAULT,
+            lyrics_lines_before: 0,
+            lyrics_lines_after: 2,
+            lyrics_alignment: LyricsAlignment::Centre,
+            lyrics_nextup_time: LYRICS_NEXTUP_DEFAULT,
+            lyrics_nextup_scroll: true,
+            lyrics_nextline_timer: true,
+            lyrics_global_delay_ms: 0,
+            lyrics_centred_stack: true,
+            lyrics_mode_lock: None,
+            lyrics_convert: false,
+            lyrics_translation_source: "none".to_string(),
+            lyrics_translation_display: LyricsTranslationDisplay::Replace,
+            lyrics_detect_language_override: "off".to_string(),
+            lyrics_mode_japanese: "furigana".to_string(),
+            lyrics_mode_korean: "romaja".to_string(),
+            lyrics_mode_chinese: "cn".to_string(),
+            lyrics_ja_threshold: 40,
+            lyrics_hans_threshold: 40,
+            lyrics_tempo_override: false,
+            lyrics_tempo_value: LYRICS_TEMPO_VALUE_DEFAULT,
+            lyrics_debug_button: false,
+            lyrics_overlay_no_remove: false,
             lyrics_server_enabled: true,
             lyrics_server_url: default_lyrics_server_url(),
             lyrics_server_proxy: false,
@@ -845,6 +1034,46 @@ fn default_lyrics_server_url() -> String {
 
 fn is_default_lyrics_server_url(url: &str) -> bool {
     url.trim() == DEFAULT_LYRICS_SERVER_URL
+}
+
+fn default_lyrics_font_size() -> f32 {
+    LYRICS_FONT_SIZE_DEFAULT
+}
+
+fn default_lyrics_lines_after() -> u32 {
+    2
+}
+
+fn default_lyrics_nextup_time() -> f32 {
+    LYRICS_NEXTUP_DEFAULT
+}
+
+fn default_lyrics_translation_source() -> String {
+    "none".to_string()
+}
+
+fn default_lyrics_detect_override() -> String {
+    "off".to_string()
+}
+
+fn default_lyrics_japanese_mode() -> String {
+    "furigana".to_string()
+}
+
+fn default_lyrics_korean_mode() -> String {
+    "romaja".to_string()
+}
+
+fn default_lyrics_chinese_mode() -> String {
+    "cn".to_string()
+}
+
+fn default_lyrics_detect_threshold() -> u32 {
+    40
+}
+
+fn default_lyrics_tempo_value() -> f32 {
+    LYRICS_TEMPO_VALUE_DEFAULT
 }
 
 /// The server base URL to actually call: trimmed, no trailing slash, and
@@ -1287,8 +1516,10 @@ impl ManualProxy {
 mod tests {
     use super::{
         HomeSection, LYRICS_TEXT_SCALE_MAX, LYRICS_TEXT_SCALE_MIN, QUEUE_ROW_SCALE_MAX,
-        QUEUE_ROW_SCALE_MIN, Settings, clamp_lyrics_anchor, clamp_lyrics_line_spacing,
-        clamp_lyrics_text_scale, clamp_queue_scale, lyrics_anchor_fraction,
+        QUEUE_ROW_SCALE_MIN, Settings, clamp_lyrics_anchor, clamp_lyrics_delay_ms,
+        clamp_lyrics_detect_threshold, clamp_lyrics_font_size, clamp_lyrics_line_spacing,
+        clamp_lyrics_lines, clamp_lyrics_nextup_time, clamp_lyrics_tempo_value,
+        clamp_lyrics_text_scale, clamp_queue_scale, lyrics_anchor_fraction, lyrics_server_base_url,
     };
 
     #[test]
@@ -1698,6 +1929,98 @@ mod tests {
         let restored: Settings =
             serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(restored.lyrics_anchor, 55.0);
+    }
+
+    /// The new view's settings take the reference defaults on an old file,
+    /// clamp to their ranges, and turn a broken value into the default.
+    #[test]
+    fn lyrics_view_settings_default_to_the_reference_set_and_clamp() {
+        let old: Settings = serde_json::from_str(r#"{"volume":12345}"#).unwrap();
+        assert_eq!(old.lyrics_font_size, super::LYRICS_FONT_SIZE_DEFAULT);
+        assert_eq!(old.lyrics_lines_before, 0);
+        assert_eq!(old.lyrics_lines_after, 2);
+        assert_eq!(old.lyrics_alignment, super::LyricsAlignment::Centre);
+        assert_eq!(old.lyrics_nextup_time, super::LYRICS_NEXTUP_DEFAULT);
+        assert!(old.lyrics_nextup_scroll && old.lyrics_nextline_timer);
+        assert_eq!(old.lyrics_global_delay_ms, 0);
+        assert!(old.lyrics_centred_stack);
+        assert_eq!(old.lyrics_mode_lock, None);
+        assert!(!old.lyrics_convert);
+        assert_eq!(old.lyrics_translation_source, "none");
+        assert_eq!(
+            old.lyrics_translation_display,
+            super::LyricsTranslationDisplay::Replace
+        );
+        assert_eq!(old.lyrics_detect_language_override, "off");
+        assert_eq!(old.lyrics_mode_japanese, "furigana");
+        assert_eq!(old.lyrics_mode_korean, "romaja");
+        assert_eq!(old.lyrics_mode_chinese, "cn");
+        assert_eq!(old.lyrics_ja_threshold, 40);
+        assert_eq!(old.lyrics_hans_threshold, 40);
+        assert!(!old.lyrics_tempo_override);
+        assert_eq!(old.lyrics_tempo_value, super::LYRICS_TEMPO_VALUE_DEFAULT);
+        assert!(old.lyrics_server_enabled, "the server is on by default");
+        assert_eq!(old.lyrics_server_url, super::DEFAULT_LYRICS_SERVER_URL);
+
+        assert_eq!(clamp_lyrics_font_size(9999.0), 256.0);
+        assert_eq!(clamp_lyrics_font_size(1.0), 16.0);
+        assert_eq!(
+            clamp_lyrics_font_size(f32::NAN),
+            super::LYRICS_FONT_SIZE_DEFAULT
+        );
+        assert_eq!(clamp_lyrics_lines(9), 4);
+        assert_eq!(clamp_lyrics_nextup_time(99.0), 10.0);
+        assert_eq!(
+            clamp_lyrics_nextup_time(f32::NAN),
+            super::LYRICS_NEXTUP_DEFAULT
+        );
+        assert_eq!(clamp_lyrics_delay_ms(99_999), 10_000);
+        assert_eq!(clamp_lyrics_delay_ms(-99_999), -10_000);
+        assert_eq!(clamp_lyrics_detect_threshold(250), 100);
+        assert_eq!(clamp_lyrics_tempo_value(9.0), 0.4);
+        assert_eq!(
+            clamp_lyrics_tempo_value(f32::NAN),
+            super::LYRICS_TEMPO_VALUE_DEFAULT
+        );
+
+        let mut settings = Settings::default();
+        settings.lyrics_font_size = 48.0;
+        settings.lyrics_mode_lock = Some(crate::lyrics::LyricsMode::Karaoke);
+        settings.lyrics_translation_source = "neteaseTranslation".to_string();
+        settings.lyrics_server_providers = vec!["lrclib".to_string()];
+        settings
+            .lyrics_server_values
+            .entry("liriqo".to_string())
+            .or_default()
+            .insert("mode".to_string(), "sekrit-mode-value".to_string());
+        let restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(restored.lyrics_font_size, 48.0);
+        assert_eq!(
+            restored.lyrics_mode_lock,
+            Some(crate::lyrics::LyricsMode::Karaoke)
+        );
+        assert_eq!(restored.lyrics_translation_source, "neteaseTranslation");
+        assert_eq!(restored.lyrics_server_providers, ["lrclib"]);
+        assert_eq!(
+            restored.lyrics_server_values["liriqo"]["mode"],
+            "sekrit-mode-value"
+        );
+        // An edited blank server URL falls back to the loopback default.
+        assert_eq!(
+            lyrics_server_base_url("  "),
+            super::DEFAULT_LYRICS_SERVER_URL
+        );
+        assert_eq!(
+            lyrics_server_base_url("http://127.0.0.1:7787/"),
+            "http://127.0.0.1:7787"
+        );
+        // Provider values never reach Debug output.
+        let debug = format!("{settings:?}");
+        assert!(
+            !debug.contains("sekrit-mode-value"),
+            "server values stay out of Debug"
+        );
     }
 
     /// Notepad and Windows PowerShell can save UTF-8 with a byte order mark.

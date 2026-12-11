@@ -1,7 +1,7 @@
 //! The application: state, event handling, and the actions views ask for.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -420,6 +420,31 @@ struct ArtistMetadataRead {
     has_counts: bool,
 }
 
+/// One provider dispatch stamped against a slot, so a provider that just
+/// missed is not re-queued until its stamp ages out (10 minutes).
+#[derive(Clone)]
+pub struct LyricsMiss {
+    pub id: String,
+    pub slot: crate::lyrics::LyricsMode,
+    pub at: Instant,
+}
+
+/// Everything stored for one track's lyrics: results in arrival order, the
+/// displayed pick, the remembered tab, miss stamps and the negative-cache
+/// moment a completed sweep found nothing. Kept per track (20 max) so
+/// tabbing away and back is a cache hit, not a sweep.
+#[derive(Clone, Default)]
+pub struct TrackLyrics {
+    pub results: Vec<crate::lyrics::FetchedLyrics>,
+    pub displayed_id: Option<String>,
+    pub explicit_mode: Option<crate::lyrics::LyricsMode>,
+    pub misses: Vec<LyricsMiss>,
+    pub empty_at: Option<Instant>,
+    /// The slot the latest request for this track asked for; miss stamps
+    /// are recorded against it (synced when the request was auto).
+    pub last_slot: Option<crate::lyrics::LyricsMode>,
+}
+
 /// MilkDrop edge to edge, what it replaced, and its controls.
 #[derive(Clone, Copy)]
 struct Immersive {
@@ -777,13 +802,29 @@ pub struct App {
     lyrics_retry_at: Option<Instant>,
     /// `Loaded(None)` when no lyrics are available.
     pub lyrics: Loadable<Option<crate::lyrics::Lyrics>>,
-    /// Every result stored for `lyrics_uri`, in arrival order (disk-seeded
-    /// and swept results alike, the fallback's included marked as such).
-    /// The lyrics view swaps between these; late results land here while
-    /// the view is open.
-    pub lyrics_results: Vec<crate::lyrics::FetchedLyrics>,
-    /// The stored result the view shows, by provider id.
-    pub lyrics_displayed_id: Option<String>,
+    /// Everything stored for `lyrics_uri`; results arrive in sweep order
+    /// (disk-seeded and swept alike, the fallback's marked as such) and
+    /// late results land here while the view is open.
+    pub lyrics_track: TrackLyrics,
+    /// Earlier tracks' stores, kept so coming back to a song is a hit.
+    pub lyrics_tracks: HashMap<String, TrackLyrics>,
+    /// Track uris in stash order, oldest first (the store cap).
+    pub lyrics_track_order: Vec<String>,
+    /// The native convert engines (Japanese tokenizer), built lazily.
+    pub lyrics_converter: crate::lyrics_convert::Converter,
+    /// Converted lines by `{source}:{slot}:{target}` for this track;
+    /// derived once per key, cleared when the displayed result changes
+    /// or Convert is switched off.
+    pub lyrics_conversions: HashMap<String, Vec<crate::lyrics_view::ConvertedLine>>,
+    /// The detected language by `{uri}|{source}|{slot}`, cached.
+    pub lyrics_language_cache: Option<(String, Option<String>)>,
+    /// Per-track delays in milliseconds, by track uri.
+    pub lyrics_track_delays: BTreeMap<String, i32>,
+    /// Measured tempos by uri, oldest first, capped at 128 entries.
+    pub lyrics_tempo_cache: Vec<(String, f64)>,
+    /// (uri, active line, since) of the last active-line change, for the
+    /// 0.0s handoff timer's fade.
+    pub lyrics_handoff: Option<(String, usize, Instant)>,
     /// The Provider Server roster and versions, once a sweep names them.
     pub lyrics_roster: Vec<crate::lyrics_server::RosterProvider>,
     pub lyrics_server_meta: Option<crate::lyrics_server::Meta>,
@@ -1607,8 +1648,15 @@ impl App {
             lyrics_retries: 0,
             lyrics_retry_at: None,
             lyrics: Loadable::NotLoaded,
-            lyrics_results: Vec::new(),
-            lyrics_displayed_id: None,
+            lyrics_track: Default::default(),
+            lyrics_tracks: HashMap::new(),
+            lyrics_track_order: Vec::new(),
+            lyrics_converter: Default::default(),
+            lyrics_conversions: HashMap::new(),
+            lyrics_language_cache: None,
+            lyrics_track_delays: BTreeMap::new(),
+            lyrics_tempo_cache: Vec::new(),
+            lyrics_handoff: None,
             lyrics_roster: Vec::new(),
             lyrics_server_meta: None,
             lyrics_overlay: Default::default(),
@@ -3328,6 +3376,7 @@ impl App {
                     uri,
                     generation: _,
                     result,
+                    ..
                 } => {
                     if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
                         self.lyrics = match result {
@@ -3341,10 +3390,25 @@ impl App {
                         };
                     }
                 }
-                Event::LyricsProgress { event, .. } => {
+                Event::LyricsProgress { uri, event, .. } => {
                     // Overlay blocks outlive their track: an outgoing
                     // block finishes its own sequence, so progress is
-                    // never uri-gated here.
+                    // never uri-gated here. The miss ledger, though, is
+                    // the current track's own.
+                    use crate::lyrics_view::LyricsSweepEvent;
+                    if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                        match &event {
+                            LyricsSweepEvent::Try { id, .. } => self.mark_lyrics_tried(id),
+                            LyricsSweepEvent::Settled { found_ids, .. }
+                                if found_ids.is_empty() && self.lyrics_track.results.is_empty() =>
+                            {
+                                // A completed sweep with nothing found is
+                                // believed for half a minute.
+                                self.lyrics_track.empty_at = Some(Instant::now());
+                            }
+                            _ => {}
+                        }
+                    }
                     let now_ms = self.lyrics_now_ms();
                     self.lyrics_overlay.apply(&event, now_ms);
                 }
@@ -4852,33 +4916,403 @@ impl App {
             .min(u64::MAX as u128) as u64
     }
 
+    /// The derived display mode for the current track: explicit choice,
+    /// then the persisted lock, then the first slot any stored result
+    /// fills (karaoke, synced, unsynced).
+    pub fn lyrics_mode(&self) -> Option<crate::lyrics::LyricsMode> {
+        crate::lyrics_view::derive_mode(
+            self.lyrics_track.explicit_mode,
+            self.settings.lyrics_mode_lock,
+            |mode| self.lyrics_track.results.iter().any(|r| r.fills(mode)),
+        )
+    }
+
+    /// The stored result to display for `mode` (the displayed pick when
+    /// it fills the slot, else the first stored result that does).
+    pub fn lyrics_pick(
+        &self,
+        mode: crate::lyrics::LyricsMode,
+    ) -> Option<&crate::lyrics::FetchedLyrics> {
+        crate::lyrics_view::pick_result(
+            &self.lyrics_track.results,
+            self.lyrics_track.displayed_id.as_deref(),
+            mode,
+        )
+    }
+
+    /// The result the legacy one-list field should carry right now.
+    pub fn lyrics_displayed_result(&self) -> Option<crate::lyrics::FetchedLyrics> {
+        match self.lyrics_mode() {
+            Some(mode) => self.lyrics_pick(mode).cloned(),
+            None => self.lyrics_track.results.first().cloned(),
+        }
+    }
+
     /// Stores one fetched result for the current track, replacing any
-    /// earlier result from the same source, and re-derives which result
-    /// is displayed: the displayed one stands while it fills the derived
-    /// mode, otherwise the first stored result that does.
+    /// earlier result from the same source, retiring its miss stamps for
+    /// the slots it fills, and re-deriving which result is displayed.
     pub fn store_lyrics_result(&mut self, result: crate::lyrics::FetchedLyrics) {
         let id = result.source_id.clone();
+        let filled: Vec<crate::lyrics::LyricsMode> = crate::lyrics::LyricsMode::ALL
+            .into_iter()
+            .filter(|mode| result.fills(*mode))
+            .collect();
         if let Some(existing) = self
-            .lyrics_results
+            .lyrics_track
+            .results
             .iter_mut()
             .find(|held| held.source_id == id && id.is_some())
         {
             *existing = result;
         } else {
-            self.lyrics_results.push(result);
+            self.lyrics_track.results.push(result);
         }
-        let mode = crate::lyrics_view::derive_mode(None, None, |mode| {
-            self.lyrics_results.iter().any(|held| held.fills(mode))
-        });
-        if let Some(mode) = mode
-            && let Some(picked) = crate::lyrics_view::pick_result(
-                &self.lyrics_results,
-                self.lyrics_displayed_id.as_deref(),
-                mode,
-            )
+        self.lyrics_track.empty_at = None;
+        if let Some(id) = &id {
+            self.lyrics_track
+                .misses
+                .retain(|miss| !(miss.id == *id && filled.contains(&miss.slot)));
+        }
+        let before = self.lyrics_track.displayed_id.clone();
+        self.refresh_lyrics_displayed();
+        if self.lyrics_track.displayed_id != before {
+            // A conversion belongs to one provider's lines; a different
+            // display must never repaint the old provider's text.
+            self.lyrics_conversions.clear();
+            self.lyrics_language_cache = None;
+        }
+    }
+
+    /// Re-derives the displayed pick for the derived mode.
+    fn refresh_lyrics_displayed(&mut self) {
+        let Some(mode) = self.lyrics_mode() else {
+            return;
+        };
+        if let Some(picked) = self.lyrics_pick(mode).cloned() {
+            self.lyrics_track.displayed_id = picked.source_id;
+        }
+    }
+
+    /// Stamps one provider dispatch against the current request's slot.
+    fn mark_lyrics_tried(&mut self, id: &str) {
+        let slot = self
+            .lyrics_track
+            .last_slot
+            .unwrap_or(crate::lyrics::LyricsMode::Synced);
+        let stamp = LyricsMiss {
+            id: id.to_string(),
+            slot,
+            at: Instant::now(),
+        };
+        if let Some(existing) = self
+            .lyrics_track
+            .misses
+            .iter_mut()
+            .find(|miss| miss.id == stamp.id && miss.slot == slot)
         {
-            self.lyrics_displayed_id = picked.source_id.clone();
+            *existing = stamp;
+        } else {
+            self.lyrics_track.misses.push(stamp);
         }
+    }
+
+    /// The lyric-server settings as one fetch config.
+    pub fn lyrics_server_config(&self) -> crate::lyrics_server::ServerConfig {
+        crate::lyrics_server::ServerConfig {
+            enabled: self.settings.lyrics_server_enabled,
+            url: self.settings.lyrics_server_url.clone(),
+            proxy: self.settings.lyrics_server_proxy,
+            proxy_template: self.settings.lyrics_server_proxy_template.clone(),
+            flaresolverr_url: self.settings.lyrics_server_flaresolverr_url.clone(),
+            providers: self.settings.lyrics_server_providers.clone(),
+            disabled: self.settings.lyrics_server_disabled_providers.clone(),
+            values: self.settings.lyrics_server_values.clone(),
+        }
+    }
+
+    /// The providers worth sweeping for `slot`: the merged roster minus
+    /// conclusive ones (a stored result) and ones whose miss stamp for
+    /// the slot is younger than ten minutes.
+    pub fn lyrics_untried_queue(&self, slot: Option<crate::lyrics::LyricsMode>) -> Vec<String> {
+        let merged = self
+            .lyrics_server_config()
+            .merged_queue(&self.lyrics_roster);
+        let slot_key = slot.unwrap_or(crate::lyrics::LyricsMode::Synced);
+        merged
+            .into_iter()
+            .filter(|id| {
+                let conclusive = self
+                    .lyrics_track
+                    .results
+                    .iter()
+                    .any(|r| r.source_id.as_deref() == Some(id.as_str()));
+                let fresh_miss = self.lyrics_track.misses.iter().any(|miss| {
+                    &miss.id == id
+                        && miss.slot == slot_key
+                        && miss.at.elapsed() < Duration::from_secs(10 * 60)
+                });
+                !conclusive && !fresh_miss
+            })
+            .collect()
+    }
+
+    /// Whether a sweep for the current track is still running (the
+    /// Providers menu's "Looking in…" state).
+    pub fn lyrics_searching(&self) -> bool {
+        self.lyrics_overlay.blocks.iter().any(|block| {
+            block.phase == crate::lyrics_view::OverlayPhase::Fetching
+                && block.session == self.lyrics_generation
+        })
+    }
+
+    /// The total lyric delay for `uri` (global plus its own), clamped.
+    pub fn lyrics_delay_for(&self, uri: &str) -> i32 {
+        let track = self
+            .lyrics_track_delays
+            .get(uri)
+            .copied()
+            .unwrap_or_default();
+        crate::settings::clamp_lyrics_delay_ms(
+            crate::settings::clamp_lyrics_delay_ms(self.settings.lyrics_global_delay_ms)
+                .saturating_add(track),
+        )
+    }
+
+    /// Sends one lyric request, bumping the generation every sweep event
+    /// of this request will carry.
+    #[allow(clippy::too_many_arguments)]
+    fn send_lyrics_request(
+        &mut self,
+        uri: String,
+        query: crate::lyrics::Query,
+        local_file: Option<PathBuf>,
+        queue: Option<Vec<String>>,
+        slot: Option<crate::lyrics::LyricsMode>,
+        stop_on_hit: bool,
+        prefetch: bool,
+    ) {
+        self.lyrics_generation += 1;
+        let generation = self.lyrics_generation;
+        if !prefetch {
+            self.lyrics_track.last_slot = slot;
+        }
+        self.backend.send(Command::Lyrics(Box::new(LyricsRequest {
+            uri,
+            query,
+            local_file,
+            server: self.lyrics_server_config(),
+            queue,
+            slot,
+            stop_on_hit,
+            prefetch,
+            generation,
+        })));
+    }
+
+    /// Stashes the current track's store and loads `uri`'s (if kept), so
+    /// a revisit is a cache hit with its remembered tab restored.
+    fn stash_lyrics_track(&mut self) {
+        let Some(old) = self.lyrics_uri.clone() else {
+            return;
+        };
+        self.lyrics_track_order.retain(|held| held != &old);
+        self.lyrics_tracks
+            .insert(old.clone(), std::mem::take(&mut self.lyrics_track));
+        self.lyrics_track_order.push(old);
+        while self.lyrics_track_order.len() > 20 {
+            let evicted = self.lyrics_track_order.remove(0);
+            self.lyrics_tracks.remove(&evicted);
+        }
+    }
+
+    fn load_lyrics_track(&mut self, uri: &str) {
+        if let Some(track) = self.lyrics_tracks.remove(uri) {
+            self.lyrics_track = track;
+            self.lyrics_track_order.retain(|held| held != uri);
+        }
+        self.lyrics_conversions.clear();
+        self.lyrics_language_cache = None;
+    }
+
+    /// An explicit tab choice for this track: remembered for the track,
+    /// displayed from store when the slot is already filled, fetched for
+    /// when it is not.
+    fn set_lyrics_mode(&mut self, mode: crate::lyrics::LyricsMode) {
+        self.lyrics_track.explicit_mode = Some(mode);
+        self.after_lyrics_mode_change(mode);
+    }
+
+    /// Pins (or unpins, when already pinned) the mode lock. Locking sets
+    /// the explicit choice too; a fetch runs only when the shown mode
+    /// actually changes.
+    fn lock_lyrics_mode(&mut self, mode: crate::lyrics::LyricsMode) {
+        let shown_before = self.lyrics_mode();
+        let lock = if self.settings.lyrics_mode_lock == Some(mode) {
+            None
+        } else {
+            Some(mode)
+        };
+        self.settings.lyrics_mode_lock = lock;
+        self.lyrics_track.explicit_mode = lock;
+        self.mark_settings_dirty();
+        if self.lyrics_mode() != shown_before
+            && let Some(mode) = lock.or(shown_before)
+        {
+            self.after_lyrics_mode_change(mode);
+        } else {
+            self.refresh_lyrics_displayed();
+        }
+    }
+
+    /// After the shown mode changes: switch the displayed result if a
+    /// stored one fills the slot, else sweep for the slot.
+    fn after_lyrics_mode_change(&mut self, mode: crate::lyrics::LyricsMode) {
+        let before = self.lyrics_track.displayed_id.clone();
+        self.refresh_lyrics_displayed();
+        if self.lyrics_track.displayed_id != before {
+            self.lyrics_conversions.clear();
+            self.lyrics_language_cache = None;
+        }
+        if let Some(found) = self.lyrics_displayed_result() {
+            self.lyrics = Loadable::Loaded(Some(found.legacy()));
+        }
+        let fills = self.lyrics_track.results.iter().any(|r| r.fills(mode));
+        if fills || self.lyrics_searching() {
+            return;
+        }
+        let Some(now) = self.now_playing() else {
+            return;
+        };
+        if now.is_episode || self.offline {
+            return;
+        }
+        let queue = self.lyrics_untried_queue(Some(mode));
+        if queue.is_empty() {
+            return;
+        }
+        let local_file = self.local_file(&now.uri).map(std::path::Path::to_path_buf);
+        self.send_lyrics_request(
+            now.uri.clone(),
+            crate::lyrics::Query {
+                artist: now
+                    .artists
+                    .first()
+                    .map(|artist| artist.name.clone())
+                    .unwrap_or_default(),
+                title: now.title.clone(),
+                album: now.album_name.clone(),
+                duration_ms: now.duration_ms,
+            },
+            local_file,
+            Some(queue),
+            Some(mode),
+            true,
+            false,
+        );
+    }
+
+    /// Displays the stored result from `id` (the Providers menu pick):
+    /// display-only, no network.
+    fn select_lyrics_result(&mut self, id: &str) {
+        if !self
+            .lyrics_track
+            .results
+            .iter()
+            .any(|result| result.source_id.as_deref() == Some(id))
+        {
+            return;
+        }
+        self.lyrics_track.displayed_id = Some(id.to_string());
+        self.lyrics_conversions.clear();
+        self.lyrics_language_cache = None;
+        let now_ms = self.lyrics_now_ms();
+        self.lyrics_overlay.apply(
+            &crate::lyrics_view::LyricsSweepEvent::Displayed {
+                session: self.lyrics_generation,
+                id: id.to_string(),
+            },
+            now_ms,
+        );
+        if let Some(found) = self.lyrics_displayed_result() {
+            self.lyrics = Loadable::Loaded(Some(found.legacy()));
+        }
+    }
+
+    /// Sweeps on for more results for the shown slot, unless a sweep is
+    /// already running. `all` drains the untried queue; otherwise the
+    /// sweep stops at the first new hit filling the slot.
+    fn find_more_lyrics(&mut self, all: bool) {
+        let Some(now) = self.now_playing() else {
+            return;
+        };
+        if self.lyrics_searching() {
+            return;
+        }
+        let slot = self.lyrics_mode();
+        let queue = self.lyrics_untried_queue(slot);
+        if queue.is_empty() {
+            self.toast(gettext(self.locale, "No more providers to try"));
+            return;
+        }
+        if now.is_episode || self.offline {
+            return;
+        }
+        let local_file = self.local_file(&now.uri).map(std::path::Path::to_path_buf);
+        self.send_lyrics_request(
+            now.uri.clone(),
+            crate::lyrics::Query {
+                artist: now
+                    .artists
+                    .first()
+                    .map(|artist| artist.name.clone())
+                    .unwrap_or_default(),
+                title: now.title.clone(),
+                album: now.album_name.clone(),
+                duration_ms: now.duration_ms,
+            },
+            local_file,
+            Some(queue),
+            slot,
+            !all,
+            false,
+        );
+    }
+
+    /// Warms the lyric server's cache for the next queued track, so
+    /// skipping to it finds its words already stored there. Only the
+    /// server warms; a failed prefetch asks nothing of the fallback.
+    fn prefetch_next_lyrics(&mut self, now: &NowPlaying) {
+        if !self.settings.lyrics_server_enabled {
+            return;
+        }
+        let Loadable::Loaded(queue) = &self.queue else {
+            return;
+        };
+        let Some(index) = queue.queue.iter().position(|item| item.uri() == now.uri) else {
+            return;
+        };
+        let Some(PlayableItem::Track(track)) = queue.queue.get(index + 1) else {
+            return;
+        };
+        if track.uri.is_empty() || track.uri == now.uri {
+            return;
+        }
+        let query = crate::lyrics::Query {
+            artist: track
+                .artists
+                .first()
+                .map(|artist| artist.name.clone())
+                .unwrap_or_default(),
+            title: track.name.clone(),
+            album: track
+                .album
+                .as_ref()
+                .map(|album| album.name.clone())
+                .unwrap_or_default(),
+            duration_ms: track.duration_ms,
+        };
+        let slot = self.lyrics_track.explicit_mode;
+        self.send_lyrics_request(track.uri.clone(), query, None, None, slot, true, true);
     }
 
     /// LRCLIB's outages come in short bursts, so a failure stays "looking"
@@ -4907,7 +5341,9 @@ impl App {
     }
 
     /// Asks for the playing track's lyrics unless they are here or on the
-    /// way. Podcasts have no lyrics to ask for.
+    /// way. Podcasts have no lyrics to ask for. A kept track store that
+    /// already fills the shown slot answers without a sweep, and a fresh
+    /// empty sweep is believed for half a minute.
     pub fn request_lyrics(&mut self) {
         let Some(now) = self.now_playing() else {
             return;
@@ -4918,51 +5354,87 @@ impl App {
             return;
         }
         if self.lyrics_uri.as_deref() != Some(now.uri.as_str()) {
+            self.stash_lyrics_track();
+            self.load_lyrics_track(&now.uri);
             self.lyrics_retries = 0;
             self.lyrics_retry_at = None;
-            self.lyrics_results.clear();
-            self.lyrics_displayed_id = None;
+            self.lyrics_uri = Some(now.uri.clone());
+            self.lyrics_following = true;
+            self.lyrics_line_shown = None;
+            self.lyrics_handoff = None;
         }
-        self.lyrics_uri = Some(now.uri.clone());
-        self.lyrics_generation += 1;
-        let generation = self.lyrics_generation;
-        self.lyrics_following = true;
-        self.lyrics_line_shown = None;
         if now.is_episode || self.offline {
             self.lyrics = Loadable::Loaded(None);
             return;
         }
-        self.lyrics = Loadable::Loading;
+        let wanted = self
+            .lyrics_track
+            .explicit_mode
+            .or(self.settings.lyrics_mode_lock);
+        let answered = match wanted {
+            Some(mode) => self.lyrics_track.results.iter().any(|r| r.fills(mode)),
+            None => !self.lyrics_track.results.is_empty(),
+        };
+        if answered {
+            if let Some(found) = self.lyrics_displayed_result() {
+                self.lyrics = Loadable::Loaded(Some(found.legacy()));
+            }
+            return;
+        }
+        let fresh_empty = self.lyrics_track.results.is_empty()
+            && self
+                .lyrics_track
+                .empty_at
+                .is_some_and(|at| at.elapsed() <= Duration::from_secs(30));
+        let queue = if self.lyrics_roster.is_empty() {
+            None
+        } else {
+            Some(self.lyrics_untried_queue(wanted))
+        };
+        if fresh_empty && queue.as_ref().is_none_or(|queued| queued.is_empty()) {
+            self.lyrics = Loadable::Loaded(None);
+            return;
+        }
+        if let Some(queued) = &queue
+            && queued.is_empty()
+            && !self.lyrics_track.results.is_empty()
+        {
+            // Drained: stored results exist but none fills the wanted
+            // slot, and no provider is left to ask.
+            if let Some(found) = self.lyrics_displayed_result() {
+                self.lyrics = Loadable::Loaded(Some(found.legacy()));
+            }
+            return;
+        }
+        self.lyrics = match self.lyrics_displayed_result() {
+            Some(found) => Loadable::Loaded(Some(found.legacy())),
+            None => Loadable::Loading,
+        };
         let local_file = self.local_file(&now.uri).map(std::path::Path::to_path_buf);
-        self.backend.send(Command::Lyrics(Box::new(LyricsRequest {
-            uri: now.uri,
-            query: crate::lyrics::Query {
-                artist: now
-                    .artists
-                    .first()
-                    .map(|artist| artist.name.clone())
-                    .unwrap_or_default(),
-                title: now.title,
-                album: now.album_name,
-                duration_ms: now.duration_ms,
-            },
+        let query = crate::lyrics::Query {
+            artist: now
+                .artists
+                .first()
+                .map(|artist| artist.name.clone())
+                .unwrap_or_default(),
+            title: now.title.clone(),
+            album: now.album_name.clone(),
+            duration_ms: now.duration_ms,
+        };
+        let wanted = self
+            .lyrics_track
+            .explicit_mode
+            .or(self.settings.lyrics_mode_lock);
+        self.send_lyrics_request(
+            now.uri.clone(),
+            query,
             local_file,
-            server: crate::lyrics_server::ServerConfig {
-                enabled: self.settings.lyrics_server_enabled,
-                url: self.settings.lyrics_server_url.clone(),
-                proxy: self.settings.lyrics_server_proxy,
-                proxy_template: self.settings.lyrics_server_proxy_template.clone(),
-                flaresolverr_url: self.settings.lyrics_server_flaresolverr_url.clone(),
-                providers: self.settings.lyrics_server_providers.clone(),
-                disabled: self.settings.lyrics_server_disabled_providers.clone(),
-                values: self.settings.lyrics_server_values.clone(),
-            },
-            queue: None,
-            slot: None,
-            stop_on_hit: true,
-            prefetch: false,
-            generation,
-        })));
+            queue,
+            wanted,
+            true,
+            false,
+        );
+        self.prefetch_next_lyrics(&now);
     }
 
     /// Pushes the Winamp window's always-on-top level to the live window.
@@ -5223,6 +5695,7 @@ impl App {
         }
         self.sync_skin(ctx);
         self.retry_lyrics_when_due(Instant::now());
+        self.lyrics_overlay.no_remove = self.settings.lyrics_overlay_no_remove;
         if let Some(at) = self.lyrics_retry_at {
             ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
         }
@@ -14326,6 +14799,177 @@ impl App {
                 self.lyrics_line_shown = None;
                 self.mark_settings_dirty();
             }
+            Action::SetLyricsFontSize(size) => {
+                self.settings.lyrics_font_size = crate::settings::clamp_lyrics_font_size(size);
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsLinesBefore(count) => {
+                self.settings.lyrics_lines_before = crate::settings::clamp_lyrics_lines(count);
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsLinesAfter(count) => {
+                self.settings.lyrics_lines_after = crate::settings::clamp_lyrics_lines(count);
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsAlignment(alignment) => {
+                self.settings.lyrics_alignment = alignment;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsNextupTime(seconds) => {
+                self.settings.lyrics_nextup_time =
+                    crate::settings::clamp_lyrics_nextup_time(seconds);
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsNextupScroll(on) => {
+                self.settings.lyrics_nextup_scroll = on;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsNextlineTimer(on) => {
+                self.settings.lyrics_nextline_timer = on;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsGlobalDelayMs(delay) => {
+                self.settings.lyrics_global_delay_ms =
+                    crate::settings::clamp_lyrics_delay_ms(delay);
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsCentredStack(on) => {
+                self.settings.lyrics_centred_stack = on;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsMode(mode) => self.set_lyrics_mode(mode),
+            Action::LockLyricsMode(mode) => self.lock_lyrics_mode(mode),
+            Action::SelectLyricsResult(id) => self.select_lyrics_result(&id),
+            Action::FindMoreLyrics => self.find_more_lyrics(false),
+            Action::FindAllLyrics => self.find_more_lyrics(true),
+            Action::SetLyricsTranslationSource(source) => {
+                self.settings.lyrics_translation_source = source;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsTranslationDisplay(display) => {
+                self.settings.lyrics_translation_display = display;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsDetectLanguageOverride(override_code) => {
+                self.settings.lyrics_detect_language_override = override_code;
+                self.lyrics_language_cache = None;
+                self.lyrics_conversions.clear();
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsJapaneseMode(mode) => {
+                self.settings.lyrics_mode_japanese = mode;
+                self.lyrics_conversions.clear();
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsKoreanMode(mode) => {
+                self.settings.lyrics_mode_korean = mode;
+                self.lyrics_conversions.clear();
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsChineseMode(mode) => {
+                self.settings.lyrics_mode_chinese = mode;
+                self.lyrics_conversions.clear();
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsConvert(on) => {
+                self.settings.lyrics_convert = on;
+                if !on {
+                    // Conversions belong to the mode they were derived in;
+                    // switching back on re-derives from the originals.
+                    self.lyrics_conversions.clear();
+                }
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsJaThreshold(threshold) => {
+                self.settings.lyrics_ja_threshold =
+                    crate::settings::clamp_lyrics_detect_threshold(threshold);
+                self.lyrics_language_cache = None;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsHansThreshold(threshold) => {
+                self.settings.lyrics_hans_threshold =
+                    crate::settings::clamp_lyrics_detect_threshold(threshold);
+                self.lyrics_language_cache = None;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsTrackDelayMs(delay) => {
+                if let Some(uri) = self.lyrics_uri.clone() {
+                    let delay = crate::settings::clamp_lyrics_delay_ms(delay);
+                    if delay == 0 {
+                        self.lyrics_track_delays.remove(&uri);
+                    } else {
+                        self.lyrics_track_delays.insert(uri, delay);
+                    }
+                }
+            }
+            Action::SetLyricsTempoOverride(on) => {
+                self.settings.lyrics_tempo_override = on;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsTempoValue(seconds) => {
+                self.settings.lyrics_tempo_value =
+                    crate::settings::clamp_lyrics_tempo_value(seconds);
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsServerEnabled(on) => {
+                self.settings.lyrics_server_enabled = on;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsServerUrl(url) => {
+                self.settings.lyrics_server_url = url;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsServerProxy(on) => {
+                self.settings.lyrics_server_proxy = on;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsServerProxyTemplate(template) => {
+                self.settings.lyrics_server_proxy_template = template;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsServerFlaresolverrUrl(url) => {
+                self.settings.lyrics_server_flaresolverr_url = url;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsServerProviderEnabled(id, on) => {
+                if on {
+                    self.settings
+                        .lyrics_server_disabled_providers
+                        .retain(|held| held != &id);
+                    if !self.settings.lyrics_server_providers.is_empty()
+                        && !self.settings.lyrics_server_providers.contains(&id)
+                    {
+                        self.settings.lyrics_server_providers.push(id);
+                    }
+                } else {
+                    if !self.settings.lyrics_server_disabled_providers.contains(&id) {
+                        self.settings
+                            .lyrics_server_disabled_providers
+                            .push(id.clone());
+                    }
+                    self.settings
+                        .lyrics_server_providers
+                        .retain(|held| held != &id);
+                }
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsServerProviderValue(provider, key, value) => {
+                self.settings
+                    .lyrics_server_values
+                    .entry(provider)
+                    .or_default()
+                    .insert(key, value);
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsDebugButton(on) => {
+                self.settings.lyrics_debug_button = on;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsOverlayNoRemove(on) => {
+                self.settings.lyrics_overlay_no_remove = on;
+                self.lyrics_overlay.no_remove = on;
+                self.mark_settings_dirty();
+            }
             Action::SetQueueTab(tab) => {
                 self.queue_tab = tab;
                 self.session_dirty = true;
@@ -14471,10 +15115,16 @@ impl App {
                 }
             }
             Action::LyricsLineShown(line) => {
-                // Escape or navigation may already have left the view earlier
-                // in this frame. The returning page still needs to reposition.
-                if self.lyrics_fullscreen.is_some() {
+                // The view reports the active line it centred on; a change
+                // starts the 0.0s handoff timer's fade.
+                if self.lyrics_line_shown != Some(line) {
                     self.lyrics_line_shown = Some(line);
+                    if let Some(index) = line {
+                        self.lyrics_handoff = self
+                            .lyrics_uri
+                            .clone()
+                            .map(|uri| (uri, index, Instant::now()));
+                    }
                 }
             }
             Action::FollowLyrics => {
@@ -17607,6 +18257,9 @@ mod tests {
             app.attach(&ctx);
             crate::demo::populate(&mut app);
             app.settings.middle_click_autoscroll = chosen;
+            // The centred stack has no scroll surface to autoscroll; this
+            // test exercises the scrolling list.
+            app.settings.lyrics_centred_stack = false;
             app.show_queue_panel = false;
             if !skinned {
                 app.open(Page::Lyrics);
@@ -17721,6 +18374,95 @@ mod tests {
             }
             app.backend.shutdown();
         }
+    }
+
+    /// Stored results derive the shown mode (karaoke first), a tab choice
+    /// and the persisted lock override it, the Providers pick changes the
+    /// display without a network, and the untried queue skips conclusive
+    /// and freshly-missed providers.
+    #[test]
+    fn lyrics_modes_derive_pick_and_lock_over_stored_results() {
+        use crate::lyrics::{FetchedLyrics, KaraokeLine, KaraokeWord, LyricsMode, SlotLine};
+        let mut app = test_app("lyrics-modes");
+        let ctx = egui::Context::default();
+        let synced_line = |at_ms: u32| SlotLine {
+            at_ms: Some(at_ms),
+            text: "words".to_string(),
+            ..SlotLine::default()
+        };
+        app.store_lyrics_result(FetchedLyrics {
+            source_id: Some("lrclib".to_string()),
+            synced: Some(vec![synced_line(0)]),
+            unsynced: Some(vec![SlotLine {
+                text: "words".to_string(),
+                ..SlotLine::default()
+            }]),
+            ..FetchedLyrics::default()
+        });
+        app.store_lyrics_result(FetchedLyrics {
+            source_id: Some("musixmatch".to_string()),
+            karaoke: Some(vec![KaraokeLine {
+                at_ms: 0,
+                words: vec![KaraokeWord {
+                    text: "la".to_string(),
+                    duration_ms: 100,
+                }],
+                ..KaraokeLine::default()
+            }]),
+            synced: Some(vec![synced_line(0)]),
+            ..FetchedLyrics::default()
+        });
+        // Auto derives karaoke, and the pick follows the slot.
+        assert_eq!(app.lyrics_mode(), Some(LyricsMode::Karaoke));
+        assert_eq!(
+            app.lyrics_displayed_result().unwrap().source_id.as_deref(),
+            Some("musixmatch")
+        );
+        // An explicit tab wins over auto.
+        app.actions.push(Action::SetLyricsMode(LyricsMode::Synced));
+        app.apply_actions(&ctx);
+        assert_eq!(app.lyrics_mode(), Some(LyricsMode::Synced));
+        assert_eq!(app.lyrics_track.explicit_mode, Some(LyricsMode::Synced));
+        // Picking another stored result displays it (display-only).
+        app.actions
+            .push(Action::SelectLyricsResult("lrclib".to_string()));
+        app.apply_actions(&ctx);
+        assert_eq!(
+            app.lyrics_pick(LyricsMode::Synced)
+                .unwrap()
+                .source_id
+                .as_deref(),
+            Some("lrclib")
+        );
+        // Locking a tab persists it and takes it as the explicit choice;
+        // locking again releases both.
+        app.actions
+            .push(Action::LockLyricsMode(LyricsMode::Unsynced));
+        app.apply_actions(&ctx);
+        assert_eq!(app.settings.lyrics_mode_lock, Some(LyricsMode::Unsynced));
+        assert_eq!(app.lyrics_mode(), Some(LyricsMode::Unsynced));
+        app.actions
+            .push(Action::LockLyricsMode(LyricsMode::Unsynced));
+        app.apply_actions(&ctx);
+        assert_eq!(app.settings.lyrics_mode_lock, None);
+        assert_eq!(app.lyrics_track.explicit_mode, None);
+        // The untried queue offers only what is neither conclusive nor
+        // freshly missed for the slot.
+        app.lyrics_roster = ["lrclib", "musixmatch", "netease"]
+            .iter()
+            .map(|id| crate::lyrics_server::RosterProvider {
+                id: id.to_string(),
+                ..Default::default()
+            })
+            .collect();
+        assert_eq!(app.lyrics_untried_queue(None), ["netease"]);
+        app.lyrics_track.misses.push(LyricsMiss {
+            id: "netease".to_string(),
+            slot: LyricsMode::Synced,
+            at: Instant::now(),
+        });
+        assert!(app.lyrics_untried_queue(None).is_empty());
+        app.backend.shutdown();
     }
 
     #[test]

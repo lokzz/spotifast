@@ -1,114 +1,77 @@
+// TAG::AI generated code
 //! The words of the playing track: a page of their own, and full screen.
+//!
+//! The view is the `final_v4` lyrics design ported to egui: Karaoke /
+//! Synced / Unsynced tabs over one fetched result's slots; the timed tabs
+//! render as a centred stack (windowed, active line centred, no scrolling)
+//! or a scrolling list, switched by one setting; karaoke lines wipe word
+//! by word while their mode is selected; pauses dot through, the next
+//! line cascades and counts down in the centred stack; translations and
+//! conversions stack as sub-lines under the originals; and a fetch overlay
+//! ticks every provider a sweep tries. The old view's rendering, helpers
+//! and Aa controls are gone; its atlas-safe two-size line growth survives
+//! as a technique (see `drawn_from`).
 
 use egui::{Align, Color32, Frame, Layout, Rect, Sense, UiBuilder, pos2, vec2};
 
 use crate::app::App;
-use crate::i18n::{gettext, pgettext};
+use crate::i18n::gettext;
+use crate::lyrics::{FetchedLyrics, KaraokeLine, LyricsMode, SlotLine};
+use crate::lyrics_convert::ConvertTarget;
+use crate::lyrics_view::{
+    ComposedLine, ConvertedLine, MakePause, RichText, TimedLine, active_line_index,
+    adjusted_animation_indices, centred_stack_offset, compose_lines, derive_mode,
+    find_next_line_start, karaoke_below_text, next_line_index, next_up_armed, next_up_glide,
+    next_up_lead_ms, pause_before_timer_text, process_pause_lines, reveal_progress,
+    row_transition_seconds, tempo_period_seconds, timer_text, window_slice,
+};
 use crate::model::{Action, Loadable};
+use crate::settings::LyricsAlignment;
 use crate::theme::{self, Icon};
 
 use super::widgets;
 
-/// How much bigger the line being sung is in full screen.
-const SUNG_LINE_GROWTH: f32 = 1.15;
+/// How much bigger the active line grows in the centred stack (and how
+/// much of that growth the next-up line takes halfway: 1.05).
+const ACTIVE_GROWTH: f32 = 1.1;
+const NEXT_UP_GROWTH: f32 = 1.05;
 
-/// A lyric line jumps to its moment only when the lyrics are synced and the
-/// line is timed; untimed words are still clickable so the click does not
-/// reach the backdrop, but they have nowhere to go.
-fn lyric_line_cursor(response: &egui::Response, synced: bool, at_ms: Option<u32>) {
-    if synced && at_ms.is_some() {
-        let _ = response
-            .clone()
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
+/// What the displayed fetched result is right now: the track store's pick,
+/// or (for surfaces that seed the legacy one-list field, like the demo)
+/// that list converted to slots.
+fn displayed_fetched(app: &App) -> Option<FetchedLyrics> {
+    if let Some(found) = app.lyrics_displayed_result() {
+        return Some(found);
+    }
+    match &app.lyrics {
+        Loadable::Loaded(Some(legacy)) => FetchedLyrics::from_legacy(legacy, "local", "Local file"),
+        _ => None,
     }
 }
 
-/// How far the top of a `line_height` row sits from the top of the view when
-/// it is scrolled to where a sung line sits, `anchor` of the viewport down. A
-/// row too tall to rise that far sits at the top instead.
-fn above_sung_line(viewport: f32, line_height: f32, anchor: f32) -> f32 {
-    (viewport * anchor - line_height / 2.0).max(0.0)
+/// Whether a timed row seeks when clicked: both a moment to seek to and
+/// somewhere to go (a line at zero has nowhere further to jump).
+fn seek_target(at_ms: Option<u32>) -> Option<u32> {
+    at_ms.filter(|at| *at > 0)
 }
 
-/// Scrolls so the middle of `line` sits `anchor` of the way down the visible
-/// lyrics.
-fn show_sung_line(
-    ui: &egui::Ui,
-    line: Rect,
-    anchor: f32,
-    animation: Option<egui::style::ScrollAnimation>,
-) {
-    let above = above_sung_line(ui.clip_rect().height(), line.height(), anchor);
-    let target = Rect::from_min_max(pos2(line.left(), line.top() - above), line.max);
-    match animation {
-        Some(animation) => ui.scroll_to_rect_animation(target, Some(Align::Min), animation),
-        None => ui.scroll_to_rect(target, Some(Align::Min)),
-    }
-}
-
-/// The empty room to leave past the last line so the line being sung can
-/// rise to where a sung line sits. `content_below` runs from that line's
-/// centre to the last line's bottom plus the gap after it: once it already
-/// reaches that far, no room is needed, and none is needed when no line is
-/// being sung. A row too tall to rise to that position uses the same clamped
-/// target as `show_sung_line`.
-fn room_after_sung_line(
-    viewport: f32,
-    line_height: f32,
-    anchor: f32,
-    content_below: Option<f32>,
-) -> f32 {
-    content_below.map_or(0.0, |below| {
-        (viewport - above_sung_line(viewport, line_height, anchor) - line_height / 2.0 - below)
-            .max(0.0)
-    })
-}
-
-/// The room from the sung line's centre to the last line's bottom, plus the
-/// gap the drawing loop leaves after the last line.
-fn content_below_sung_line(
-    sung_center: Option<f32>,
-    last_bottom: f32,
-    trailing_gap: f32,
-) -> Option<f32> {
-    sung_center.map(|center| (last_bottom - center).max(0.0) + trailing_gap)
-}
-
-/// The room to leave past the last lyric line. Timed words leave only what
-/// the sung line still needs to rise; words without timing have no line to
-/// raise, so they keep just this small floor.
-const UNSYNCED_END_ROOM: f32 = 60.0;
-
-fn end_room(
-    viewport: f32,
-    synced: bool,
-    line_height: f32,
-    anchor: f32,
-    content_below: Option<f32>,
-) -> f32 {
-    if synced {
-        room_after_sung_line(viewport, line_height, anchor, content_below)
-    } else {
-        UNSYNCED_END_ROOM
-    }
-}
-
-fn blend(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 {
+fn blend(from: Color32, to: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
-    egui::Color32::from(egui::Rgba::from(from) * (1.0 - t) + egui::Rgba::from(to) * t)
+    Color32::from(egui::Rgba::from(from) * (1.0 - t) + egui::Rgba::from(to) * t)
 }
 
 /// What a line `grown` times its quiet size is drawn from: the size its
 /// letters are laid out at, as a multiple of the quiet size, and how far
 /// that picture is then scaled. Letters are only ever drawn at the quiet
-/// and the sung size. The font atlas keeps every letter at every size it
+/// or the active size. The font atlas keeps every letter at every size it
 /// was asked for until it is full, so a line growing through a size of its
 /// own each frame fills it with letters used once, up to a gigabyte (#954).
+/// This is the old view's technique, kept after its design was replaced.
 fn drawn_from(grown: f32) -> (f32, f32) {
-    if grown < (1.0 + SUNG_LINE_GROWTH) / 2.0 {
+    if grown < (1.0 + ACTIVE_GROWTH) / 2.0 {
         (1.0, grown)
     } else {
-        (SUNG_LINE_GROWTH, grown / SUNG_LINE_GROWTH)
+        (ACTIVE_GROWTH, grown / ACTIVE_GROWTH)
     }
 }
 
@@ -129,7 +92,6 @@ fn scaled(galley: std::sync::Arc<egui::Galley>, scale: f32) -> std::sync::Arc<eg
             glyph.advance_width *= scale;
             glyph.line_height *= scale;
             glyph.font_ascent *= scale;
-            glyph.font_height *= scale;
             glyph.font_face_ascent *= scale;
             glyph.font_face_height *= scale;
             glyph.uv_rect.offset *= scale;
@@ -139,9 +101,50 @@ fn scaled(galley: std::sync::Arc<egui::Galley>, scale: f32) -> std::sync::Arc<eg
     shape.galley
 }
 
+/// The reference's side margins by viewport width (100px, 150px from
+/// 1024, 200px from 1280), never wider than leaves 80px of text.
+fn content_margin(width: f32) -> f32 {
+    let margin: f32 = if width >= 1280.0 {
+        200.0
+    } else if width >= 1024.0 {
+        150.0
+    } else {
+        100.0
+    };
+    margin.min((width / 2.0 - 40.0).max(16.0))
+}
+
+/// One centred-stack row's slot height: its content (sub-lines included,
+/// rows grow with them and never overlap) over at least one nominal
+/// `font + 4` line, plus the 4px the reference line-height adds.
+fn centred_slot_height(content_height: f32, font_size: f32) -> f32 {
+    (content_height + 4.0).max(font_size + 4.0)
+}
+
+/// How far one karaoke word has wiped at `position`: 0 before its start,
+/// 1 by its end, blended between. A past line reads quiet unless it is
+/// still the focused line past its end, which stays lit.
+fn karaoke_word_blend(
+    position: u32,
+    word_start: u32,
+    duration: u32,
+    line_focused: bool,
+    line_end: Option<u32>,
+    line_start: u32,
+) -> f32 {
+    let past =
+        line_end.is_some_and(|end| position > end) || (!line_focused && position > line_start);
+    if past {
+        let lit = line_end.is_some_and(|end| position > end) && line_focused;
+        return if lit { 1.0 } else { 0.0 };
+    }
+    if duration == 0 {
+        return if position >= word_start { 1.0 } else { 0.0 };
+    }
+    (position.saturating_sub(word_start) as f32 / duration as f32).clamp(0.0, 1.0)
+}
+
 /// The words as a page of their own, filling the room under the top bar.
-/// The player bar already shows the track and its cover, so the page keeps
-/// only its controls and the words.
 pub fn page(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     header(app, ui, &palette);
@@ -184,7 +187,8 @@ const COVER_BESIDE_MIN_WIDTH: f32 = 900.0;
 
 /// Full screen with the cover large: beside the lyrics when there are
 /// words to follow, and alone in the middle when there are none, a calm
-/// view of what is playing.
+/// view of what is playing. The shell is the old fullscreen shell kept
+/// whole; only its words predicate and empty states read the slot model.
 fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
     let outer = Rect::from_min_max(
         pos2(rect.left() + 48.0, rect.top() + top),
@@ -196,16 +200,11 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
         pos2(outer.left(), header_ui.min_rect().bottom() + 24.0),
         outer.max,
     );
-    // The cover moves aside only for words to read. While they load it
-    // stays in the middle, so a song that turns out to have none never
-    // moves at all.
-    let words = matches!(&app.lyrics, Loadable::Loaded(Some(lyrics)) if !lyrics.instrumental);
-    // The queue docks right while its flag is on, in both arrangements.
-    // Without it the room below is untouched, preserving the stock layout.
+    // The cover moves aside only for words to read.
+    let words =
+        displayed_fetched(app).is_some_and(|found| !found.instrumental && found.has_content());
     let gap = 64.0;
     let queue_width = if app.show_queue_panel {
-        // Shared with the side panel's persisted width; the column's drag
-        // strip below writes the same field.
         app.settings.queue_width.clamp(
             super::queue::FULLSCREEN_COLUMN_MIN,
             super::queue::FULLSCREEN_COLUMN_MAX,
@@ -225,7 +224,6 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
     }
     if words {
         if app.show_queue_panel {
-            // The cover docks left; the lyrics take the middle that remains.
             let room = lyrics_end - below.left();
             let side = (room * 0.42).min(below.height() - 90.0).clamp(160.0, 520.0);
             let column = Rect::from_min_size(
@@ -235,8 +233,6 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
             big_cover(app, ui, column, Align::Min);
             let lyrics_avail = lyrics_end - column.right() - gap;
             let lyrics_width = lyrics_avail.clamp(80.0, LYRICS_BESIDE_WIDTH);
-            // Centre the block between the cover and the queue when there is
-            // room to spare; it hugs the cover on narrow windows.
             let lyrics_x = column.right() + gap + (lyrics_avail - lyrics_width).max(0.0) / 2.0;
             let lyrics = Rect::from_min_max(
                 pos2(lyrics_x, below.top()),
@@ -245,7 +241,6 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
             let mut content = ui.new_child(UiBuilder::new().max_rect(lyrics));
             fullscreen_contents(app, &mut content);
         } else {
-            // The cover and the lyrics are one group, centred in the window.
             let side = (below.width() * 0.38)
                 .min(below.height() - 90.0)
                 .clamp(200.0, 520.0);
@@ -268,37 +263,37 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
             pos2(below.left(), below.top()),
             pos2(lyrics_end, below.bottom()),
         );
-        // Without the queue the span is the whole room, matching the stock
-        // centred cover exactly.
         let min_side = if app.show_queue_panel { 160.0 } else { 200.0 };
         let side = (span.height() - 140.0)
             .min(span.width() * 0.5)
             .clamp(min_side, 560.0);
         let column = Rect::from_center_size(span.center(), vec2(side, side + 90.0));
         big_cover(app, ui, column, Align::Center);
-        // Why there are no words, quietly, under the song, or that they
-        // are still being fetched.
-        let (heading, detail) = match &app.lyrics {
-            Loadable::Loaded(Some(_)) => (
+        let fetched = displayed_fetched(app);
+        let (heading, detail) = if fetched.as_ref().is_some_and(|found| found.instrumental) {
+            (
                 gettext(app.locale, "Instrumental"),
                 gettext(app.locale, "No timed lyrics for this track."),
-            ),
-            Loadable::Loaded(None) => (
-                gettext(app.locale, "No lyrics"),
-                gettext(app.locale, "No lyrics found for this track."),
-            ),
-            Loadable::Failed(error) => (
-                gettext(
-                    app.locale,
-                    // Translators: Keep {error} unchanged. It is the original failure detail.
-                    "Couldn't fetch the lyrics: {error}",
-                )
-                .replace("{error}", error)
-                .into(),
-                Default::default(),
-            ),
-            Loadable::NotLoaded | Loadable::Loading => {
-                (gettext(app.locale, "Loading…"), Default::default())
+            )
+        } else {
+            match &app.lyrics {
+                Loadable::Loaded(_) => (
+                    gettext(app.locale, "No lyrics"),
+                    gettext(app.locale, "No lyrics found for this track."),
+                ),
+                Loadable::Failed(error) => (
+                    gettext(
+                        app.locale,
+                        // Translators: Keep {error} unchanged. It is the original failure detail.
+                        "Couldn't fetch the lyrics: {error}",
+                    )
+                    .replace("{error}", error)
+                    .into(),
+                    Default::default(),
+                ),
+                Loadable::NotLoaded | Loadable::Loading => {
+                    (gettext(app.locale, "Loading…"), Default::default())
+                }
             }
         };
         let heading = ui.painter().text(
@@ -308,7 +303,9 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
             theme::semibold(13.0),
             Color32::from_gray(200),
         );
-        if matches!(app.lyrics, Loadable::Failed(_)) {
+        if matches!(app.lyrics, Loadable::Failed(_))
+            && !fetched.as_ref().is_some_and(|found| found.instrumental)
+        {
             let retry = Rect::from_center_size(
                 pos2(column.center().x, heading.bottom() + 24.0),
                 vec2(column.width(), 32.0),
@@ -507,9 +504,6 @@ fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
         .lyrics_backdrop
         .texture(ui.ctx(), app.backend.art(), art.as_deref())
         .map(|texture| (texture.id(), texture.resolution_vec2()));
-    // Art that fills its picture is one layer the size of the window, already
-    // as dark as it ends up. The art, a veil and a gradient were three, and
-    // every frame draws them all again, whatever small thing moved.
     let (tint, veil) = backdrop_layers(image.map(|_| app.lyrics_backdrop.is_opaque()));
     if let (Some((texture, size)), Some(tint)) = (image, tint) {
         let uv = cover_uv(rect.size(), size);
@@ -532,13 +526,6 @@ const BACKDROP_ART: u8 = 180;
 
 /// What the backdrop paints, each as its shade at the top and at the bottom
 /// of the view: the tint of the blurred art, and black over the whole view.
-///
-/// `art` is whether the art fills its whole picture, `None` while there is
-/// no art. Art that does is tinted as dark as the black would make it and
-/// needs no black: one layer the size of the window instead of two. A cover
-/// with see-through parts shows the window through them, which only the
-/// black darkens, so it keeps its own tint and the black over it. Without
-/// art the black lies over the bare window.
 fn backdrop_layers(art: Option<bool>) -> (Option<[u8; 2]>, Option<[u8; 2]>) {
     let black = BACKDROP_LIGHT.map(|light| (255.0 * (1.0 - light)).round() as u8);
     match art {
@@ -562,8 +549,8 @@ fn shaded_image(
     for (pos, uv, color) in [
         (rect.left_top(), uv.left_top(), top),
         (rect.right_top(), uv.right_top(), top),
-        (rect.right_bottom(), uv.right_bottom(), bottom),
         (rect.left_bottom(), uv.left_bottom(), bottom),
+        (rect.right_bottom(), uv.right_bottom(), bottom),
     ] {
         mesh.vertices.push(egui::epaint::Vertex { pos, uv, color });
     }
@@ -580,156 +567,6 @@ fn cover_uv(view: egui::Vec2, image: egui::Vec2) -> Rect {
         vec2(ratio, 1.0)
     };
     Rect::from_center_size(pos2(0.5, 0.5), size)
-}
-
-fn header(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
-    ui.horizontal(|ui| {
-        theme::text(
-            ui,
-            gettext(app.locale, "Lyrics"),
-            theme::bold(18.0),
-            palette.text,
-        );
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let inside = app.lyrics_fullscreen.is_some();
-            let (icon, tip) = if inside {
-                (Icon::Shrink, gettext(app.locale, "Leave full screen (Esc)"))
-            } else {
-                (Icon::Expand, gettext(app.locale, "Full screen lyrics"))
-            };
-            if theme::icon_button(ui, icon, 18.0, palette.secondary, palette.text, &tip).clicked() {
-                app.actions.push(Action::SetLyricsFullscreen(!inside));
-            }
-            let loaded = matches!(&app.lyrics, Loadable::Loaded(Some(_)));
-            if loaded
-                && !app.lyrics_following
-                && theme::pill_button(
-                    ui,
-                    palette,
-                    &pgettext(app.locale, "lyrics", "Follow"),
-                    false,
-                )
-                .clicked()
-            {
-                app.actions.push(Action::FollowLyrics);
-            }
-            design_control(app, ui, palette);
-        });
-    });
-}
-
-/// The lyrics page's appearance control: one compact "Aa" button whose menu
-/// holds the text size, the gap between lines and the sung line's position.
-fn design_control(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
-    let locale = app.locale;
-    let scale = crate::settings::clamp_lyrics_text_scale(app.settings.lyrics_text_scale);
-    let spacing = crate::settings::clamp_lyrics_line_spacing(app.settings.lyrics_line_spacing);
-    let anchor = crate::settings::clamp_lyrics_anchor(app.settings.lyrics_anchor);
-    let response = theme::soft_button(ui, palette, None, "Aa", false)
-        .on_hover_text(&*gettext(locale, "Lyrics appearance"));
-    let mut text_size = None;
-    let mut line_spacing = None;
-    let mut position = None;
-    fastframe_ui::Menu::new()
-        .id(egui::Id::unique("lyrics-appearance-menu"))
-        .close_on_click_outside(true)
-        .show(&response, |menu| {
-            let ui = menu.ui();
-            widgets::settings_popup(ui, |ui| {
-                text_size =
-                    scale_stepper(ui, palette, locale, &gettext(locale, "Text size"), scale);
-                line_spacing = spacing_stepper(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Line spacing"),
-                    spacing,
-                );
-                position =
-                    anchor_stepper(ui, palette, locale, &gettext(locale, "Position"), anchor);
-            });
-        });
-    if let Some(scale) = text_size {
-        app.actions.push(Action::SetLyricsTextScale(scale));
-    }
-    if let Some(spacing) = line_spacing {
-        app.actions.push(Action::SetLyricsLineSpacing(spacing));
-    }
-    if let Some(position) = position {
-        app.actions.push(Action::SetLyricsAnchor(position));
-    }
-}
-
-/// One row of the appearance menu: label, then minus, the percentage and
-/// plus. Returns the size the person changed it to, if any.
-fn scale_stepper(
-    ui: &mut egui::Ui,
-    palette: &theme::Palette,
-    locale: crate::i18n::Locale,
-    label: &str,
-    value: f32,
-) -> Option<f32> {
-    let (minus, plus) = widgets::popup_stepper(
-        ui,
-        palette,
-        label,
-        &format!("{:.0}%", value * 100.0),
-        &gettext(locale, "Smaller text"),
-        &gettext(locale, "Larger text"),
-    );
-    let next = value + step(minus, plus, 0.1);
-    let next = crate::settings::clamp_lyrics_text_scale(next);
-    (next != value).then_some(next)
-}
-
-/// One row of the appearance menu for the gap between lines: label, then
-/// minus, the points and plus.
-fn spacing_stepper(
-    ui: &mut egui::Ui,
-    palette: &theme::Palette,
-    locale: crate::i18n::Locale,
-    label: &str,
-    value: f32,
-) -> Option<f32> {
-    let (minus, plus) = widgets::popup_stepper(
-        ui,
-        palette,
-        label,
-        &format!("{value:.0} pt"),
-        &gettext(locale, "Less space"),
-        &gettext(locale, "More space"),
-    );
-    let next = value + step(minus, plus, 1.0);
-    let next = crate::settings::clamp_lyrics_line_spacing(next);
-    (next != value).then_some(next)
-}
-
-/// One row of the appearance menu for the sung line's position: label, then
-/// minus, the percentage and plus, in 5% steps.
-fn anchor_stepper(
-    ui: &mut egui::Ui,
-    palette: &theme::Palette,
-    locale: crate::i18n::Locale,
-    label: &str,
-    value: f32,
-) -> Option<f32> {
-    let (minus, plus) = widgets::popup_stepper(
-        ui,
-        palette,
-        label,
-        &format!("{value:.0}%"),
-        &gettext(locale, "Higher on the page"),
-        &gettext(locale, "Lower on the page"),
-    );
-    let next = value + step(minus, plus, 5.0);
-    let next = crate::settings::clamp_lyrics_anchor(next);
-    (next != value).then_some(next)
-}
-
-/// How far a stepper moved this frame: `by` down for minus, up for plus, and
-/// nowhere when neither was pressed.
-fn step(minus: bool, plus: bool, by: f32) -> f32 {
-    f32::from(i8::from(plus) - i8::from(minus)) * by
 }
 
 fn track_heading(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
@@ -779,94 +616,1201 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
     );
 }
 
-/// The words in the wide layout: large lines that brighten and grow as they
-/// are sung, following the song. `viewport` is the room the scroll area gets.
-fn body(
-    app: &mut App,
+// ---- header: mode tabs and the config cluster ------------------------------
+
+/// A mode tab's label, with the lock's bullet when this tab is pinned.
+fn mode_tab_label(app: &App, mode: LyricsMode) -> String {
+    let name = match mode {
+        LyricsMode::Karaoke => gettext(app.locale, "Karaoke"),
+        LyricsMode::Synced => gettext(app.locale, "Synced"),
+        LyricsMode::Unsynced => gettext(app.locale, "Unsynced"),
+    };
+    if app.settings.lyrics_mode_lock == Some(mode) {
+        format!("\u{2022} {name}")
+    } else {
+        name.to_string()
+    }
+}
+
+/// One mode tab: click chooses it for this track; double-click or
+/// right-click pins (or unpins) it as the persisted lock.
+fn mode_tab(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, mode: LyricsMode) {
+    let shown = app.lyrics_mode() == Some(mode);
+    let label = mode_tab_label(app, mode);
+    let response = theme::soft_button(ui, palette, None, &label, shown);
+    if response.double_clicked() || response.secondary_clicked() {
+        app.actions.push(Action::LockLyricsMode(mode));
+    } else if response.clicked() {
+        app.actions.push(Action::SetLyricsMode(mode));
+    }
+}
+
+fn header(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
+    ui.horizontal(|ui| {
+        theme::text(
+            ui,
+            gettext(app.locale, "Lyrics"),
+            theme::bold(18.0),
+            palette.text,
+        );
+        ui.add_space(16.0);
+        // The three data tabs are always offered, data or not; a missing
+        // slot shows the unavailable face in the body.
+        let reserve = 190.0;
+        let available = (ui.available_width() - reserve).max(80.0);
+        let mut needed = 0.0;
+        let mut widths = Vec::new();
+        for mode in LyricsMode::ALL {
+            let label = mode_tab_label(app, mode);
+            let w = ui
+                .painter()
+                .layout_no_wrap(label, theme::semibold(13.0), palette.text)
+                .size()
+                .x
+                + 22.0;
+            widths.push(w);
+            needed += w + 4.0;
+        }
+        if needed <= available {
+            for mode in LyricsMode::ALL {
+                mode_tab(app, ui, palette, mode);
+                ui.add_space(4.0);
+            }
+        } else {
+            // Overflow collapses into a More menu, narrowest tabs last.
+            let mut shown_width = 0.0;
+            let mut shown: Vec<LyricsMode> = Vec::new();
+            let more_width = 64.0;
+            for (mode, w) in LyricsMode::ALL.iter().zip(&widths) {
+                if shown_width + w + more_width > available && !shown.is_empty() {
+                    break;
+                }
+                shown.push(*mode);
+                shown_width += w + 4.0;
+            }
+            for mode in &shown {
+                mode_tab(app, ui, palette, *mode);
+                ui.add_space(4.0);
+            }
+            let hidden: Vec<LyricsMode> = LyricsMode::ALL
+                .into_iter()
+                .filter(|mode| !shown.contains(mode))
+                .collect();
+            let response =
+                theme::soft_button(ui, palette, None, &gettext(app.locale, "More"), false);
+            let mut picked: Option<LyricsMode> = None;
+            let mut locked: Option<LyricsMode> = None;
+            fastframe_ui::Menu::new()
+                .id(egui::Id::unique("lyrics-tabs-more"))
+                .close_on_click_outside(true)
+                .show(&response, |menu| {
+                    let ui = menu.ui();
+                    for mode in &hidden {
+                        let label = mode_tab_label(app, *mode);
+                        let item =
+                            ui.selectable_label(app.lyrics_mode() == Some(*mode), label.as_str());
+                        if item.double_clicked() || item.secondary_clicked() {
+                            locked = Some(*mode);
+                        } else if item.clicked() {
+                            picked = Some(*mode);
+                        }
+                    }
+                });
+            if let Some(mode) = locked {
+                app.actions.push(Action::LockLyricsMode(mode));
+            } else if let Some(mode) = picked {
+                app.actions.push(Action::SetLyricsMode(mode));
+            }
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let inside = app.lyrics_fullscreen.is_some();
+            let (icon, tip) = if inside {
+                (Icon::Shrink, gettext(app.locale, "Leave full screen (Esc)"))
+            } else {
+                (Icon::Expand, gettext(app.locale, "Full screen lyrics"))
+            };
+            if theme::icon_button(ui, icon, 18.0, palette.secondary, palette.text, &tip).clicked() {
+                app.actions.push(Action::SetLyricsFullscreen(!inside));
+            }
+        });
+    });
+}
+
+/// The bottom-right config cluster: providers, translation, adjustments,
+/// the lyric server, and the debug button when its setting is on. It sits
+/// where the reference's cache and load icons were; there are no cache or
+/// load controls in this view.
+fn config_cluster(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewport: Rect) {
+    let width = 232.0;
+    let rect = Rect::from_min_max(
+        pos2(viewport.right() - width - 16.0, viewport.bottom() - 48.0),
+        pos2(viewport.right() - 16.0, viewport.bottom() - 12.0),
+    );
+    let mut cluster = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    let inside = app.lyrics_fullscreen.is_some();
+    let _ = inside;
+    if app.settings.lyrics_debug_button {
+        debug_menu(app, &mut cluster, palette);
+    }
+    server_menu(app, &mut cluster, palette);
+    adjustments_menu(app, &mut cluster, palette);
+    if translation_button_shows(app) {
+        translation_menu(app, &mut cluster, palette);
+    }
+    providers_menu(app, &mut cluster, palette);
+}
+
+/// Whether the translation button shows: a synced or unsynced mode is on
+/// screen, and the lines carry a detectable language, an embedded
+/// translation, or an advertised one.
+fn translation_button_shows(app: &mut App) -> bool {
+    let Some(mode) = app.lyrics_mode() else {
+        return false;
+    };
+    if mode == LyricsMode::Karaoke {
+        return false;
+    }
+    let Some(result) = displayed_fetched(app) else {
+        return false;
+    };
+    if result.translation.is_some() || !result.translation_available.is_empty() {
+        return true;
+    }
+    let slot_lines: &[SlotLine] = match mode {
+        LyricsMode::Synced => result.synced.as_deref().unwrap_or(&[]),
+        LyricsMode::Unsynced => result.unsynced.as_deref().unwrap_or(&[]),
+        LyricsMode::Karaoke => &[],
+    };
+    let texts: Vec<&str> = slot_lines.iter().map(|line| line.text.as_str()).collect();
+    crate::lyrics_view::detect_language(
+        &texts,
+        crate::settings::clamp_lyrics_detect_threshold(app.settings.lyrics_ja_threshold),
+        crate::settings::clamp_lyrics_detect_threshold(app.settings.lyrics_hans_threshold),
+    )
+    .is_some()
+}
+
+/// One stepper row's result after a menu: minus/plus pressed flags.
+fn stepper_row(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
-    viewport: Rect,
-    salt: &'static str,
-) {
-    let Some(now) = app.now_playing() else {
-        widgets::empty_state(
-            ui,
-            palette,
-            Icon::Mic,
-            &gettext(app.locale, "Nothing playing"),
-            &gettext(app.locale, "Play a song to see its lyrics."),
-        );
-        return;
-    };
-    let lyrics = match &app.lyrics {
-        Loadable::NotLoaded | Loadable::Loading => {
-            widgets::loading_row(ui, palette, app.locale);
-            return;
-        }
-        Loadable::Failed(error) => {
-            let message = gettext(
-                app.locale,
-                // Translators: Keep {error} unchanged. It is the original failure detail.
-                "Couldn't fetch the lyrics: {error}",
-            )
-            .replace("{error}", error);
-            ui.add_space(8.0);
-            theme::text(ui, message, theme::regular(13.0), palette.text);
-            ui.add_space(8.0);
-            if theme::pill_button(ui, palette, &gettext(app.locale, "Try again"), false).clicked() {
-                app.actions.push(Action::RetryLyrics);
-            }
-            return;
-        }
-        Loadable::Loaded(None) => {
-            widgets::empty_state(
-                ui,
-                palette,
-                Icon::Mic,
-                &gettext(app.locale, "No lyrics"),
-                &gettext(app.locale, "No lyrics found for this track."),
-            );
-            return;
-        }
-        Loadable::Loaded(Some(lyrics)) if lyrics.instrumental => {
-            widgets::empty_state(
-                ui,
-                palette,
-                Icon::Music,
-                &gettext(app.locale, "Instrumental"),
-                &gettext(app.locale, "No timed lyrics for this track."),
-            );
-            return;
-        }
-        Loadable::Loaded(Some(lyrics)) => lyrics.clone(),
-    };
+    locale: crate::i18n::Locale,
+    label: &str,
+    readout: &str,
+) -> (bool, bool) {
+    widgets::popup_stepper(
+        ui,
+        palette,
+        label,
+        readout,
+        &gettext(locale, "Decrease"),
+        &gettext(locale, "Increase"),
+    )
+}
 
-    let active = lyrics.active_line(now.position_ms);
-    // A Follow click resets the remembered line after drawing. Other frames
-    // record the shown line before any line-click action restores following.
-    if !app
-        .actions
+fn step_delta(minus: bool, plus: bool, by: f32) -> f32 {
+    f32::from(i8::from(plus) - i8::from(minus)) * by
+}
+
+/// A text field row for a menu, buffered in egui memory under `id` and
+/// reported when focus leaves it (Enter or clicking away).
+fn menu_text_field(
+    ui: &mut egui::Ui,
+    id: &str,
+    label: &str,
+    current: &str,
+    hint: &str,
+) -> Option<String> {
+    ui.label(label);
+    let field_id = ui.make_persistent_id(("lyrics-menu-field", id));
+    let mut value = ui
+        .ctx()
+        .data_mut(|data| data.get_temp::<String>(field_id))
+        .unwrap_or_else(|| current.to_string());
+    let response = ui.add(
+        egui::TextEdit::singleline(&mut value)
+            .id(field_id)
+            .hint_text(hint)
+            .desired_width(210.0),
+    );
+    let lost = response.lost_focus();
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(field_id, value.clone()));
+    lost.then_some(value)
+}
+
+// ---- Providers menu ---------------------------------------------------------
+
+/// The Providers menu: swap between the track's stored results, with the
+/// displayed one first and marked, each row's K/S/U support, weaker-slot
+/// footers, and Find one more / Find all.
+fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
+    let locale = app.locale;
+    let response = theme::icon_button(
+        ui,
+        Icon::ListMusic,
+        18.0,
+        palette.secondary,
+        palette.text,
+        &gettext(locale, "Providers"),
+    );
+    let mode = app.lyrics_mode();
+    let displayed_id = app.lyrics_track.displayed_id.clone();
+    let searching_rows: Vec<String> = app
+        .lyrics_overlay
+        .blocks
         .iter()
-        .any(|action| matches!(action, Action::FollowLyrics))
-    {
-        app.actions.push(Action::LyricsLineShown(active));
-    }
-    let manual_scroll = ui.rect_contains_pointer(viewport)
-        && ui.input(|input| {
-            input.smooth_scroll_delta.y != 0.0
-                || (input.pointer.primary_down() && input.pointer.delta().y != 0.0)
+        .filter(|block| block.phase == crate::lyrics_view::OverlayPhase::Fetching)
+        .flat_map(|block| {
+            block
+                .rows
+                .iter()
+                .filter(|row| row.status == crate::lyrics_view::OverlayRowStatus::Searching)
+                .map(|row| row.id.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let mut picked: Option<String> = None;
+    let mut find_one = false;
+    let mut find_all = false;
+    fastframe_ui::Menu::new()
+        .id(egui::Id::unique("lyrics-providers-menu"))
+        .close_on_click_outside(true)
+        .show(&response, |menu| {
+            let ui = menu.ui();
+            widgets::settings_popup(ui, |ui| {
+                if !searching_rows.is_empty() {
+                    for id in &searching_rows {
+                        ui.label(format!(
+                            "{} {}",
+                            gettext(locale, "Looking in"),
+                            provider_display_name(app, id)
+                        ));
+                        ui.label("");
+                    }
+                    return;
+                }
+                let results = &app.lyrics_track.results;
+                // Displayed first, then the rest holding the shown slot.
+                let mut ordered: Vec<&FetchedLyrics> = Vec::new();
+                if let Some(found) = results
+                    .iter()
+                    .find(|r| r.source_id == displayed_id && displayed_id.is_some())
+                {
+                    ordered.push(found);
+                }
+                for result in results {
+                    let listed = ordered.iter().any(|held| std::ptr::eq(*held, result));
+                    let holds = match mode {
+                        Some(mode) => result.fills(mode),
+                        None => result.has_content(),
+                    };
+                    if !listed && holds {
+                        ordered.push(result);
+                    }
+                }
+                if ordered.is_empty() {
+                    theme::text(
+                        ui,
+                        gettext(locale, "No lyrics stored for this track yet"),
+                        theme::regular(13.0),
+                        palette.secondary,
+                    );
+                    ui.label("");
+                }
+                for result in &ordered {
+                    let id = result.source_id.clone().unwrap_or_default();
+                    let is_current = displayed_id.is_some() && result.source_id == displayed_id;
+                    let label = provider_row_label(result, is_current);
+                    if ui.selectable_label(is_current, label.as_str()).clicked() {
+                        picked = Some(id);
+                    }
+                    support_cells(ui, palette, result);
+                }
+                // Weaker-slot footers: stored results not listed that hold
+                // a weaker slot than the shown mode.
+                if let Some(shown_mode) = mode {
+                    for result in results {
+                        if ordered.iter().any(|held| std::ptr::eq(*held, result)) {
+                            continue;
+                        }
+                        if let Some(weaker) = weaker_slot(result, shown_mode) {
+                            theme::text(
+                                ui,
+                                format!(
+                                    "[{}] {}",
+                                    weaker_letter(weaker),
+                                    provider_row_label(result, false)
+                                ),
+                                theme::regular(13.0),
+                                palette.dim,
+                            );
+                            ui.label("");
+                        }
+                    }
+                }
+                if ui
+                    .selectable_label(false, gettext(locale, "Find one more"))
+                    .clicked()
+                {
+                    find_one = true;
+                }
+                ui.label("");
+                if ui
+                    .selectable_label(false, gettext(locale, "Find all"))
+                    .clicked()
+                {
+                    find_all = true;
+                }
+                ui.label("");
+            });
         });
-    let following = app.lyrics_following && !manual_scroll;
-    let follow = following && app.lyrics_line_shown != Some(active);
-    let animation = crate::motion::scroll(ui.ctx(), 0.45);
-    let text_scale = crate::settings::clamp_lyrics_text_scale(app.settings.lyrics_text_scale);
-    let size = (ui.available_width() * 0.046).clamp(28.0, 42.0) * text_scale;
-    let spacing = crate::settings::clamp_lyrics_line_spacing(app.settings.lyrics_line_spacing);
-    let anchor = crate::settings::lyrics_anchor_fraction(app.settings.lyrics_anchor);
-    // The line being sung takes the theme's accent and grows; each line wraps
-    // for its full size all along, so growing can't rewrap its words. A line
-    // takes 300 ms to light up or fade. A moving picture asks more of the
-    // quiet lines than a still one.
+    if let Some(id) = picked {
+        app.actions.push(Action::SelectLyricsResult(id));
+    } else if find_one {
+        app.actions.push(Action::FindMoreLyrics);
+    } else if find_all {
+        app.actions.push(Action::FindAllLyrics);
+    }
+}
+
+fn provider_row_label(result: &FetchedLyrics, current: bool) -> String {
+    let name = result
+        .source_name
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| result.source_id.as_deref().unwrap_or("?"));
+    let name = if result.fallback {
+        format!("Fallback ({name})")
+    } else {
+        name.to_string()
+    };
+    if current {
+        format!("{name} (current)")
+    } else {
+        name
+    }
+}
+
+fn provider_display_name(app: &App, id: &str) -> String {
+    app.lyrics_track
+        .results
+        .iter()
+        .find(|result| result.source_id.as_deref() == Some(id))
+        .map(|result| provider_row_label(result, false))
+        .unwrap_or_else(|| id.to_string())
+}
+
+fn weaker_letter(mode: LyricsMode) -> &'static str {
+    match mode {
+        LyricsMode::Karaoke => "K",
+        LyricsMode::Synced => "S",
+        LyricsMode::Unsynced => "U",
+    }
+}
+
+/// The strongest slot `result` fills that is weaker than `shown`, if any.
+fn weaker_slot(result: &FetchedLyrics, shown: LyricsMode) -> Option<LyricsMode> {
+    let strength = |mode: LyricsMode| match mode {
+        LyricsMode::Karaoke => 3,
+        LyricsMode::Synced => 2,
+        LyricsMode::Unsynced => 1,
+    };
+    LyricsMode::ALL
+        .into_iter()
+        .filter(|mode| strength(*mode) < strength(shown) && result.fills(*mode))
+        .max_by_key(|mode| strength(*mode))
+}
+
+/// One provider row's K/S/U support cells: a green check where it has the
+/// slot, a red cross where the slot is its to have but empty is not
+/// knowable from a stored result alone, so an unfilled slot reads as a
+/// dim dash. (Stored results only ever prove the ✓ cells.)
+fn support_cells(ui: &mut egui::Ui, palette: &theme::Palette, result: &FetchedLyrics) {
+    let mut job = egui::text::LayoutJob::default();
+    for mode in LyricsMode::ALL {
+        let (glyph, color) = if result.fills(mode) {
+            ("\u{2713}", Color32::from_rgb(0x4c, 0xaf, 0x50))
+        } else {
+            ("\u{2013}", palette.dim)
+        };
+        job.append(
+            &format!("{} ", glyph),
+            0.0,
+            egui::TextFormat {
+                font_id: theme::regular(13.0),
+                color,
+                ..Default::default()
+            },
+        );
+    }
+    let _ = palette;
+    ui.add(egui::Label::new(job).selectable(false));
+}
+
+// ---- Translation menu -------------------------------------------------------
+
+/// The translation (conversions) menu: provider, display mode, language
+/// override, display-mode conversion, the convert toggle, and the two
+/// detect thresholds.
+fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
+    let locale = app.locale;
+    let response = theme::icon_button(
+        ui,
+        Icon::Globe,
+        18.0,
+        palette.secondary,
+        palette.text,
+        &gettext(locale, "Translation"),
+    );
+    let result = displayed_fetched(app);
+    let family_modes: Option<(&'static str, Vec<&'static str>, String)> = {
+        let language = language_code(app, result.as_ref());
+        let settings = &app.settings;
+        language
+            .as_deref()
+            .and_then(crate::lyrics_view::friendly_language)
+            .map(|family| {
+                let (options, current): (Vec<&'static str>, String) = match family {
+                    "japanese" => (
+                        vec!["furigana", "romaji", "hiragana", "katakana"],
+                        settings.lyrics_mode_japanese.clone(),
+                    ),
+                    "korean" => (vec!["romaja"], settings.lyrics_mode_korean.clone()),
+                    _ => (
+                        vec!["cn", "hk", "tw", "pinyin"],
+                        settings.lyrics_mode_chinese.clone(),
+                    ),
+                };
+                (family, options, current)
+            })
+    };
+    let settings = &app.settings;
+    let source = settings.lyrics_translation_source.clone();
+    let display = settings.lyrics_translation_display;
+    let override_code = settings.lyrics_detect_language_override.clone();
+    let convert_on = settings.lyrics_convert;
+    let ja_threshold = settings.lyrics_ja_threshold;
+    let hans_threshold = settings.lyrics_hans_threshold;
+    let mut new_source: Option<String> = None;
+    let mut new_display: Option<crate::settings::LyricsTranslationDisplay> = None;
+    let mut new_override: Option<String> = None;
+    let mut new_mode: Option<String> = None;
+    let mut new_convert: Option<bool> = None;
+    let mut new_ja: Option<u32> = None;
+    let mut new_hans: Option<u32> = None;
+    fastframe_ui::Menu::new()
+        .id(egui::Id::unique("lyrics-translation-menu"))
+        .close_on_click_outside(true)
+        .show(&response, |menu| {
+            let ui = menu.ui();
+            widgets::settings_popup(ui, |ui| {
+                theme::text(
+                    ui,
+                    gettext(locale, "Translation provider"),
+                    theme::semibold(13.0),
+                    palette.text,
+                );
+                ui.label("");
+                let mut option = |ui: &mut egui::Ui, label: &str, value: &str| {
+                    if ui.selectable_label(source == value, label).clicked() {
+                        new_source = Some(value.to_string());
+                    }
+                    ui.label("");
+                };
+                option(ui, &gettext(locale, "None"), "none");
+                if let Some(result) = &result {
+                    if result.translation.is_some() {
+                        option(ui, "Chinese (Netease)", "neteaseTranslation");
+                    }
+                    for language in &result.translation_available {
+                        let label = musixmatch_language_label(language);
+                        option(ui, &label, &format!("musixmatchTranslation:{language}"));
+                    }
+                }
+                theme::text(
+                    ui,
+                    gettext(locale, "Display"),
+                    theme::semibold(13.0),
+                    palette.text,
+                );
+                ui.label("");
+                if ui
+                    .selectable_label(
+                        display == crate::settings::LyricsTranslationDisplay::Replace,
+                        gettext(locale, "Replace"),
+                    )
+                    .clicked()
+                {
+                    new_display = Some(crate::settings::LyricsTranslationDisplay::Replace);
+                }
+                ui.label("");
+                if ui
+                    .selectable_label(
+                        display == crate::settings::LyricsTranslationDisplay::Below,
+                        gettext(locale, "Below"),
+                    )
+                    .clicked()
+                {
+                    new_display = Some(crate::settings::LyricsTranslationDisplay::Below);
+                }
+                ui.label("");
+                theme::text(
+                    ui,
+                    gettext(locale, "Language"),
+                    theme::semibold(13.0),
+                    palette.text,
+                );
+                ui.label("");
+                for (label, value) in [
+                    (gettext(locale, "Auto"), "off"),
+                    ("zh-hans".into(), "zh-hans"),
+                    ("zh-hant".into(), "zh-hant"),
+                    ("ja".into(), "ja"),
+                    ("ko".into(), "ko"),
+                ] {
+                    if ui
+                        .selectable_label(override_code == value, label.as_ref())
+                        .clicked()
+                    {
+                        new_override = Some(value.to_string());
+                    }
+                    ui.label("");
+                }
+                if let Some((family, options, current)) = &family_modes {
+                    let label = match *family {
+                        "japanese" => gettext(locale, "Japanese"),
+                        "korean" => gettext(locale, "Korean"),
+                        _ => gettext(locale, "Chinese"),
+                    };
+                    theme::text(ui, label, theme::semibold(13.0), palette.text);
+                    ui.label("");
+                    for option_name in options {
+                        if ui
+                            .selectable_label(*current == *option_name, *option_name)
+                            .clicked()
+                        {
+                            new_mode = Some(option_name.to_string());
+                        }
+                        ui.label("");
+                    }
+                }
+                theme::text(
+                    ui,
+                    gettext(locale, "Convert"),
+                    theme::semibold(13.0),
+                    palette.text,
+                );
+                let mut on = convert_on;
+                if ui.checkbox(&mut on, "").changed() {
+                    new_convert = Some(on);
+                }
+                let (minus, plus) = stepper_row(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Japanese detection"),
+                    &format!("{ja_threshold}%"),
+                );
+                if minus || plus {
+                    let next = (ja_threshold as i32 + step_delta(minus, plus, 5.0) as i32)
+                        .clamp(0, 100) as u32;
+                    new_ja = Some(next);
+                }
+                let (minus, plus) = stepper_row(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Simplified detection"),
+                    &format!("{hans_threshold}%"),
+                );
+                if minus || plus {
+                    let next = (hans_threshold as i32 + step_delta(minus, plus, 5.0) as i32)
+                        .clamp(0, 100) as u32;
+                    new_hans = Some(next);
+                }
+            });
+        });
+    if let Some(source) = new_source {
+        app.actions.push(Action::SetLyricsTranslationSource(source));
+    }
+    if let Some(display) = new_display {
+        app.actions
+            .push(Action::SetLyricsTranslationDisplay(display));
+    }
+    if let Some(override_code) = new_override {
+        app.actions
+            .push(Action::SetLyricsDetectLanguageOverride(override_code));
+    }
+    if let Some(mode) = new_mode {
+        let family = family_modes.as_ref().map(|(family, _, _)| *family);
+        match family {
+            Some("japanese") => app.actions.push(Action::SetLyricsJapaneseMode(mode)),
+            Some("korean") => app.actions.push(Action::SetLyricsKoreanMode(mode)),
+            _ => app.actions.push(Action::SetLyricsChineseMode(mode)),
+        }
+    }
+    if let Some(on) = new_convert {
+        app.actions.push(Action::SetLyricsConvert(on));
+    }
+    if let Some(threshold) = new_ja {
+        app.actions.push(Action::SetLyricsJaThreshold(threshold));
+    }
+    if let Some(threshold) = new_hans {
+        app.actions.push(Action::SetLyricsHansThreshold(threshold));
+    }
+}
+
+/// A Musixmatch language's menu label, the synthetic fetch entry included.
+fn musixmatch_language_label(language: &str) -> String {
+    if language == "en?" {
+        "Eng (fetch) (Musixmatch)".to_string()
+    } else {
+        format!("{} (Musixmatch)", language.to_uppercase())
+    }
+}
+
+/// The language code conversion would run under: the override when set,
+/// else detection over the displayed slot's original lines (cached per
+/// uri/result/slot; the thresholds are part of the cache key).
+fn language_code(app: &mut App, result: Option<&FetchedLyrics>) -> Option<String> {
+    let override_code = app.settings.lyrics_detect_language_override.clone();
+    if override_code != "off" && !override_code.is_empty() {
+        return Some(override_code);
+    }
+    let result = result?;
+    let mode = app.lyrics_mode()?;
+    let lines: &[SlotLine] = match mode {
+        LyricsMode::Synced => result.synced.as_deref().unwrap_or(&[]),
+        LyricsMode::Unsynced => result.unsynced.as_deref().unwrap_or(&[]),
+        LyricsMode::Karaoke => result.synced.as_deref().unwrap_or(&[]),
+    };
+    let key = format!(
+        "{}|{}|{}|{}|{}",
+        app.lyrics_uri.as_deref().unwrap_or_default(),
+        result.source_id.as_deref().unwrap_or("?"),
+        mode.name(),
+        app.settings.lyrics_ja_threshold,
+        app.settings.lyrics_hans_threshold,
+    );
+    if let Some((held_key, held)) = &app.lyrics_language_cache
+        && held_key == &key
+    {
+        return held.clone();
+    }
+    let use_original = lines
+        .first()
+        .and_then(|line| line.original_text.as_ref())
+        .is_some();
+    let texts: Vec<&str> = lines
+        .iter()
+        .map(|line| {
+            if use_original {
+                line.original_text.as_deref().unwrap_or(&line.text)
+            } else {
+                &line.text
+            }
+        })
+        .collect();
+    let detected = crate::lyrics_view::detect_language(
+        &texts,
+        crate::settings::clamp_lyrics_detect_threshold(app.settings.lyrics_ja_threshold),
+        crate::settings::clamp_lyrics_detect_threshold(app.settings.lyrics_hans_threshold),
+    )
+    .map(str::to_string);
+    app.lyrics_language_cache = Some((key, detected.clone()));
+    detected
+}
+
+// ---- Adjustments menu -------------------------------------------------------
+
+/// The adjustments menu: font size, window lines, alignment, next-up,
+/// timer, centred stack, delays and the tempo override pin.
+fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
+    let locale = app.locale;
+    let response = theme::icon_button(
+        ui,
+        Icon::AudioLines,
+        18.0,
+        palette.secondary,
+        palette.text,
+        &gettext(locale, "Adjustments"),
+    );
+    let settings = &app.settings;
+    let font_size = crate::settings::clamp_lyrics_font_size(settings.lyrics_font_size);
+    let lines_before = settings.lyrics_lines_before;
+    let lines_after = settings.lyrics_lines_after;
+    let alignment = settings.lyrics_alignment;
+    let nextup = crate::settings::clamp_lyrics_nextup_time(settings.lyrics_nextup_time);
+    let nextup_scroll = settings.lyrics_nextup_scroll;
+    let timer_on = settings.lyrics_nextline_timer;
+    let centred = settings.lyrics_centred_stack;
+    let global_delay = settings.lyrics_global_delay_ms;
+    let track_delay = app
+        .lyrics_uri
+        .as_deref()
+        .and_then(|uri| app.lyrics_track_delays.get(uri).copied())
+        .unwrap_or_default();
+    let tempo_on = settings.lyrics_tempo_override;
+    let tempo_value = crate::settings::clamp_lyrics_tempo_value(settings.lyrics_tempo_value);
+    let mut new_font: Option<f32> = None;
+    let mut new_before: Option<u32> = None;
+    let mut new_after: Option<u32> = None;
+    let mut new_alignment: Option<LyricsAlignment> = None;
+    let mut new_nextup: Option<f32> = None;
+    let mut new_scroll: Option<bool> = None;
+    let mut new_timer: Option<bool> = None;
+    let mut new_centred: Option<bool> = None;
+    let mut new_global: Option<i32> = None;
+    let mut new_track: Option<i32> = None;
+    let mut new_tempo_on: Option<bool> = None;
+    let mut new_tempo: Option<f32> = None;
+    fastframe_ui::Menu::new()
+        .id(egui::Id::unique("lyrics-adjustments-menu"))
+        .close_on_click_outside(true)
+        .show(&response, |menu| {
+            let ui = menu.ui();
+            widgets::settings_popup(ui, |ui| {
+                let (minus, plus) = stepper_row(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Font size"),
+                    &format!("{font_size:.0}"),
+                );
+                if minus || plus {
+                    new_font = Some(font_size + step_delta(minus, plus, 4.0));
+                }
+                let (minus, plus) = stepper_row(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Lines before"),
+                    &format!("{lines_before}"),
+                );
+                if minus || plus {
+                    let next = (lines_before as i32 + step_delta(minus, plus, 1.0) as i32)
+                        .clamp(0, 4) as u32;
+                    new_before = Some(next);
+                }
+                let (minus, plus) = stepper_row(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Lines after"),
+                    &format!("{lines_after}"),
+                );
+                if minus || plus {
+                    let next = (lines_after as i32 + step_delta(minus, plus, 1.0) as i32)
+                        .clamp(0, 4) as u32;
+                    new_after = Some(next);
+                }
+                theme::text(
+                    ui,
+                    gettext(locale, "Alignment"),
+                    theme::semibold(13.0),
+                    palette.text,
+                );
+                ui.horizontal(|ui| {
+                    for (value, label) in [
+                        (LyricsAlignment::Left, gettext(locale, "Left")),
+                        (LyricsAlignment::Centre, gettext(locale, "Centre")),
+                        (LyricsAlignment::Right, gettext(locale, "Right")),
+                    ] {
+                        if ui.selectable_label(alignment == value, label).clicked() {
+                            new_alignment = Some(value);
+                        }
+                    }
+                });
+                let (minus, plus) = stepper_row(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Next-up time"),
+                    &format!("{nextup:.2}s"),
+                );
+                if minus || plus {
+                    new_nextup = Some(nextup + step_delta(minus, plus, 0.25));
+                }
+                toggle_row(
+                    ui,
+                    &gettext(locale, "Next-up glide"),
+                    nextup_scroll,
+                    &mut new_scroll,
+                );
+                toggle_row(
+                    ui,
+                    &gettext(locale, "Next-line timer"),
+                    timer_on,
+                    &mut new_timer,
+                );
+                toggle_row(
+                    ui,
+                    &gettext(locale, "Centred stack"),
+                    centred,
+                    &mut new_centred,
+                );
+                let (minus, plus) = stepper_row(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Delay"),
+                    &format!("{global_delay} ms"),
+                );
+                if minus || plus {
+                    new_global = Some(global_delay + step_delta(minus, plus, 250.0) as i32);
+                }
+                let (minus, plus) = stepper_row(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Track delay"),
+                    &format!("{track_delay} ms"),
+                );
+                if minus || plus {
+                    new_track = Some(track_delay + step_delta(minus, plus, 250.0) as i32);
+                }
+                toggle_row(
+                    ui,
+                    &gettext(locale, "Track tempo override"),
+                    tempo_on,
+                    &mut new_tempo_on,
+                );
+                let (minus, plus) = stepper_row(
+                    ui,
+                    palette,
+                    locale,
+                    &gettext(locale, "Tempo"),
+                    &format!("{tempo_value:.2}s"),
+                );
+                // The pin's buttons are dead while the override is off.
+                if (minus || plus) && tempo_on {
+                    new_tempo = Some(tempo_value + step_delta(minus, plus, 0.05));
+                }
+            });
+        });
+    if let Some(size) = new_font {
+        app.actions.push(Action::SetLyricsFontSize(size));
+    }
+    if let Some(count) = new_before {
+        app.actions.push(Action::SetLyricsLinesBefore(count));
+    }
+    if let Some(count) = new_after {
+        app.actions.push(Action::SetLyricsLinesAfter(count));
+    }
+    if let Some(alignment) = new_alignment {
+        app.actions.push(Action::SetLyricsAlignment(alignment));
+    }
+    if let Some(seconds) = new_nextup {
+        app.actions.push(Action::SetLyricsNextupTime(seconds));
+    }
+    if let Some(on) = new_scroll {
+        app.actions.push(Action::SetLyricsNextupScroll(on));
+    }
+    if let Some(on) = new_timer {
+        app.actions.push(Action::SetLyricsNextlineTimer(on));
+    }
+    if let Some(on) = new_centred {
+        app.actions.push(Action::SetLyricsCentredStack(on));
+    }
+    if let Some(delay) = new_global {
+        app.actions.push(Action::SetLyricsGlobalDelayMs(delay));
+    }
+    if let Some(delay) = new_track {
+        app.actions.push(Action::SetLyricsTrackDelayMs(delay));
+    }
+    if let Some(on) = new_tempo_on {
+        app.actions.push(Action::SetLyricsTempoOverride(on));
+    }
+    if let Some(seconds) = new_tempo {
+        app.actions.push(Action::SetLyricsTempoValue(seconds));
+    }
+}
+
+/// One labelled toggle row in a `settings_popup` grid.
+fn toggle_row(ui: &mut egui::Ui, label: &str, checked: bool, out: &mut Option<bool>) {
+    ui.label(label);
+    let mut value = checked;
+    if ui.checkbox(&mut value, "").changed() {
+        *out = Some(value);
+    }
+}
+
+// ---- Provider Server menu ---------------------------------------------------
+
+/// The Provider Server settings: enabled, URL, proxy toggle and template,
+/// the FlareSolverr URL, and the roster with per-provider enablement and
+/// config values.
+fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
+    let locale = app.locale;
+    let response = theme::icon_button(
+        ui,
+        Icon::Settings,
+        18.0,
+        palette.secondary,
+        palette.text,
+        &gettext(locale, "Lyric server"),
+    );
+    let enabled = app.settings.lyrics_server_enabled;
+    let url = app.settings.lyrics_server_url.clone();
+    let proxy = app.settings.lyrics_server_proxy;
+    let template = app.settings.lyrics_server_proxy_template.clone();
+    let flare = app.settings.lyrics_server_flaresolverr_url.clone();
+    let roster = app.lyrics_roster.clone();
+    let disabled = app.settings.lyrics_server_disabled_providers.clone();
+    let preferred = app.settings.lyrics_server_providers.clone();
+    let values = app.settings.lyrics_server_values.clone();
+    let mut new_enabled: Option<bool> = None;
+    let mut new_url: Option<String> = None;
+    let mut new_proxy: Option<bool> = None;
+    let mut new_template: Option<String> = None;
+    let mut new_flare: Option<String> = None;
+    let mut toggled: Vec<(String, bool)> = Vec::new();
+    let mut edited: Vec<(String, String, String)> = Vec::new();
+    fastframe_ui::Menu::new()
+        .id(egui::Id::unique("lyrics-server-menu"))
+        .close_on_click_outside(true)
+        .show(&response, |menu| {
+            let ui = menu.ui();
+            widgets::settings_popup(ui, |ui| {
+                toggle_row(ui, &gettext(locale, "Enabled"), enabled, &mut new_enabled);
+                if let Some(value) = menu_text_field(
+                    ui,
+                    "server-url",
+                    &gettext(locale, "Server URL"),
+                    &url,
+                    crate::settings::DEFAULT_LYRICS_SERVER_URL,
+                ) {
+                    new_url = Some(value);
+                }
+                toggle_row(ui, &gettext(locale, "Proxy"), proxy, &mut new_proxy);
+            });
+            if proxy {
+                widgets::settings_popup(ui, |ui| {
+                    if let Some(value) = menu_text_field(
+                        ui,
+                        "server-proxy-template",
+                        &gettext(locale, "Proxy template"),
+                        &template,
+                        "https://example.invalid/{url}",
+                    ) {
+                        new_template = Some(value);
+                    }
+                });
+            }
+            widgets::settings_popup(ui, |ui| {
+                if let Some(value) = menu_text_field(
+                    ui,
+                    "server-flaresolverr",
+                    &gettext(locale, "FlareSolverr URL"),
+                    &flare,
+                    "",
+                ) {
+                    new_flare = Some(value);
+                }
+            });
+            ui.add_space(8.0);
+            if roster.is_empty() {
+                theme::text(
+                    ui,
+                    gettext(locale, "No roster yet. Run a fetch first."),
+                    theme::regular(13.0),
+                    palette.secondary,
+                );
+            } else {
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for provider in &roster {
+                            let on = !disabled.contains(&provider.id)
+                                && (preferred.is_empty() || preferred.contains(&provider.id));
+                            ui.horizontal(|ui| {
+                                let mut checked = on;
+                                if ui.checkbox(&mut checked, "").changed() {
+                                    toggled.push((provider.id.clone(), checked));
+                                }
+                                theme::text(
+                                    ui,
+                                    &provider.display_name,
+                                    theme::semibold(13.0),
+                                    palette.text,
+                                );
+                            });
+                            if !provider.desc.is_empty() {
+                                theme::text(
+                                    ui,
+                                    &provider.desc,
+                                    theme::regular(12.0),
+                                    palette.secondary,
+                                );
+                            }
+                            for item in &provider.config {
+                                let current = values
+                                    .get(&provider.id)
+                                    .and_then(|held| held.get(&item.key))
+                                    .cloned()
+                                    .or_else(|| {
+                                        item.default
+                                            .as_ref()
+                                            .and_then(|value| value.as_str().map(str::to_string))
+                                    })
+                                    .unwrap_or_default();
+                                if item.kind == "select" && !item.options.is_empty() {
+                                    ui.horizontal(|ui| {
+                                        ui.label(&item.label);
+                                        for option in &item.options {
+                                            if ui
+                                                .selectable_label(
+                                                    current == *option,
+                                                    option.as_str(),
+                                                )
+                                                .clicked()
+                                            {
+                                                edited.push((
+                                                    provider.id.clone(),
+                                                    item.key.clone(),
+                                                    option.clone(),
+                                                ));
+                                            }
+                                        }
+                                    });
+                                } else if let Some(value) = menu_text_field(
+                                    ui,
+                                    &format!("{}:{}", provider.id, item.key),
+                                    &item.label,
+                                    &current,
+                                    &item.hint.clone().unwrap_or_default(),
+                                ) {
+                                    edited.push((provider.id.clone(), item.key.clone(), value));
+                                }
+                            }
+                            ui.add_space(6.0);
+                        }
+                    });
+            }
+        });
+    if let Some(on) = new_enabled {
+        app.actions.push(Action::SetLyricsServerEnabled(on));
+    }
+    if let Some(url) = new_url {
+        app.actions.push(Action::SetLyricsServerUrl(url));
+    }
+    if let Some(on) = new_proxy {
+        app.actions.push(Action::SetLyricsServerProxy(on));
+    }
+    if let Some(template) = new_template {
+        app.actions
+            .push(Action::SetLyricsServerProxyTemplate(template));
+    }
+    if let Some(url) = new_flare {
+        app.actions
+            .push(Action::SetLyricsServerFlaresolverrUrl(url));
+    }
+    for (id, on) in toggled {
+        app.actions
+            .push(Action::SetLyricsServerProviderEnabled(id, on));
+    }
+    for (provider, key, value) in edited {
+        app.actions
+            .push(Action::SetLyricsServerProviderValue(provider, key, value));
+    }
+}
+
+/// The debug menu, only reachable while its setting shows the bug button:
+/// freeze the overlay removal, or hide the button again.
+fn debug_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
+    let locale = app.locale;
+    let response = theme::icon_button(
+        ui,
+        Icon::CircleAlert,
+        18.0,
+        palette.secondary,
+        palette.text,
+        &gettext(locale, "Debug"),
+    );
+    let no_remove = app.settings.lyrics_overlay_no_remove;
+    let debug_on = app.settings.lyrics_debug_button;
+    let mut new_no_remove: Option<bool> = None;
+    let mut new_debug: Option<bool> = None;
+    fastframe_ui::Menu::new()
+        .id(egui::Id::unique("lyrics-debug-menu"))
+        .close_on_click_outside(true)
+        .show(&response, |menu| {
+            let ui = menu.ui();
+            widgets::settings_popup(ui, |ui| {
+                toggle_row(
+                    ui,
+                    &gettext(locale, "Keep overlay blocks"),
+                    no_remove,
+                    &mut new_no_remove,
+                );
+                toggle_row(
+                    ui,
+                    &gettext(locale, "Debug button"),
+                    debug_on,
+                    &mut new_debug,
+                );
+            });
+        });
+    if let Some(on) = new_no_remove {
+        app.actions.push(Action::SetLyricsOverlayNoRemove(on));
+    }
+    if let Some(on) = new_debug {
+        app.actions.push(Action::SetLyricsDebugButton(on));
+    }
+}
+
+// ---- body: state resolution, composition, rendering -------------------------
+
+/// One timed display row: composed text (synced) or karaoke words with
+/// their below-row material resolved.
+enum TimedRow {
+    Text(ComposedLine),
+    Kara(KaraokeLine, Option<String>),
+}
+
+impl TimedLine for TimedRow {
+    fn start_ms(&self) -> u32 {
+        match self {
+            TimedRow::Text(line) => line.start_ms(),
+            TimedRow::Kara(line, _) => line.start_ms(),
+        }
+    }
+    fn end_ms(&self) -> Option<u32> {
+        match self {
+            TimedRow::Text(line) => line.end_ms(),
+            TimedRow::Kara(line, _) => line.end_ms(),
+        }
+    }
+    fn pause(&self) -> bool {
+        match self {
+            TimedRow::Text(line) => line.pause(),
+            TimedRow::Kara(line, _) => line.pause(),
+        }
+    }
+}
+
+impl MakePause for TimedRow {
+    fn pause_at(start_ms: u32, end_ms: u32) -> Self {
+        TimedRow::Text(ComposedLine::pause_at(start_ms, end_ms))
+    }
+}
+
+/// The view colours, mapped from the palette as the reference settings
+/// intend: active is the accent, inactive the quiet tone, next-up its own
+/// step between them.
+struct RowColours {
+    active: Color32,
+    quiet: Color32,
+    next_up: Color32,
+}
+
+fn row_colours(app: &App, palette: &theme::Palette) -> RowColours {
     let quiet = if palette.dark {
         palette
             .text
@@ -878,290 +1822,1589 @@ fn body(
     } else {
         palette.secondary
     };
-    ui.spacing_mut().scroll.fade.strength = 0.0;
+    let active = app.palette.accent;
+    RowColours {
+        next_up: blend(quiet, active, 0.55),
+        active,
+        quiet,
+    }
+}
+
+/// The words in the wide layout. `viewport` is the room the body gets;
+/// the centred stack fills it, the scrolling list scrolls inside it.
+fn body(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    viewport: Rect,
+    salt: &'static str,
+) {
+    // Ctrl+wheel over the words resizes them, as the reference does.
+    if ui.rect_contains_pointer(viewport) {
+        let wheel = ui.input(|input| {
+            (input.modifiers.ctrl || input.modifiers.command) && input.smooth_scroll_delta.y != 0.0
+        });
+        if wheel {
+            let delta = ui.input(|input| input.smooth_scroll_delta.y);
+            let size = crate::settings::clamp_lyrics_font_size(app.settings.lyrics_font_size);
+            let next = size + delta.signum() * 4.0;
+            if next != size {
+                app.actions.push(Action::SetLyricsFontSize(next));
+            }
+        }
+    }
+    let playing_timed = render_body(app, ui, palette, viewport, salt);
+    config_cluster(app, ui, palette, viewport);
+    overlay_blocks(app, ui, palette, viewport);
+    if let Some(mode) = playing_timed {
+        let every = if mode == LyricsMode::Karaoke { 50 } else { 100 };
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(every));
+    }
+}
+
+/// Renders the state and the lines; returns the mode when a timed view is
+/// playing (for the repaint cadence), else `None`.
+fn render_body(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    viewport: Rect,
+    salt: &'static str,
+) -> Option<LyricsMode> {
+    let Some(now) = app.now_playing() else {
+        widgets::empty_state(
+            ui,
+            palette,
+            Icon::Mic,
+            &gettext(app.locale, "Nothing playing"),
+            &gettext(app.locale, "Play a song to see its lyrics."),
+        );
+        return None;
+    };
+    // Resolve the mode and the displayed result over stored results (or
+    // the legacy-derived one for surfaces that seed the old field).
+    let has_stored = !app.lyrics_track.results.is_empty();
+    let derived_mode = derive_mode(
+        app.lyrics_track.explicit_mode,
+        app.settings.lyrics_mode_lock,
+        |mode| {
+            if has_stored {
+                app.lyrics_track.results.iter().any(|r| r.fills(mode))
+            } else {
+                displayed_fetched(app).is_some_and(|found| found.fills(mode))
+            }
+        },
+    );
+    let result = match derived_mode {
+        Some(mode) => {
+            if has_stored {
+                app.lyrics_pick(mode).cloned()
+            } else {
+                displayed_fetched(app)
+            }
+        }
+        None => displayed_fetched(app),
+    };
+    let Some(result) = result else {
+        match &app.lyrics {
+            Loadable::NotLoaded | Loadable::Loading => {
+                widgets::loading_row(ui, palette, app.locale);
+            }
+            Loadable::Failed(error) => {
+                let message = gettext(
+                    app.locale,
+                    // Translators: Keep {error} unchanged. It is the original failure detail.
+                    "Couldn't fetch the lyrics: {error}",
+                )
+                .replace("{error}", error);
+                ui.add_space(8.0);
+                theme::text(ui, message, theme::regular(13.0), palette.text);
+                ui.add_space(8.0);
+                if theme::pill_button(ui, palette, &gettext(app.locale, "Try again"), false)
+                    .clicked()
+                {
+                    app.actions.push(Action::RetryLyrics);
+                }
+            }
+            Loadable::Loaded(_) => {
+                widgets::empty_state(
+                    ui,
+                    palette,
+                    Icon::Mic,
+                    &gettext(app.locale, "No lyrics"),
+                    &gettext(app.locale, "No lyrics found for this track."),
+                );
+            }
+        }
+        return None;
+    };
+    if result.instrumental {
+        widgets::empty_state(
+            ui,
+            palette,
+            Icon::Music,
+            &gettext(app.locale, "Instrumental"),
+            &gettext(app.locale, "No timed lyrics for this track."),
+        );
+        return None;
+    }
+    let Some(mode) = derived_mode else {
+        unavailable_face(ui, palette);
+        return None;
+    };
+    if !result.fills(mode) {
+        unavailable_face(ui, palette);
+        return None;
+    }
+
+    let delay = app.lyrics_delay_for(&now.uri);
+    let position =
+        (i64::from(now.position_ms) + i64::from(delay)).clamp(0, i64::from(u32::MAX)) as u32;
+    let settings = &app.settings;
+    let font_size = crate::settings::clamp_lyrics_font_size(settings.lyrics_font_size);
+    let display_below =
+        settings.lyrics_translation_display == crate::settings::LyricsTranslationDisplay::Below;
+    let colours = row_colours(app, palette);
+
+    match mode {
+        LyricsMode::Unsynced => {
+            let lines = result.unsynced.clone().unwrap_or_default();
+            let composed = compose_for(app, &result, mode, &lines, display_below);
+            unsynced_rows(app, ui, palette, viewport, &composed, font_size, &colours);
+            None
+        }
+        LyricsMode::Synced => {
+            let lines = result.synced.clone().unwrap_or_default();
+            let composed = compose_for(app, &result, mode, &lines, display_below);
+            let mut with_leading = vec![ComposedLine::pause_at(0, 0)];
+            with_leading.extend(composed);
+            let rows: Vec<TimedRow> = process_pause_lines(&with_leading)
+                .into_iter()
+                .map(TimedRow::Text)
+                .collect();
+            timed_rows(
+                app,
+                ui,
+                palette,
+                viewport,
+                salt,
+                &now.uri,
+                rows,
+                position,
+                font_size,
+                &colours,
+                false,
+                now.playing,
+            );
+            now.playing.then_some(mode)
+        }
+        LyricsMode::Karaoke => {
+            let lines = result.karaoke.clone().unwrap_or_default();
+            // Below-row material comes from the synced slot's composition
+            // (converted locally), aligned by time then index.
+            let synced_lines = result.synced.clone().unwrap_or_default();
+            let material = if synced_lines.is_empty() {
+                Vec::new()
+            } else {
+                compose_for(
+                    app,
+                    &result,
+                    LyricsMode::Synced,
+                    &synced_lines,
+                    display_below,
+                )
+            };
+            let mut with_leading = vec![KaraokeLine {
+                at_ms: 0,
+                ..KaraokeLine::default()
+            }];
+            with_leading.extend(lines);
+            let processed = process_pause_lines(&with_leading);
+            let rows: Vec<TimedRow> = processed
+                .iter()
+                .enumerate()
+                .map(|(index, line)| {
+                    let below = if display_below {
+                        karaoke_below_text(&material, line.at_ms, index, &line.plain_text())
+                    } else {
+                        None
+                    };
+                    TimedRow::Kara(line.clone(), below)
+                })
+                .collect();
+            timed_rows(
+                app,
+                ui,
+                palette,
+                viewport,
+                salt,
+                &now.uri,
+                rows,
+                position,
+                font_size,
+                &colours,
+                true,
+                now.playing,
+            );
+            now.playing.then_some(mode)
+        }
+    }
+}
+
+/// The `(• _ • )` face for a mode no stored result fills.
+fn unavailable_face(ui: &mut egui::Ui, palette: &theme::Palette) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(40.0);
+        theme::text(ui, "(• _ • )", theme::regular(20.0), palette.secondary);
+    });
+}
+
+/// The ALT (provider translation) lines for `result`, when the selected
+/// source has embedded lines to show. An advertised-but-not-embedded
+/// Musixmatch language has none and leaves the originals untouched.
+fn alt_lines<'a>(
+    settings: &crate::settings::Settings,
+    result: &'a FetchedLyrics,
+) -> Option<&'a [SlotLine]> {
+    if settings.lyrics_translation_source == "neteaseTranslation" {
+        result.translation.as_ref().map(|t| t.lines.as_slice())
+    } else {
+        None
+    }
+}
+
+/// Composition for one slot: conversion (cached per provider/slot/target)
+/// plus the translation source selected in settings. Returns the display
+/// lines; conversion derives at render time and is never stored in the
+/// result.
+fn compose_for(
+    app: &mut App,
+    result: &FetchedLyrics,
+    slot: LyricsMode,
+    lines: &[SlotLine],
+    display_below: bool,
+) -> Vec<ComposedLine> {
+    let target_is_pinyin = app.settings.lyrics_mode_chinese == "pinyin"
+        && crate::lyrics_view::friendly_language(
+            &language_code(app, Some(result)).unwrap_or_default(),
+        ) == Some("chinese");
+    let converted = converted_for(app, result, slot, lines);
+    let alt = alt_lines(&app.settings, result).map(<[SlotLine]>::to_vec);
+    compose_lines(
+        lines,
+        alt.as_deref(),
+        converted.as_deref(),
+        target_is_pinyin,
+        display_below,
+    )
+}
+
+/// The cached conversion for these lines, computed on first use. `None`
+/// when convert is off, the language has no conversion, or the target is
+/// the language itself.
+fn converted_for(
+    app: &mut App,
+    result: &FetchedLyrics,
+    slot: LyricsMode,
+    lines: &[SlotLine],
+) -> Option<Vec<ConvertedLine>> {
+    if !app.settings.lyrics_convert || lines.is_empty() {
+        return None;
+    }
+    // Karaoke word arrays never convert; the synced slot converts instead
+    // and its text becomes the karaoke below-row material.
+    let language = language_code(app, Some(result))?;
+    let friendly = crate::lyrics_view::friendly_language(&language)?;
+    let target_setting = match friendly {
+        "japanese" => app.settings.lyrics_mode_japanese.clone(),
+        "korean" => app.settings.lyrics_mode_korean.clone(),
+        _ => app.settings.lyrics_mode_chinese.clone(),
+    };
+    let target = ConvertTarget::from_setting(&target_setting)?;
+    let key = format!(
+        "{}:{}:{}",
+        result.source_id.as_deref().unwrap_or("?"),
+        slot.name(),
+        target_setting
+    );
+    if let Some(cached) = app.lyrics_conversions.get(&key) {
+        return Some(cached.clone());
+    }
+    let converted = app.lyrics_converter.convert_lines(lines, &language, target);
+    // Cache successes and same-language no-ops alike (as an empty set) so
+    // a missing engine is not retried every frame.
+    app.lyrics_conversions
+        .insert(key, converted.clone().unwrap_or_default());
+    converted
+}
+
+// ---- row layout -------------------------------------------------------------
+
+/// One laid-out row: galleys ready to paint, with heights accounted.
+struct RowVisual {
+    /// The main text galley (text rows), already scaled for growth.
+    main: Option<std::sync::Arc<egui::Galley>>,
+    /// Ruby readings: (x offset from the main block's left, segment width,
+    /// galley), all in scaled coordinates.
+    ruby: Vec<(f32, f32, std::sync::Arc<egui::Galley>)>,
+    ruby_height: f32,
+    /// Karaoke words: (galley, width, sub-row index).
+    words: Vec<(std::sync::Arc<egui::Galley>, f32, usize)>,
+    /// Karaoke sub-row widths, for alignment.
+    word_row_widths: Vec<f32>,
+    /// Whether karaoke words run right to left.
+    rtl: bool,
+    stacked: Option<std::sync::Arc<egui::Galley>>,
+    below: Option<std::sync::Arc<egui::Galley>>,
+    /// The main block's width (widest wrapped line), scaled.
+    main_width: f32,
+    /// Ruby strip + main block height.
+    main_height: f32,
+    /// Everything stacked: ruby + main + sub-rows below it.
+    content_height: f32,
+}
+
+impl RowVisual {
+    fn empty() -> Self {
+        RowVisual {
+            main: None,
+            ruby: Vec::new(),
+            ruby_height: 0.0,
+            words: Vec::new(),
+            word_row_widths: Vec::new(),
+            rtl: false,
+            stacked: None,
+            below: None,
+            main_width: 0.0,
+            main_height: 0.0,
+            content_height: 0.0,
+        }
+    }
+}
+
+/// Lays out one composed text row at `font_size`, grown by `grown` through
+/// the two-size technique. Colours are baked per piece.
+fn layout_text_row(
+    painter: &egui::Painter,
+    line: &ComposedLine,
+    width: f32,
+    font_size: f32,
+    grown: f32,
+    main_color: Color32,
+    stacked_color: Color32,
+    below_color: Color32,
+) -> RowVisual {
+    let (drawn, scale) = drawn_from(grown);
+    let wrap = (width / ACTIVE_GROWTH * drawn).max(1.0);
+    let font = theme::bold(font_size * drawn);
+    let mut visual = RowVisual::empty();
+    // Main text, with ruby readings measured segment by segment.
+    let (main_galley, ruby, ruby_reading_height) = match &line.main {
+        RichText::Plain(text) => {
+            let galley = crate::bidi::layout(
+                painter,
+                text,
+                font.clone(),
+                main_color,
+                wrap,
+                usize::MAX,
+                None,
+            );
+            (galley, Vec::new(), 0.0)
+        }
+        RichText::Ruby(segments) => {
+            let joined: String = segments.iter().map(|seg| seg.text.as_str()).collect();
+            let galley = crate::bidi::layout(
+                painter,
+                &joined,
+                font.clone(),
+                main_color,
+                wrap,
+                usize::MAX,
+                None,
+            );
+            let reading_font = theme::regular(font_size * 0.45 * drawn);
+            let mut ruby = Vec::new();
+            let mut x = 0.0;
+            let mut reading_height = 0.0f32;
+            for segment in segments {
+                let seg_galley =
+                    painter.layout_no_wrap(segment.text.clone(), font.clone(), main_color);
+                let seg_width = seg_galley.size().x * scale;
+                if let Some(reading) = &segment.reading {
+                    let reading_galley = scaled(
+                        painter.layout_no_wrap(reading.clone(), reading_font.clone(), main_color),
+                        scale,
+                    );
+                    reading_height = reading_height.max(reading_galley.size().y);
+                    ruby.push((x, seg_width, reading_galley));
+                }
+                x += seg_width;
+            }
+            (galley, ruby, reading_height + 2.0)
+        }
+    };
+    let main_scaled = scaled(main_galley, scale);
+    visual.main_width = main_scaled.size().x;
+    visual.main_height = main_scaled.size().y;
+    visual.ruby_height = ruby_reading_height;
+    visual.ruby = ruby;
+    visual.main = Some(main_scaled);
+    let mut height = ruby_reading_height + visual.main_height;
+    if let Some(stacked) = &line.stacked {
+        let galley = scaled(
+            crate::bidi::layout(
+                painter,
+                &stacked.plain_text(),
+                theme::bold(font_size * 0.75 * drawn),
+                stacked_color,
+                wrap,
+                usize::MAX,
+                None,
+            ),
+            scale,
+        );
+        height += 2.0 + galley.size().y;
+        visual.stacked = Some(galley);
+    }
+    if let Some(below) = &line.below {
+        let galley = scaled(
+            crate::bidi::layout(
+                painter,
+                &below.plain_text(),
+                theme::bold(font_size * drawn),
+                below_color,
+                wrap,
+                usize::MAX,
+                None,
+            ),
+            scale,
+        );
+        height += 2.0 + galley.size().y;
+        visual.below = Some(galley);
+    }
+    visual.content_height = height;
+    visual
+}
+
+/// Lays out one karaoke row: each word its own galley (coloured at paint
+/// time), wrapped into sub-rows at `width`.
+fn layout_karaoke_row(
+    painter: &egui::Painter,
+    line: &KaraokeLine,
+    below_text: Option<&str>,
+    width: f32,
+    font_size: f32,
+    grown: f32,
+    below_color: Color32,
+) -> RowVisual {
+    let (drawn, scale) = drawn_from(grown);
+    let font = theme::bold(font_size * drawn);
+    let mut visual = RowVisual::empty();
+    visual.rtl = crate::bidi::is_rtl(&line.plain_text());
+    let wrap = (width / ACTIVE_GROWTH * drawn).max(1.0) * scale;
+    let mut row_index = 0usize;
+    let mut row_width = 0.0f32;
+    let mut row_height = 0.0f32;
+    let mut heights: Vec<f32> = Vec::new();
+    for word in &line.words {
+        let galley = scaled(
+            crate::bidi::layout_line(painter, word.text.clone(), font.clone(), Color32::WHITE),
+            scale,
+        );
+        let w = galley.size().x;
+        let h = galley.size().y;
+        if row_width > 0.0 && row_width + w > wrap {
+            heights.push(row_height);
+            visual.word_row_widths.push(row_width);
+            row_index += 1;
+            row_width = 0.0;
+            row_height = 0.0;
+        }
+        row_width += w;
+        row_height = row_height.max(h);
+        visual.words.push((galley, w, row_index));
+    }
+    heights.push(row_height);
+    visual.word_row_widths.push(row_width);
+    visual.main_width = visual
+        .word_row_widths
+        .iter()
+        .copied()
+        .fold(0.0f32, f32::max);
+    visual.main_height = heights.iter().sum();
+    let mut height = visual.main_height;
+    if let Some(text) = below_text {
+        let galley = scaled(
+            crate::bidi::layout(
+                painter,
+                text,
+                theme::bold(font_size * drawn),
+                below_color,
+                wrap / scale.max(f32::MIN_POSITIVE),
+                usize::MAX,
+                None,
+            ),
+            scale,
+        );
+        height += 2.0 + galley.size().y;
+        visual.below = Some(galley);
+    }
+    visual.content_height = height;
+    visual
+}
+
+/// The x a block of `block_width` starts at inside `content` under
+/// `alignment`.
+fn aligned_x(content: Rect, block_width: f32, alignment: Align) -> f32 {
+    match alignment {
+        Align::Min => content.left(),
+        Align::Center => content.center().x - block_width / 2.0,
+        Align::Max => content.right() - block_width,
+    }
+}
+
+/// Paints one laid-out row at `y` inside `content`. Karaoke word colours
+/// come from `word_color(word_index)`.
+fn paint_row(
+    painter: &egui::Painter,
+    visual: &RowVisual,
+    content: Rect,
+    y: f32,
+    alignment: Align,
+    word_color: Option<&dyn Fn(usize) -> Color32>,
+    fallback: Color32,
+) {
+    let main_x = aligned_x(content, visual.main_width, alignment);
+    // Ruby readings, centred over their segments.
+    let mut cursor_y = y;
+    if visual.ruby_height > 0.0 {
+        for (offset, seg_width, galley) in &visual.ruby {
+            let w = galley.size().x;
+            let x = main_x + offset + (seg_width - w) / 2.0;
+            painter.galley_with_override_text_color(pos2(x, cursor_y), galley.clone(), fallback);
+        }
+        cursor_y += visual.ruby_height;
+    }
+    if let Some(main) = &visual.main {
+        painter.galley(pos2(main_x, cursor_y), main.clone(), fallback);
+        cursor_y += main.size().y;
+    }
+    if !visual.words.is_empty() {
+        // Sub-row heights are the tallest word in each.
+        let mut subrow_heights: Vec<f32> = Vec::new();
+        for (galley, _, sub) in &visual.words {
+            if *sub >= subrow_heights.len() {
+                subrow_heights.resize(*sub + 1, 0.0);
+            }
+            subrow_heights[*sub] = subrow_heights[*sub].max(galley.size().y);
+        }
+        let mut y_off = cursor_y;
+        let mut current_row = 0usize;
+        let mut row_start_x = aligned_x(
+            content,
+            visual.word_row_widths.first().copied().unwrap_or(0.0),
+            alignment,
+        );
+        let mut row_cursor = 0.0f32;
+        for (index, (galley, w, sub)) in visual.words.iter().enumerate() {
+            if *sub != current_row {
+                y_off += subrow_heights.get(current_row).copied().unwrap_or(0.0);
+                current_row = *sub;
+                row_start_x = aligned_x(
+                    content,
+                    visual.word_row_widths.get(*sub).copied().unwrap_or(0.0),
+                    alignment,
+                );
+                row_cursor = 0.0;
+            }
+            let x = if visual.rtl {
+                row_start_x
+                    + (visual.word_row_widths.get(*sub).copied().unwrap_or(0.0) - row_cursor - w)
+            } else {
+                row_start_x + row_cursor
+            };
+            row_cursor += w;
+            let color = word_color.map(|f| f(index)).unwrap_or(fallback);
+            painter.galley_with_override_text_color(pos2(x, y_off), galley.clone(), color);
+        }
+        cursor_y += visual.main_height;
+    }
+    if let Some(stacked) = &visual.stacked {
+        cursor_y += 2.0;
+        painter.galley(pos2(main_x, cursor_y), stacked.clone(), fallback);
+        cursor_y += stacked.size().y;
+    }
+    if let Some(below) = &visual.below {
+        cursor_y += 2.0;
+        painter.galley(pos2(main_x, cursor_y), below.clone(), fallback);
+        let _ = cursor_y;
+    }
+}
+
+/// Draws the pause dots centred on `centre` at `x`, each lit by progress.
+fn paint_pause_dots(
+    painter: &egui::Painter,
+    x: f32,
+    centre_y: f32,
+    font_size: f32,
+    progress: f32,
+    color: Color32,
+) {
+    let spacing = font_size / 4.0;
+    let diameter = font_size;
+    for (index, threshold) in [0.05f32, 0.33, 0.66].into_iter().enumerate() {
+        let lit = progress >= threshold;
+        let scale = if lit { 0.7 } else { 0.5 };
+        let r = diameter * scale / 2.0;
+        let cx = x + r + (index as f32) * (diameter + spacing);
+        let cy = centre_y;
+        let alpha = if lit { 1.0 } else { 0.5 };
+        painter.circle_filled(
+            pos2(cx, cy),
+            r,
+            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (255.0 * alpha) as u8),
+        );
+    }
+}
+
+/// The pause progress for the row at `index`: how far from its start to
+/// the next real line's start the position has come.
+fn pause_progress(rows: &[TimedRow], index: usize, position: u32) -> f32 {
+    let Some(next_start) = find_next_line_start(rows, index) else {
+        return 0.0;
+    };
+    let start = rows[index].start_ms();
+    let span = next_start.saturating_sub(start) as f32;
+    if span <= 0.0 {
+        return 0.0;
+    }
+    ((position.saturating_sub(start)) as f32 / span).clamp(0.0, 1.0)
+}
+
+// ---- timed rendering: centred stack and scrolling list ----------------------
+
+/// Renders the timed tabs (synced or karaoke) in whichever behaviour the
+/// centred-stack setting picks. The untimed tab never comes here.
+#[allow(clippy::too_many_arguments)]
+fn timed_rows(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    viewport: Rect,
+    salt: &'static str,
+    uri: &str,
+    rows: Vec<TimedRow>,
+    position: u32,
+    font_size: f32,
+    colours: &RowColours,
+    karaoke: bool,
+    playing: bool,
+) {
+    if rows.is_empty() {
+        return;
+    }
+    let active = active_line_index(&rows, position).unwrap_or(0);
+    let active = active.min(rows.len() - 1);
+    // Report the active line (handoff timing + follow dedupe).
+    if app.lyrics_line_shown != Some(Some(active)) {
+        app.actions.push(Action::LyricsLineShown(Some(active)));
+    }
+    let settings = &app.settings;
+    let alignment = match settings.lyrics_alignment {
+        LyricsAlignment::Left => Align::Min,
+        LyricsAlignment::Centre => Align::Center,
+        LyricsAlignment::Right => Align::Max,
+    };
+    let margin = content_margin(viewport.width());
+    let content = Rect::from_min_max(
+        pos2(viewport.left() + margin, viewport.top()),
+        pos2(viewport.right() - margin, viewport.bottom()),
+    );
+    let lead_ms = next_up_lead_ms(f64::from(settings.lyrics_nextup_time));
+    let is_next_up =
+        |index: usize| next_up_armed(&rows, active, position, lead_ms, karaoke) == Some(index);
+    let tempo_period = if app.settings.lyrics_tempo_override {
+        f64::from(crate::settings::clamp_lyrics_tempo_value(
+            app.settings.lyrics_tempo_value,
+        ))
+    } else if let Some((_, bpm)) = app
+        .lyrics_tempo_cache
+        .iter()
+        .rev()
+        .find(|(held_uri, _)| held_uri == uri)
+    {
+        tempo_period_seconds(*bpm)
+    } else {
+        0.25
+    };
+    if settings.lyrics_centred_stack {
+        centred_stack(
+            app,
+            ui,
+            palette,
+            content,
+            salt,
+            uri,
+            &rows,
+            active,
+            position,
+            font_size,
+            colours,
+            alignment,
+            karaoke,
+            &is_next_up,
+            tempo_period,
+        );
+    } else {
+        scrolling_list(
+            app,
+            ui,
+            palette,
+            content,
+            salt,
+            uri,
+            &rows,
+            active,
+            position,
+            font_size,
+            colours,
+            alignment,
+            karaoke,
+            &is_next_up,
+            playing,
+        );
+    }
+}
+
+/// The centred stack: only the window around the active line is laid out,
+/// rows positioned by accounted tops with the active centred, padding
+/// rows invisible, and the 25% next-up glide while armed.
+#[allow(clippy::too_many_arguments)]
+fn centred_stack(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    _palette: &theme::Palette,
+    content: Rect,
+    salt: &'static str,
+    uri: &str,
+    rows: &[TimedRow],
+    active: usize,
+    position: u32,
+    font_size: f32,
+    colours: &RowColours,
+    alignment: Align,
+    _karaoke: bool,
+    is_next_up: &dyn Fn(usize) -> bool,
+    tempo_period: f64,
+) {
+    let ctx = ui.ctx().clone();
+    let before = crate::settings::clamp_lyrics_lines(app.settings.lyrics_lines_before);
+    let after = crate::settings::clamp_lyrics_lines(app.settings.lyrics_lines_after);
+    let (start, end) = window_slice(rows, active, before, after);
+    let indices = adjusted_animation_indices(rows, active);
+    let anim_index = |index: usize| indices.get(index).copied().unwrap_or(0);
+    let is_padding = |index: usize| {
+        let distance = anim_index(index);
+        (distance < 0 && -distance > i32::try_from(before).unwrap_or(0))
+            || distance > i32::try_from(after).unwrap_or(0)
+    };
+    let grown_for = |index: usize| -> f32 {
+        let target = if index == active {
+            ACTIVE_GROWTH
+        } else if is_next_up(index) {
+            NEXT_UP_GROWTH
+        } else {
+            1.0
+        };
+        let duration = crate::motion::seconds(
+            &ctx,
+            row_transition_seconds(anim_index(index), tempo_period) as f32,
+        );
+        ctx.animate_value_with_time(
+            ui.make_persistent_id(("lyric-growth", salt, uri, index)),
+            target,
+            duration,
+        )
+    };
+    let lit_for = |index: usize, focused_look: bool| -> f32 {
+        ctx.animate_bool_with_time(
+            ui.make_persistent_id(("lyric-lit", salt, uri, index)),
+            focused_look,
+            crate::motion::seconds(&ctx, 0.3),
+        )
+    };
+    // First pass: heights (padding rows take one nominal line; hidden
+    // pauses take none; real rows account their sub-lines).
+    struct Prepared {
+        visual: RowVisual,
+        slot_height: f32,
+        focused: bool,
+        pause: bool,
+        main_color: Color32,
+    }
+    let painter = ui.painter().clone();
+    let mut prepared: Vec<Prepared> = Vec::new();
+    for index in start..end {
+        let row = &rows[index];
+        let focused = index == active;
+        let playing_row =
+            row.start_ms() <= position && row.end_ms().is_some_and(|end| position <= end);
+        let active_look = focused || playing_row;
+        if is_padding(index) {
+            prepared.push(Prepared {
+                visual: RowVisual::empty(),
+                slot_height: font_size + 4.0,
+                focused,
+                pause: row.pause(),
+                main_color: colours.quiet,
+            });
+            continue;
+        }
+        if row.pause() && !focused {
+            prepared.push(Prepared {
+                visual: RowVisual::empty(),
+                slot_height: 0.0,
+                focused,
+                pause: true,
+                main_color: colours.quiet,
+            });
+            continue;
+        }
+        let grown = grown_for(index);
+        let lit = lit_for(index, active_look);
+        let nextup_lit = ctx.animate_bool_with_time(
+            ui.make_persistent_id(("lyric-nextup", salt, uri, index)),
+            is_next_up(index),
+            crate::motion::seconds(&ctx, 0.3),
+        );
+        let main_color = if is_next_up(index) {
+            blend(colours.quiet, colours.next_up, nextup_lit)
+        } else {
+            blend(colours.quiet, colours.active, lit)
+        };
+        let visual = match row {
+            TimedRow::Text(line) => layout_text_row(
+                &painter,
+                line,
+                content.width(),
+                font_size,
+                grown,
+                main_color,
+                main_color.gamma_multiply(0.85),
+                main_color_resolved(main_color, colours),
+            ),
+            TimedRow::Kara(line, below) => layout_karaoke_row(
+                &painter,
+                line,
+                below.as_deref(),
+                content.width(),
+                font_size,
+                grown,
+                colours.quiet.gamma_multiply(0.5),
+            ),
+        };
+        let content_height = if row.pause() {
+            font_size
+        } else {
+            visual.content_height
+        };
+        prepared.push(Prepared {
+            visual,
+            slot_height: centred_slot_height(content_height, font_size),
+            focused,
+            pause: row.pause(),
+            main_color,
+        });
+    }
+    let heights: Vec<f32> = prepared.iter().map(|row| row.slot_height).collect();
+    let tops = crate::lyrics_view::accounted_row_tops(&heights);
+    let active_pos = active - start;
+    let gap = heights.get(active_pos).copied().unwrap_or(0.0);
+    let armed = end > active + 1 && (active + 1..end).any(|index| is_next_up(index));
+    let glide = next_up_glide(gap, armed, app.settings.lyrics_nextup_scroll);
+    let target_offset = centred_stack_offset(
+        content.height(),
+        tops.get(active_pos).copied().unwrap_or(0.0),
+        gap,
+        glide,
+    );
+    let offset_duration = crate::motion::seconds(
+        &ctx,
+        row_transition_seconds(anim_index(active), tempo_period) as f32,
+    );
+    let offset = ctx.animate_value_with_time(
+        ui.make_persistent_id(("lyrics-centred-offset", salt, uri)),
+        target_offset,
+        offset_duration,
+    );
+    // Timers.
+    let timer_on = app.settings.lyrics_nextline_timer;
+    let next_index = next_line_index(rows, active);
+    let next_row_is_pause =
+        !rows[active].pause() && rows.get(active + 1).is_some_and(|row| row.pause());
+    let pause_before = if timer_on && next_row_is_pause {
+        Some(pause_before_timer_text(
+            rows[active + 1].start_ms(),
+            position,
+        ))
+    } else {
+        None
+    };
+    let next_timer = if timer_on {
+        next_index.map(|index| timer_text(rows[index].start_ms(), position))
+    } else {
+        None
+    };
+    let lead_ms = next_up_lead_ms(f64::from(app.settings.lyrics_nextup_time));
+    let timer_fallback_armed = lead_ms == 0
+        && next_index.is_some_and(|index| rows[index].start_ms().saturating_sub(position) <= 500);
+    for (prepared_index, item) in prepared.iter().enumerate() {
+        let index = start + prepared_index;
+        if is_padding(index) || item.slot_height <= 0.0 {
+            continue;
+        }
+        let y = content.top() + offset + tops[prepared_index];
+        let row_rect = Rect::from_min_max(
+            pos2(content.left(), y),
+            pos2(
+                content.right(),
+                y + item.visual.content_height.max(item.slot_height),
+            ),
+        );
+        let row = &rows[index];
+        let seekable = seek_target(row_start(row));
+        let response = ui.interact(
+            row_rect,
+            ui.make_persistent_id(("lyric-row", salt, uri, index)),
+            Sense::click(),
+        );
+        if let Some(at) = seekable {
+            response
+                .clone()
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if response.clicked() {
+                app.actions.push(Action::Seek(at));
+            }
+        }
+        if item.pause {
+            let progress = pause_progress(rows, index, position);
+            let x = match alignment {
+                Align::Min => content.left(),
+                Align::Center => content.center().x - font_size * 1.2,
+                Align::Max => content.right() - font_size * 2.4,
+            };
+            paint_pause_dots(
+                &painter,
+                x,
+                y + item.slot_height / 2.0,
+                font_size,
+                progress,
+                colours.active,
+            );
+        } else {
+            let word_color = |word_index: usize| -> Color32 {
+                match row {
+                    TimedRow::Kara(line, _) => {
+                        let mut accumulated = line.at_ms;
+                        let mut colour = colours.quiet;
+                        for (word_at, word) in line.words.iter().enumerate() {
+                            let blend_factor = karaoke_word_blend(
+                                position,
+                                accumulated,
+                                word.duration_ms,
+                                item.focused,
+                                line.end_at_ms,
+                                line.at_ms,
+                            );
+                            if word_at == word_index {
+                                colour = blend(colours.quiet, colours.active, blend_factor);
+                            }
+                            accumulated = accumulated.saturating_add(word.duration_ms);
+                        }
+                        colour
+                    }
+                    TimedRow::Text(_) => colours.active,
+                }
+            };
+            let fallback = item.main_color;
+            paint_row(
+                &painter,
+                &item.visual,
+                content,
+                y,
+                alignment,
+                Some(&word_color),
+                fallback,
+            );
+        }
+        // The timers ride the row's right edge.
+        if timer_on && !row.pause() {
+            let main_y = y + item.visual.ruby_height + item.visual.main_height / 2.0;
+            if index == active {
+                let text = if let Some(lead) = &pause_before {
+                    let x = content.right() + 68.0 - timer_width(&painter, lead, font_size);
+                    paint_timer(&painter, lead, x, main_y, font_size, colours.quiet);
+                    None
+                } else {
+                    handoff_text(app, uri, active)
+                };
+                if let Some(alpha) = text {
+                    if alpha > 0.0 {
+                        let label = "0.0s";
+                        let x = content.right() + 58.0 - timer_width(&painter, label, font_size);
+                        paint_timer_alpha(
+                            &painter,
+                            label,
+                            x,
+                            main_y,
+                            font_size,
+                            colours.active,
+                            alpha,
+                        );
+                    }
+                }
+            } else if Some(index) == next_index {
+                if let Some(text) = &next_timer {
+                    let x = content.right() + 58.0 - timer_width(&painter, text, font_size);
+                    let color = if is_next_up(index) {
+                        colours.next_up
+                    } else if timer_fallback_armed {
+                        colours.next_up
+                    } else {
+                        colours.quiet
+                    };
+                    paint_timer(&painter, text, x, main_y, font_size, color);
+                }
+            }
+        }
+    }
+}
+
+fn row_start(row: &TimedRow) -> Option<u32> {
+    match row {
+        TimedRow::Text(line) => line.at_ms,
+        TimedRow::Kara(line, _) => Some(line.at_ms),
+    }
+}
+
+/// The below-row colour under a main colour: half-strength toward quiet.
+fn main_color_resolved(main: Color32, colours: &RowColours) -> Color32 {
+    blend(main, colours.quiet, 0.5).gamma_multiply(0.85)
+}
+
+fn timer_width(painter: &egui::Painter, text: &str, font_size: f32) -> f32 {
+    painter
+        .layout_no_wrap(
+            text.to_string(),
+            theme::regular(font_size * 0.72),
+            Color32::WHITE,
+        )
+        .size()
+        .x
+}
+
+fn paint_timer(
+    painter: &egui::Painter,
+    text: &str,
+    x: f32,
+    centre_y: f32,
+    font_size: f32,
+    color: Color32,
+) {
+    paint_timer_alpha(painter, text, x, centre_y, font_size, color, 0.55);
+}
+
+fn paint_timer_alpha(
+    painter: &egui::Painter,
+    text: &str,
+    x: f32,
+    centre_y: f32,
+    font_size: f32,
+    color: Color32,
+    alpha: f32,
+) {
+    let galley = painter.layout_no_wrap(
+        text.to_string(),
+        theme::regular(font_size * 0.72),
+        Color32::WHITE,
+    );
+    painter.galley_with_override_text_color(
+        pos2(x, centre_y - galley.size().y / 2.0),
+        galley,
+        color.gamma_multiply(alpha.clamp(0.0, 1.0)),
+    );
+}
+
+/// The handoff fade: `Some(alpha)` while the new active line's 0.0s is
+/// still fading in from its change, under reduced motion never.
+fn handoff_text(app: &App, uri: &str, active: usize) -> Option<f32> {
+    let (held_uri, held_index, since) = app.lyrics_handoff.as_ref()?;
+    if held_uri != uri || *held_index != active {
+        return None;
+    }
+    let elapsed = since.elapsed().as_millis() as f32;
+    if elapsed >= 500.0 {
+        return None;
+    }
+    Some(1.0 - elapsed / 500.0)
+}
+
+/// The scrolling list: every line in document flow, the active line
+/// scrolled to centre when it changes (and is in view, as the reference
+/// gates it), past lines keeping the active colour, next-up colour-only.
+#[allow(clippy::too_many_arguments)]
+fn scrolling_list(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    content: Rect,
+    salt: &'static str,
+    uri: &str,
+    rows: &[TimedRow],
+    active: usize,
+    position: u32,
+    font_size: f32,
+    colours: &RowColours,
+    alignment: Align,
+    karaoke: bool,
+    is_next_up: &dyn Fn(usize) -> bool,
+    playing: bool,
+) {
+    let _ = palette;
+    let animation = crate::motion::scroll(ui.ctx(), 0.45);
+    let was_unpositioned = app.lyrics_line_shown.is_none();
+    let padding = (content.height() / 2.0 - 99.0 - font_size).max(24.0);
+    let mut scroll_target: Option<Rect> = None;
+    // The scroll area fills the content rect exactly, so painted x
+    // positions and allocated rects share its coordinate space.
+    let mut child = ui.new_child(UiBuilder::new().max_rect(content));
     let scroll = crate::autoscroll::show(
-        ui,
-        (salt, &now.uri),
+        &mut child,
+        (salt, uri),
         egui::ScrollArea::vertical().auto_shrink([false, false]),
         egui::Vec2b::new(false, true),
         |ui| {
-            // Before the first line there is nothing to highlight, so the
-            // view sits at the top rather than wherever it was left.
-            if follow && lyrics.synced && active.is_none() {
-                let top = ui.cursor().min;
-                ui.scroll_to_rect_animation(
-                    egui::Rect::from_min_size(top, egui::vec2(1.0, 1.0)),
-                    Some(Align::Min),
-                    animation,
-                );
-            }
-            // Room for the first line to sit where a sung line sits.
-            let padding = if lyrics.synced {
-                (viewport.height() * anchor - size).max(12.0)
-            } else {
-                12.0
-            };
+            ui.set_width(content.width());
             ui.add_space(padding);
-            // Where the line being sung and the last line end, for the room
-            // the last line needs below it.
-            let mut sung_center = None;
-            let mut sung_height = 0.0;
-            let mut last_bottom = 0.0;
-            for (index, line) in lyrics.lines.iter().enumerate() {
-                let is_active = active == Some(index);
-                let lit = ui.ctx().animate_bool_with_time(
-                    egui::Id::unique("lyric-line").with((salt, &now.uri, index)),
-                    is_active,
-                    crate::motion::seconds(ui.ctx(), 0.3),
-                );
-                let color = if lyrics.synced {
-                    blend(quiet, app.palette.accent, lit)
-                } else {
-                    palette.text
-                };
-                let grown = if lyrics.synced {
-                    1.0 + (SUNG_LINE_GROWTH - 1.0) * lit
-                } else {
-                    1.0
-                };
-                // On its way between quiet and sung, a line is the nearer
-                // size's letters scaled, never a size of its own.
-                let (drawn, scale) = drawn_from(grown);
-                let wrap = ui.available_width() / SUNG_LINE_GROWTH * drawn;
-                let font = theme::bold(size * drawn);
-                // A timed line with no words is the band playing on.
-                let text = if line.text.is_empty() && lyrics.synced {
-                    "\u{266a}"
-                } else {
-                    line.text.as_str()
-                };
-                // Untimed words have nowhere to jump to, but a click on them
-                // is still on a line, so it must not reach the backdrop.
-                let sense = Sense::click();
-                let galley =
-                    crate::bidi::layout(ui.painter(), text, font, color, wrap, usize::MAX, None);
-                let galley = scaled(galley, scale);
-                let center = ui.cursor().top() + galley.size().y * 0.5;
-                let edge = ((center - viewport.top()).min(viewport.bottom() - center)
-                    / (size * 2.0))
-                    .clamp(0.0, 1.0);
-                let response = ui
-                    .scope(|ui| {
-                        ui.multiply_opacity(edge * edge * (3.0 - 2.0 * edge));
-                        ui.add(egui::Label::new(galley).sense(sense))
-                    })
-                    .inner;
-                lyric_line_cursor(&response, lyrics.synced, line.at_ms);
-                let rect = response.rect;
-                if is_active {
-                    sung_center = Some(rect.center().y);
-                    sung_height = rect.height();
+            let painter = ui.painter().clone();
+            for (index, row) in rows.iter().enumerate() {
+                let focused = index == active;
+                let playing_row =
+                    row.start_ms() <= position && row.end_ms().is_some_and(|end| position <= end);
+                let past = row.start_ms() < position && !row.pause();
+                if row.pause() && !focused {
+                    continue;
                 }
-                last_bottom = rect.bottom();
-                if lyrics.synced
-                    && response.clicked()
-                    && let Some(at_ms) = line.at_ms
-                {
-                    app.actions.push(Action::Seek(at_ms));
-                    app.actions.push(Action::FollowLyrics);
-                }
-                if is_active && follow {
-                    show_sung_line(ui, rect, anchor, Some(animation));
-                }
-                ui.add_space(spacing);
-            }
-            // Words without timing can only be followed by the clock: sit
-            // at the part of the text the song is probably at.
-            if following && !lyrics.synced && now.duration_ms > 0 {
-                let fraction =
-                    (f64::from(now.position_ms) / f64::from(now.duration_ms)).clamp(0.0, 1.0);
-                let content = ui.min_rect();
-                let y = content.top() + content.height() * fraction as f32;
-                ui.scroll_to_rect_animation(
-                    egui::Rect::from_min_max(
-                        egui::pos2(content.left(), y),
-                        egui::pos2(content.right(), y + 1.0),
+                let main_color = if focused || playing_row || past {
+                    colours.active
+                } else if is_next_up(index) {
+                    colours.next_up
+                } else {
+                    colours.quiet
+                };
+                let visual = match row {
+                    TimedRow::Text(line) => layout_text_row(
+                        &painter,
+                        line,
+                        content.width(),
+                        font_size,
+                        1.0,
+                        main_color,
+                        main_color.gamma_multiply(0.85),
+                        main_color_resolved(main_color, colours),
                     ),
-                    Some(Align::Center),
-                    animation,
-                );
+                    TimedRow::Kara(line, below) => layout_karaoke_row(
+                        &painter,
+                        line,
+                        below.as_deref(),
+                        content.width(),
+                        font_size,
+                        1.0,
+                        colours.quiet.gamma_multiply(0.5),
+                    ),
+                };
+                let gap = font_size * 0.35;
+                let slot_height = if row.pause() {
+                    font_size + gap
+                } else {
+                    visual.content_height + gap
+                };
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(content.width(), slot_height), Sense::click());
+                let hovered = response.hovered();
+                if row.pause() {
+                    let progress = pause_progress(rows, index, position);
+                    let x = match alignment {
+                        Align::Min => content.left(),
+                        Align::Center => content.center().x - font_size * 1.2,
+                        Align::Max => content.right() - font_size * 2.4,
+                    };
+                    paint_pause_dots(
+                        &painter,
+                        x,
+                        rect.center().y,
+                        font_size,
+                        progress,
+                        colours.active,
+                    );
+                } else {
+                    let effective = if hovered { colours.active } else { main_color };
+                    let visual = if hovered {
+                        match row {
+                            TimedRow::Text(line) => layout_text_row(
+                                &painter,
+                                line,
+                                content.width(),
+                                font_size,
+                                1.0,
+                                effective,
+                                effective.gamma_multiply(0.85),
+                                main_color_resolved(effective, colours),
+                            ),
+                            TimedRow::Kara(_, _) => visual,
+                        }
+                    } else {
+                        visual
+                    };
+                    let word_color = |word_index: usize| -> Color32 {
+                        match row {
+                            TimedRow::Kara(line, _) => {
+                                let mut accumulated = line.at_ms;
+                                let mut colour = colours.quiet;
+                                for (word_at, word) in line.words.iter().enumerate() {
+                                    let blend_factor = karaoke_word_blend(
+                                        position,
+                                        accumulated,
+                                        word.duration_ms,
+                                        focused,
+                                        line.end_at_ms,
+                                        line.at_ms,
+                                    );
+                                    if word_at == word_index {
+                                        colour = blend(colours.quiet, colours.active, blend_factor);
+                                    }
+                                    accumulated = accumulated.saturating_add(word.duration_ms);
+                                }
+                                colour
+                            }
+                            TimedRow::Text(_) => effective,
+                        }
+                    };
+                    paint_row(
+                        &painter,
+                        &visual,
+                        content,
+                        rect.top(),
+                        alignment,
+                        Some(&word_color),
+                        effective,
+                    );
+                }
+                if focused {
+                    scroll_target = Some(rect);
+                    let in_view = ui.clip_rect().contains(rect.center());
+                    if was_unpositioned || in_view {
+                        let target = Rect::from_center_size(rect.center(), vec2(1.0, 1.0));
+                        ui.scroll_to_rect_animation(target, Some(Align::Center), animation);
+                    }
+                }
+                if response.clicked()
+                    && let Some(at) = seek_target(row_start(row))
+                {
+                    app.actions.push(Action::Seek(at));
+                }
+                if seek_target(row_start(row)).is_some() {
+                    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                }
             }
-            // Room for the last line to rise to where a sung line sits, only
-            // as far as the line being sung still has to rise.
-            ui.add_space(end_room(
-                viewport.height(),
-                lyrics.synced,
-                sung_height,
-                anchor,
-                content_below_sung_line(sung_center, last_bottom, spacing),
-            ));
+            ui.add_space(padding);
         },
     );
-    crate::autoscroll::lyrics(ui, scroll.id);
-    // Scrolling by hand means the reader wants to look elsewhere; the
-    // Follow button in the header picks the song back up.
-    if manual_scroll && app.lyrics_following {
-        app.actions.push(Action::PauseLyricsFollow);
+    crate::autoscroll::lyrics(&child, scroll.id);
+    let _ = scroll_target;
+    let _ = playing;
+    let _ = karaoke;
+}
+
+/// The untimed tab: plain scrolling flow, every line in the active
+/// colour, hover underlines, no seek and no following.
+fn unsynced_rows(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    viewport: Rect,
+    rows: &[ComposedLine],
+    font_size: f32,
+    colours: &RowColours,
+) {
+    let margin = content_margin(viewport.width());
+    let content = Rect::from_min_max(
+        pos2(viewport.left() + margin, viewport.top()),
+        pos2(viewport.right() - margin, viewport.bottom()),
+    );
+    let alignment = match app.settings.lyrics_alignment {
+        LyricsAlignment::Left => Align::Min,
+        LyricsAlignment::Centre => Align::Center,
+        LyricsAlignment::Right => Align::Max,
+    };
+    let padding = (content.height() / 2.0 - 99.0 - font_size).max(24.0);
+    let mut child = ui.new_child(UiBuilder::new().max_rect(content));
+    let scroll = crate::autoscroll::show(
+        &mut child,
+        "unsynced-lyrics",
+        egui::ScrollArea::vertical().auto_shrink([false, false]),
+        egui::Vec2b::new(false, true),
+        |ui| {
+            ui.set_width(content.width());
+            ui.add_space(padding.min(80.0));
+            let painter = ui.painter().clone();
+            for line in rows {
+                let visual = layout_text_row(
+                    &painter,
+                    line,
+                    content.width(),
+                    font_size,
+                    1.0,
+                    palette.text,
+                    palette.text.gamma_multiply(0.85),
+                    palette.text.gamma_multiply(0.5),
+                );
+                let gap = font_size * 0.35;
+                let slot_height = visual.content_height + gap;
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(content.width(), slot_height), Sense::hover());
+                paint_row(
+                    &painter,
+                    &visual,
+                    content,
+                    rect.top(),
+                    alignment,
+                    None,
+                    palette.text,
+                );
+                if response.hovered() {
+                    let y = rect.top() + visual.ruby_height + visual.main_height + 2.0;
+                    let x0 = aligned_x(content, visual.main_width, alignment);
+                    painter.rect_filled(
+                        Rect::from_min_max(
+                            pos2(x0, y),
+                            pos2(x0 + visual.main_width + gap, y + 1.5),
+                        ),
+                        0.0,
+                        colours.active,
+                    );
+                }
+            }
+            ui.add_space(60.0);
+        },
+    );
+    crate::autoscroll::lyrics(&child, scroll.id);
+}
+
+// ---- fetch overlay ----------------------------------------------------------
+
+/// Draws the fetch-overlay blocks over the body's top-left: header lines,
+/// provider rows with their slot letters, and the finished footer, with
+/// the reference's reveal curves running the spawns and removals.
+fn overlay_blocks(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewport: Rect) {
+    if app.lyrics_overlay.blocks.is_empty() {
+        return;
     }
-    if now.playing
-        && lyrics.synced
-        && let Some(next) = lyrics
-            .lines
-            .iter()
-            .filter_map(|line| line.at_ms)
-            .find(|at| *at > now.position_ms)
-    {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(u64::from(
-                next - now.position_ms,
-            )));
+    let now_ms = app.lyrics_now_ms();
+    let painter = ui.painter().clone();
+    let font = egui::FontId::monospace(14.0);
+    let line_height = 18.0;
+    let mut y = viewport.top() + 12.0;
+    let x = viewport.left() + 20.0;
+    for block in &app.lyrics_overlay.blocks {
+        let anim_ms = block.animation_ms();
+        let fetching = block.phase == crate::lyrics_view::OverlayPhase::Fetching;
+        let header_removed = block.header_removed;
+        let mut block_height = 0.0f32;
+        // Header.
+        if header_removed < 2 {
+            let line1 = overlay_header_line1(block, fetching);
+            let rect = painter.text(
+                pos2(x, y + block_height),
+                egui::Align2::LEFT_TOP,
+                line1,
+                font.clone(),
+                header_color(block, palette),
+            );
+            block_height += (rect.bottom() - y - block_height).max(line_height);
+            let _ = rect;
+            block_height += 2.0;
+            if block.phase != crate::lyrics_view::OverlayPhase::Fetching
+                && block.kind != crate::lyrics_view::OverlaySessionKind::CacheHit
+                && header_removed < 1
+            {
+                let footer = format!(
+                    "> {} [{}/{}]",
+                    gettext(app.locale, "Finished!"),
+                    block.found_count,
+                    block.queue_size
+                );
+                painter.text(
+                    pos2(x, y + block_height),
+                    egui::Align2::LEFT_TOP,
+                    footer,
+                    font.clone(),
+                    header_color(block, palette),
+                );
+                block_height += line_height + 2.0;
+            }
+        }
+        // Rows.
+        for row in &block.rows {
+            let spawn = reveal_progress(now_ms.saturating_sub(row.born_ms), anim_ms, false);
+            if spawn <= 0.0 {
+                continue;
+            }
+            let removal = match row.removing_since_ms {
+                Some(since) => reveal_progress(now_ms.saturating_sub(since), anim_ms, true),
+                None => 0.0,
+            };
+            if removal >= 1.0 {
+                continue;
+            }
+            let shown_height = line_height * spawn * (1.0 - removal);
+            if shown_height <= 0.0 {
+                continue;
+            }
+            let row_y = y + block_height - removal * line_height;
+            let text = overlay_row_text(block, row, now_ms, app.locale);
+            let color = match row.status {
+                crate::lyrics_view::OverlayRowStatus::Found => palette.text,
+                crate::lyrics_view::OverlayRowStatus::Miss => palette.secondary,
+                crate::lyrics_view::OverlayRowStatus::Searching => palette.secondary,
+            };
+            let rect = painter.text(
+                pos2(x, row_y),
+                egui::Align2::LEFT_TOP,
+                text,
+                font.clone(),
+                color.gamma_multiply(spawn * (1.0 - removal)),
+            );
+            if block.displayed_id.as_deref() == Some(row.id.as_str()) {
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        pos2(rect.left(), rect.bottom() - 1.0),
+                        pos2(rect.right(), rect.bottom()),
+                    ),
+                    0.0,
+                    header_color(block, palette),
+                );
+            }
+            block_height += shown_height;
+        }
+        // Gone: the block's margin collapses over the deletion curve.
+        let collapse = match block.gone_at_ms {
+            Some(gone_at) => reveal_progress(now_ms.saturating_sub(gone_at), anim_ms, true),
+            None => block.header_removed as f32 * 0.5,
+        };
+        let total = block_height * (1.0 - collapse) + 21.0 * (1.0 - collapse);
+        y += total.max(0.0);
+        if y > viewport.bottom() {
+            break;
+        }
     }
+}
+
+fn header_color(block: &crate::lyrics_view::OverlayBlock, palette: &theme::Palette) -> Color32 {
+    if block.cancelled {
+        Color32::from_rgb(0xee, 0x55, 0x55)
+    } else {
+        palette.text
+    }
+}
+
+fn overlay_header_line1(block: &crate::lyrics_view::OverlayBlock, fetching: bool) -> String {
+    let reason = block.reason_history.join(" -> ");
+    match block.kind {
+        crate::lyrics_view::OverlaySessionKind::CacheHit => {
+            format!("> Fetching providers... done! [cached] ({reason})")
+        }
+        _ if fetching => {
+            format!(
+                "> Fetching providers... [{}/{}] ({reason})",
+                block.rows.len(),
+                block.queue_size
+            )
+        }
+        _ => format!("> Fetching providers... done! ({reason})"),
+    }
+}
+
+fn overlay_row_text(
+    block: &crate::lyrics_view::OverlayBlock,
+    row: &crate::lyrics_view::OverlayRow,
+    now_ms: u64,
+    locale: crate::i18n::Locale,
+) -> String {
+    use crate::lyrics_view::OverlayRowStatus;
+    let icon = match row.status {
+        OverlayRowStatus::Found => "\u{2713}",
+        OverlayRowStatus::Miss => "\u{2717}",
+        OverlayRowStatus::Searching => "\u{231b}",
+    };
+    let mut text = format!("{icon} {}", row.id);
+    match row.status {
+        OverlayRowStatus::Found => {
+            if !row.slots.is_empty() {
+                let letters: Vec<&str> = row
+                    .slots
+                    .iter()
+                    .map(|mode| match mode {
+                        LyricsMode::Karaoke => "K",
+                        LyricsMode::Synced => "S",
+                        LyricsMode::Unsynced => "U",
+                    })
+                    .collect();
+                text.push_str(&format!(" [{}]", letters.join(" ")));
+            }
+        }
+        OverlayRowStatus::Searching => {
+            let stage = if row.stage_name.is_empty() {
+                gettext(locale, "Searching").into_owned()
+            } else {
+                row.stage_name.clone()
+            };
+            let dots = ".".repeat(((now_ms / 500) % 3 + 1) as usize);
+            text.push_str(&format!(" {stage}{dots}"));
+            if row.stage_total > 1 {
+                text.push_str(&format!(" [{}/{}]", row.stage_n, row.stage_total));
+            }
+        }
+        OverlayRowStatus::Miss => {}
+    }
+    let _ = block;
+    text
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{fullscreen_content_width, preferred_backdrop_art, step};
-
-    /// A stepper moves one step each way, and not at all when neither of its
-    /// buttons was pressed.
-    #[test]
-    fn a_stepper_moves_only_the_button_it_got() {
-        assert_eq!(step(false, false, 5.0), 0.0);
-        assert_eq!(step(true, false, 5.0), -5.0);
-        assert_eq!(step(false, true, 5.0), 5.0);
-        assert_eq!(step(true, true, 0.1), 0.0);
-    }
-
-    /// A line jumps to its moment only when the lyrics are synced and the
-    /// line is timed, so only that line points a hand.
-    #[test]
-    fn only_timed_lyric_lines_point_their_hand() {
-        let ctx = egui::Context::default();
-        let draw = |ctx: &egui::Context, pointer: Option<egui::Pos2>| {
-            let mut rects = (egui::Rect::NOTHING, egui::Rect::NOTHING);
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(300.0, 120.0),
-                )),
-                events: pointer
-                    .map(|at| vec![egui::Event::PointerMoved(at)])
-                    .unwrap_or_default(),
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| {
-                let timed = ui.add(egui::Label::new("Timed line").sense(egui::Sense::click()));
-                super::lyric_line_cursor(&timed, true, Some(1_000));
-                rects.0 = timed.rect;
-                let untimed = ui.add(egui::Label::new("Untimed line").sense(egui::Sense::click()));
-                super::lyric_line_cursor(&untimed, true, None);
-                rects.1 = untimed.rect;
-            });
-            output.textures_delta.clear();
-            (rects, output.platform_output.cursor_icon)
-        };
-        draw(&ctx, None);
-        let ((timed, untimed), _) = draw(&ctx, None);
-        let (_, over_timed) = draw(&ctx, Some(timed.center()));
-        assert_eq!(over_timed, egui::CursorIcon::PointingHand);
-        let (_, over_untimed) = draw(&ctx, Some(untimed.center()));
-        assert_ne!(over_untimed, egui::CursorIcon::PointingHand);
-    }
-
-    /// The room past the last line is only what the centre of the line being
-    /// sung still needs to reach its place: none when the lines below already
-    /// fill the view, and more as they run out.
-    #[test]
-    fn room_after_the_sung_line_is_only_what_it_still_needs() {
-        let h = 1000.0;
-        let anchor = 0.2;
-        assert_eq!(super::room_after_sung_line(h, 100.0, anchor, None), 0.0);
-        assert_eq!(
-            super::room_after_sung_line(h, 100.0, anchor, Some(5000.0)),
-            0.0
-        );
-        // From a centre 400 to a last bottom 900, plus the 27 gap, the
-        // room left under a 100-tall row is 273.
-        let below = super::content_below_sung_line(Some(400.0), 900.0, 27.0);
-        assert_eq!(below, Some(527.0));
-        assert_eq!(super::room_after_sung_line(h, 100.0, anchor, below), 273.0);
-    }
-
-    /// A row too tall for the follow position to let it rise is clamped to
-    /// the top, so its room is measured from there rather than 20% down.
-    #[test]
-    fn a_tall_sung_row_does_not_need_room_above_its_clamped_follow() {
-        let h = 1000.0;
-        let anchor = 0.2;
-        // A 600-tall final row: above clamps to zero, so only the 300 below
-        // its centre and the 27 gap need room.
-        let below = super::content_below_sung_line(Some(300.0), 600.0, 27.0);
-        assert_eq!(super::above_sung_line(h, 600.0, anchor), 0.0);
-        assert_eq!(below, Some(327.0));
-        assert_eq!(super::room_after_sung_line(h, 600.0, anchor, below), 373.0);
-        // A short row still rises to the anchor.
-        assert_eq!(super::above_sung_line(h, 100.0, anchor), 150.0);
-    }
-
-    /// The sung line's centre lands where the saved percentage says, at the
-    /// top of the range, the long-standing default and the bottom.
-    #[test]
-    fn the_anchor_puts_the_sung_line_at_its_percentage() {
-        let h = 1000.0;
-        let line = 100.0;
-        for percent in [10.0, 20.0, 90.0] {
-            let anchor = crate::settings::lyrics_anchor_fraction(percent);
-            let above = super::above_sung_line(h, line, anchor);
-            let centre = above + line / 2.0;
-            assert!(
-                (centre - h * percent / 100.0).abs() < 1e-4,
-                "{percent}% put the line at {centre}"
-            );
-            assert!(above >= 0.0);
-        }
-        // The room after the last line follows the same percentage: the
-        // lower the anchor, the less room the words below still need.
-        let below = Some(600.0);
-        let high = super::room_after_sung_line(h, line, 0.1, below);
-        let middle = super::room_after_sung_line(h, line, 0.2, below);
-        let low = super::room_after_sung_line(h, line, 0.9, below);
-        assert_eq!(high, 300.0);
-        assert_eq!(middle, 200.0);
-        assert_eq!(low, 0.0);
-        assert!(high >= middle && middle >= low);
-    }
-
-    /// Words without timing have no sung line to raise, so both views keep a
-    /// small floor at the end instead of the rest of the view.
-    #[test]
-    fn untimed_lyrics_leave_only_the_small_end_floor() {
-        let h = 1000.0;
-        let anchor = crate::settings::lyrics_anchor_fraction(20.0);
-        assert_eq!(super::end_room(h, false, 0.0, anchor, None), 60.0);
-        assert_eq!(super::end_room(h, false, 0.0, anchor, Some(900.0)), 60.0);
-        assert_ne!(
-            super::end_room(h, false, 0.0, anchor, None),
-            h * (1.0 - anchor)
-        );
-        // The timed path still returns what the sung line needs.
-        assert_eq!(super::end_room(h, true, 100.0, anchor, Some(527.0)), 273.0);
-    }
+    use super::{
+        ACTIVE_GROWTH, centred_slot_height, content_margin, drawn_from, karaoke_word_blend,
+        preferred_backdrop_art, seek_target,
+    };
+    use crate::lyrics_view::accounted_row_tops;
 
     /// A line growing into the sung line is laid out at one of two sizes all
     /// the way, and scaled to the rest, so the font atlas is asked for two
     /// sizes however long the songs go on.
     #[test]
-    fn a_growing_line_is_drawn_from_the_quiet_or_the_sung_letters() {
-        let sung = super::SUNG_LINE_GROWTH;
+    fn a_growing_line_is_drawn_from_the_quiet_or_the_active_letters() {
+        let sung = ACTIVE_GROWTH;
         for step in 0..=300 {
             let grown = 1.0 + (sung - 1.0) * step as f32 / 300.0;
-            let (drawn, scale) = super::drawn_from(grown);
+            let (drawn, scale) = drawn_from(grown);
             assert!(drawn == 1.0 || drawn == sung, "step {step}");
             assert!((drawn * scale - grown).abs() < 1e-6, "step {step}");
         }
-        // At rest a line is its letters as they were drawn.
-        assert_eq!(super::drawn_from(1.0), (1.0, 1.0));
-        assert_eq!(super::drawn_from(sung), (sung, 1.0));
+        assert_eq!(drawn_from(1.0), (1.0, 1.0));
+        assert_eq!(drawn_from(sung), (sung, 1.0));
     }
 
     /// A lyric line laid out at `size` points.
@@ -1196,7 +3439,6 @@ mod tests {
     fn a_scaled_line_adds_no_letters_to_the_font_atlas() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        // Fonts set on a context take effect from its next pass.
         ctx.run_ui(egui::RawInput::default(), |_| {})
             .textures_delta
             .clear();
@@ -1214,9 +3456,6 @@ mod tests {
         });
         assert!(before == after, "a scaled line added letters");
         let resized = atlas_after(&ctx, |ui| {
-            // 32 asks for 24 points drawn; 30 asks for 22, so this is a
-            // drawn size of its own, unlike a request the rounding folds
-            // onto the same even size.
             let _galley = line(ui, 32.0);
         });
         assert!(after != resized, "a size of its own adds its letters");
@@ -1242,12 +3481,11 @@ mod tests {
     /// A scaled line's glyphs say where its letters now are. An emoji's
     /// picture is painted from its glyph, so on a growing line it would
     /// otherwise stay where the emoji was laid out, off its place by more
-    /// the further along the line it is.
+    /// the further along the line is.
     #[test]
     fn a_scaled_line_keeps_each_glyph_under_its_letter() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        // Fonts set on a context take effect from its next pass.
         ctx.run_ui(egui::RawInput::default(), |_| {})
             .textures_delta
             .clear();
@@ -1261,6 +3499,64 @@ mod tests {
             }
         });
         output.textures_delta.clear();
+    }
+
+    /// Centred-stack rows grow with their sub-lines: accounted tops never
+    /// overlap, however tall a row's content gets.
+    #[test]
+    fn centred_rows_account_for_sub_lines_without_overlapping() {
+        let font = 32.0;
+        let heights: Vec<f32> = [36.0, 80.0, 36.0, 120.0]
+            .iter()
+            .map(|content| centred_slot_height(*content, font))
+            .collect();
+        let tops = accounted_row_tops(&heights);
+        for (index, top) in tops.iter().enumerate().skip(1) {
+            assert!(
+                *top >= tops[index - 1] + heights[index - 1] - 1e-4,
+                "row {index} overlaps the row above"
+            );
+        }
+        // A nominal line is at least font + 4.
+        assert_eq!(centred_slot_height(10.0, font), font + 4.0);
+    }
+
+    /// Side margins follow the reference breakpoints and never eat the
+    /// whole width.
+    #[test]
+    fn content_margins_follow_the_reference_breakpoints() {
+        assert_eq!(content_margin(900.0), 100.0);
+        assert_eq!(content_margin(1100.0), 150.0);
+        assert_eq!(content_margin(1400.0), 200.0);
+        assert!(content_margin(120.0) < 60.0);
+    }
+
+    /// Karaoke words wipe by their own progress; past lines go quiet
+    /// unless still focused past their end.
+    #[test]
+    fn karaoke_words_blend_by_their_own_progress() {
+        // Before the word: quiet. Mid-word: halfway. After: lit.
+        assert_eq!(karaoke_word_blend(500, 1000, 1000, true, None, 0), 0.0);
+        assert_eq!(karaoke_word_blend(1500, 1000, 1000, true, None, 0), 0.5);
+        assert_eq!(karaoke_word_blend(2000, 1000, 1000, true, None, 0), 1.0);
+        // Past its end and not focused: quiet even mid-word-progress.
+        assert_eq!(
+            karaoke_word_blend(4500, 1000, 1000, false, Some(4000), 0),
+            0.0
+        );
+        // Past its end but still focused: stays lit.
+        assert_eq!(
+            karaoke_word_blend(4500, 1000, 1000, true, Some(4000), 0),
+            1.0
+        );
+    }
+
+    /// Only a timed line with somewhere to go seeks.
+    #[test]
+    fn only_positive_starts_seek() {
+        assert_eq!(seek_target(Some(5000)), Some(5000));
+        assert_eq!(seek_target(Some(0)), None);
+        assert_eq!(seek_target(None), None);
     }
 
     /// The backdrop is one layer as dark as the three it was: the art at 180
@@ -1309,12 +3605,12 @@ mod tests {
     #[test]
     fn fullscreen_content_width_never_inverts_a_narrow_viewport() {
         for viewport_width in [0.0, 24.0, 47.0, 48.0, 64.0, 760.0, 2_000.0] {
-            let width = fullscreen_content_width(viewport_width);
+            let width = super::fullscreen_content_width(viewport_width);
             assert!(width >= 0.0);
             assert!(width <= (viewport_width - 48.0).max(0.0));
         }
-        assert_eq!(fullscreen_content_width(47.0), 0.0);
-        assert_eq!(fullscreen_content_width(2_000.0), 960.0);
+        assert_eq!(super::fullscreen_content_width(47.0), 0.0);
+        assert_eq!(super::fullscreen_content_width(2_000.0), 960.0);
     }
 
     /// A white picture ends up as dark as the dimmed art, and full white

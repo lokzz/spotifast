@@ -1483,7 +1483,7 @@ mod tests {
             Some("ko")
         );
         let ja = [
-            "\u{685c}\u{306e}\u{82b1}\u{304c}\u{7855}\u{304f}",
+            "\u{685c}\u{306e}\u{82b1}\u{304c}\u{54b2}\u{304f}",
             "\u{6c34}\u{9762}\u{3092}\u{67d3}\u{3081}\u{308b}",
         ];
         assert_eq!(detect_language(&ja, 40, 40), Some("ja"));

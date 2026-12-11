@@ -84,7 +84,10 @@ pub fn is_pause_text(text: &str) -> bool {
 /// One of the three lyric data slots a fetched result can fill. The tabs in
 /// the lyrics view select between these; which one is shown is derived from
 /// an explicit choice, a persisted lock, then this order.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum LyricsMode {
     Karaoke,
     #[default]

@@ -1393,11 +1393,84 @@ pub enum Action {
     SetQueueRowScale(f32),
     /// The now-playing row's size multiplier.
     SetQueuePlayingScale(f32),
-    /// How large the lyrics page draws its lines, 1.0 at the ordinary size.
+    /// The lyrics font size in points.
+    SetLyricsFontSize(f32),
+    /// Real lines kept before the active line in the centred stack.
+    SetLyricsLinesBefore(u32),
+    /// Real lines kept after the active line in the centred stack.
+    SetLyricsLinesAfter(u32),
+    /// Which edge the lyric text hugs.
+    SetLyricsAlignment(crate::settings::LyricsAlignment),
+    /// How long before the next line the next-up cue arms, in seconds.
+    SetLyricsNextupTime(f32),
+    /// The next-up glide toward the incoming line.
+    SetLyricsNextupScroll(bool),
+    /// The countdown to the incoming line.
+    SetLyricsNextlineTimer(bool),
+    /// The global lyric delay in milliseconds.
+    SetLyricsGlobalDelayMs(i32),
+    /// Centred stack versus scrolling list for the timed tabs.
+    SetLyricsCentredStack(bool),
+    /// Show this data tab for the current track (explicit mode).
+    SetLyricsMode(crate::lyrics::LyricsMode),
+    /// Pin (or unpin) this tab as the persisted mode lock.
+    LockLyricsMode(crate::lyrics::LyricsMode),
+    /// Display the stored result from this provider id.
+    SelectLyricsResult(String),
+    /// Sweep on from the next untried provider for the shown slot.
+    FindMoreLyrics,
+    /// Sweep every remaining untried provider for the shown slot.
+    FindAllLyrics,
+    /// The translation source key (`none`, `neteaseTranslation`,
+    /// `musixmatchTranslation:<language>`).
+    SetLyricsTranslationSource(String),
+    /// Whether a translation replaces or sits below the main line.
+    SetLyricsTranslationDisplay(crate::settings::LyricsTranslationDisplay),
+    /// Force the detected language, or `off` to detect.
+    SetLyricsDetectLanguageOverride(String),
+    /// The Japanese display mode (furigana/romaji/hiragana/katakana).
+    SetLyricsJapaneseMode(String),
+    /// The Korean display mode (romaja).
+    SetLyricsKoreanMode(String),
+    /// The Chinese display mode (cn/hk/tw/pinyin).
+    SetLyricsChineseMode(String),
+    /// The convert toggle itself.
+    SetLyricsConvert(bool),
+    /// The Japanese-detect threshold percent.
+    SetLyricsJaThreshold(u32),
+    /// The simplified-Chinese-detect threshold percent.
+    SetLyricsHansThreshold(u32),
+    /// The current track's own delay in milliseconds.
+    SetLyricsTrackDelayMs(i32),
+    /// Pin the animation tempo instead of measuring the track.
+    SetLyricsTempoOverride(bool),
+    /// The pinned tempo period in seconds.
+    SetLyricsTempoValue(f32),
+    /// Whether lyrics come from the Provider Server first.
+    SetLyricsServerEnabled(bool),
+    /// The Provider Server base URL.
+    SetLyricsServerUrl(String),
+    /// Send lyric-server requests through the proxy template.
+    SetLyricsServerProxy(bool),
+    /// The proxy URL template.
+    SetLyricsServerProxyTemplate(String),
+    /// The FlareSolverr URL handed to the server as transport.
+    SetLyricsServerFlaresolverrUrl(String),
+    /// Enable or disable one roster provider in the sweep queue.
+    SetLyricsServerProviderEnabled(String, bool),
+    /// One provider config value, by provider id and key.
+    SetLyricsServerProviderValue(String, String, String),
+    /// Show the lyrics debug button.
+    SetLyricsDebugButton(bool),
+    /// Freeze the overlay removal sequence.
+    SetLyricsOverlayNoRemove(bool),
+    /// Deprecated with the old lyrics view: kept so older callers (and the
+    /// demo surfaces) still compile; writes the deprecated fields and
+    /// nothing reads them.
     SetLyricsTextScale(f32),
-    /// The blank space between lyric lines, in points.
+    /// Deprecated; see [`Action::SetLyricsTextScale`].
     SetLyricsLineSpacing(f32),
-    /// Where the sung line sits, as a percentage of the visible lyrics.
+    /// Deprecated; see [`Action::SetLyricsTextScale`].
     SetLyricsAnchor(f32),
     LoadMoreArtistAlbums(String),
     SetDiscographyFilter {

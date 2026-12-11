@@ -230,6 +230,18 @@ urlencoding = "2"
 jiff = "0.2"
 mdns-sd = "0.21"
 unicode-bidi = "0.3"
+# The lyrics convert subsystem (src/lyrics_convert.rs), native Rust only:
+# lindera's embedded IPADIC dictionary gives Japanese readings for furigana
+# and the kana modes (kuromoji's job in the reference, which loads JS);
+# wana_kana converts kana to romaji/hiragana/katakana; ferrous-opencc is a
+# pure-Rust OpenCC for cn/hk/tw; pinyin gives tone-marked readings; and
+# text-transliterate's Korean rules romanize Hangul (Revised Romanization)
+# for romaja. Each is the native route for its piece; nothing here is JS.
+lindera = { version = "7", default-features = false, features = ["embed-ipadic", "analysis"] }
+wana_kana = "5"
+ferrous-opencc = "0.4"
+pinyin = "0.11"
+text-transliterate = { version = "8", default-features = false, features = ["ko"] }
 hmac = "0.12"
 pbkdf2 = "0.12"
 aes = "0.8"
