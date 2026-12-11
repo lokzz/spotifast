@@ -692,12 +692,20 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lyrics_server_proxy: bool,
     /// The proxy URL template (`{url}` is replaced by the target), when
-    /// `lyrics_server_proxy` is on.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// `lyrics_server_proxy` is on. Missing in a file means the
+    /// reference default; an explicitly empty value stays empty and is
+    /// omitted on save (the server then keeps its own default).
+    #[serde(
+        default = "default_lyrics_proxy_template",
+        skip_serializing_if = "String::is_empty"
+    )]
     pub lyrics_server_proxy_template: String,
     /// The FlareSolverr URL handed to the server as transport; empty
     /// keeps the server's own default.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(
+        default = "default_lyrics_flaresolverr_url",
+        skip_serializing_if = "String::is_empty"
+    )]
     pub lyrics_server_flaresolverr_url: String,
     /// The ordered provider queue preferred on this machine, merged with
     /// the server's roster at fetch time. Empty means the roster order.
@@ -945,8 +953,8 @@ impl Default for Settings {
             lyrics_server_enabled: true,
             lyrics_server_url: default_lyrics_server_url(),
             lyrics_server_proxy: false,
-            lyrics_server_proxy_template: String::new(),
-            lyrics_server_flaresolverr_url: String::new(),
+            lyrics_server_proxy_template: DEFAULT_LYRICS_PROXY_TEMPLATE.to_string(),
+            lyrics_server_flaresolverr_url: DEFAULT_LYRICS_FLARESOLVERR_URL.to_string(),
             lyrics_server_providers: Vec::new(),
             lyrics_server_disabled_providers: Vec::new(),
             lyrics_server_values: std::collections::BTreeMap::new(),
@@ -1028,8 +1036,23 @@ fn default_true() -> bool {
 /// loopback.
 pub const DEFAULT_LYRICS_SERVER_URL: &str = "http://127.0.0.1:7787";
 
+/// The reference's default CORS proxy template and FlareSolverr URL
+/// (final_v4 Settings.js DEFAULT_CORS_PROXY / DEFAULT_FLARESOLVERR):
+/// fresh settings start there, and the modal's Reset buttons restore
+/// exactly these.
+pub const DEFAULT_LYRICS_PROXY_TEMPLATE: &str = "https://lokzz.uk.to:43213/{url}";
+pub const DEFAULT_LYRICS_FLARESOLVERR_URL: &str = "http://lokzz.uk.to:8191/v1";
+
 fn default_lyrics_server_url() -> String {
     DEFAULT_LYRICS_SERVER_URL.to_string()
+}
+
+fn default_lyrics_proxy_template() -> String {
+    DEFAULT_LYRICS_PROXY_TEMPLATE.to_string()
+}
+
+fn default_lyrics_flaresolverr_url() -> String {
+    DEFAULT_LYRICS_FLARESOLVERR_URL.to_string()
 }
 
 fn is_default_lyrics_server_url(url: &str) -> bool {
@@ -2419,8 +2442,22 @@ mod tests {
 
     #[test]
     fn an_empty_proxy_is_omitted_from_the_file() {
-        let json = serde_json::to_string(&Settings::default()).unwrap();
+        // Explicitly emptied proxy fields stay out of the file; the
+        // defaults themselves are the reference proxy values.
+        let mut settings = Settings::default();
+        settings.lyrics_server_proxy_template = String::new();
+        settings.lyrics_server_flaresolverr_url = String::new();
+        let json = serde_json::to_string(&settings).unwrap();
         assert!(!json.contains("proxy"));
+        let defaults = Settings::default();
+        assert_eq!(
+            defaults.lyrics_server_proxy_template,
+            super::DEFAULT_LYRICS_PROXY_TEMPLATE
+        );
+        assert_eq!(
+            defaults.lyrics_server_flaresolverr_url,
+            super::DEFAULT_LYRICS_FLARESOLVERR_URL
+        );
     }
 
     #[test]

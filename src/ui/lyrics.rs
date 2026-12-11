@@ -1231,6 +1231,35 @@ fn provider_row_label(result: &FetchedLyrics, current: bool) -> String {
     }
 }
 
+/// One provider's transport tags with the reference's colours
+/// (final_v4 Settings.js PROXY_TAG_MARKUP): every tag in the roster's
+/// transport list renders, in list order. Lyricsify additionally
+/// carries CORS: its solver is reached through the CORS proxy
+/// (final_v4 index.js proxies [CORS, FLARESOLVERR]), which the server
+/// roster does not repeat. Unknown tags are dropped, as in the
+/// reference.
+fn transport_tags(id: &str, transports: &[String]) -> Vec<(&'static str, Color32)> {
+    let mut wanted: Vec<String> = transports
+        .iter()
+        .map(|tag| tag.trim().to_ascii_uppercase())
+        .collect();
+    if id == "lyricsify"
+        && wanted.contains(&"FLARESOLVERR".to_string())
+        && !wanted.contains(&"CORS".to_string())
+    {
+        wanted.insert(0, "CORS".to_string());
+    }
+    wanted
+        .iter()
+        .filter_map(|tag| match tag.as_str() {
+            "CORS" => Some(("[CORS]", Color32::from_rgb(0x21, 0xdf, 0x65))),
+            "FLARESOLVERR" => Some(("[FlareSolverr]", Color32::from_rgb(0xff, 0xcc, 0x00))),
+            "DIRECT" => Some(("[Direct]", Color32::from_rgb(0xc7, 0xc7, 0xc7))),
+            _ => None,
+        })
+        .collect()
+}
+
 fn provider_display_name(app: &App, id: &str) -> String {
     app.lyrics_track
         .results
@@ -2098,27 +2127,19 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                                     palette.dim,
                                                 );
                                             }
-                                            for transport in &provider.transport {
-                                                let (tag, color) = match transport.as_str() {
-                                                    "CORS" => (
-                                                        "[CORS]",
-                                                        Color32::from_rgb(0x21, 0xdf, 0x65),
-                                                    ),
-                                                    "FLARESOLVERR" => (
-                                                        "[FlareSolverr]",
-                                                        Color32::from_rgb(0xff, 0xcc, 0x00),
-                                                    ),
-                                                    _ => (
-                                                        "[Direct]",
-                                                        Color32::from_rgb(0xc7, 0xc7, 0xc7),
-                                                    ),
-                                                };
-                                                theme::text(
-                                                    ui,
-                                                    tag,
-                                                    theme::regular(12.0),
-                                                    color,
-                                                );
+                                            let tags =
+                                                transport_tags(&provider.id, &provider.transport);
+                                            if !tags.is_empty() {
+                                                ui.horizontal(|ui| {
+                                                    for (tag, color) in tags {
+                                                        theme::text(
+                                                            ui,
+                                                            tag,
+                                                            theme::regular(12.0),
+                                                            color,
+                                                        );
+                                                    }
+                                                });
                                             }
                                         });
                                         ui.with_layout(
@@ -2454,12 +2475,12 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     }
     if reset_template {
         app.actions.push(Action::SetLyricsServerProxyTemplate(
-            "https://lokzz.uk.to:43213/{url}".to_string(),
+            crate::settings::DEFAULT_LYRICS_PROXY_TEMPLATE.to_string(),
         ));
     }
     if reset_flare {
         app.actions.push(Action::SetLyricsServerFlaresolverrUrl(
-            "http://lokzz.uk.to:8191/v1".to_string(),
+            crate::settings::DEFAULT_LYRICS_FLARESOLVERR_URL.to_string(),
         ));
     }
     if let Some(template) = new_template {
@@ -4467,7 +4488,7 @@ mod tests {
     use super::{
         ACTIVE_GROWTH, OVERLAY_MARKER_SIZE, centred_block, content_margin, karaoke_word_blend,
         line_slot_height, overlay_marker, overlay_row_parts, preferred_backdrop_art, seek_target,
-        shaded_image,
+        shaded_image, transport_tags,
     };
     use crate::lyrics_view::{OverlayRow, OverlayRowStatus, accounted_row_tops};
 
@@ -4664,6 +4685,30 @@ mod tests {
                 "glyph mark {glyph:?} painted as text: {texts:?}"
             );
         }
+    }
+
+    /// Transport tags render the provider's whole list with the
+    /// reference colours, and Lyricsify carries CORS before its
+    /// FlareSolverr (the solver is reached through the CORS proxy).
+    #[test]
+    fn transport_tags_list_every_tag_with_reference_colours() {
+        let green = egui::Color32::from_rgb(0x21, 0xdf, 0x65);
+        let yellow = egui::Color32::from_rgb(0xff, 0xcc, 0x00);
+        let grey = egui::Color32::from_rgb(0xc7, 0xc7, 0xc7);
+        assert_eq!(
+            transport_tags("lyricsify", &["FLARESOLVERR".to_string()]),
+            vec![("[CORS]", green), ("[FlareSolverr]", yellow)]
+        );
+        assert_eq!(
+            transport_tags("lrclib", &["DIRECT".to_string()]),
+            vec![("[Direct]", grey)]
+        );
+        // Case-insensitive, order kept, unknowns dropped.
+        assert_eq!(
+            transport_tags("x", &["cors".to_string(), "carrier-pigeon".to_string()]),
+            vec![("[CORS]", green)]
+        );
+        assert!(transport_tags("x", &[]).is_empty());
     }
 
     /// A panel dropdown opens inline on click (its options appear in the
