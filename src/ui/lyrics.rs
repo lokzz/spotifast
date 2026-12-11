@@ -9,8 +9,8 @@
 //! line cascades and counts down in the centred stack; translations and
 //! conversions stack as sub-lines under the originals; and a fetch overlay
 //! ticks every provider a sweep tries. The old view's rendering, helpers
-//! and Aa controls are gone; its atlas-safe two-size line growth survives
-//! as a technique (see `drawn_from`).
+//! and Aa controls are gone; line growth scales a fixed layout at paint
+//! time, so growing can never rewrap a line mid-transition.
 
 use egui::{Align, Color32, Frame, Layout, Rect, Sense, UiBuilder, pos2, vec2};
 
@@ -60,20 +60,16 @@ fn blend(from: Color32, to: Color32, t: f32) -> Color32 {
     Color32::from(egui::Rgba::from(from) * (1.0 - t) + egui::Rgba::from(to) * t)
 }
 
-/// What a line `grown` times its quiet size is drawn from: the size its
-/// letters are laid out at, as a multiple of the quiet size, and how far
-/// that picture is then scaled. Letters are only ever drawn at the quiet
-/// or the active size. The font atlas keeps every letter at every size it
-/// was asked for until it is full, so a line growing through a size of its
-/// own each frame fills it with letters used once, up to a gigabyte (#954).
-/// This is the old view's technique, kept after its design was replaced.
-fn drawn_from(grown: f32) -> (f32, f32) {
-    if grown < (1.0 + ACTIVE_GROWTH) / 2.0 {
-        (1.0, grown)
-    } else {
-        (ACTIVE_GROWTH, grown / ACTIVE_GROWTH)
-    }
-}
+/// How a growing line is laid out and painted: always at the quiet size,
+/// wrapped at the full content width, then scaled to its growth at paint
+/// time (the reference's CSS transform does the same). The earlier
+/// two-size scheme switched the layout size — and with it the wrap width —
+/// halfway through the growth, so a marginal line flipped between one
+/// line and two mid-transition and the accounted stack snapped. One fixed
+/// layout can never rewrap: line breaks and the row's line count are
+/// invariant while it grows, and heights move only continuously. Letters
+/// still come from the one size already in the font atlas (#954): scaling
+/// a galley adds no new glyph sizes however long the songs go on.
 
 /// `galley` drawn `scale` times as large, from the letters it already has
 /// in the font atlas.
@@ -2197,7 +2193,8 @@ impl RowVisual {
 }
 
 /// Lays out one composed text row at `font_size`, grown by `grown` through
-/// the two-size technique. Colours are baked per piece.
+/// paint-time scaling of the fixed layout (see the note at `scaled`'s
+/// callers). Colours are baked per piece.
 fn layout_text_row(
     painter: &egui::Painter,
     line: &ComposedLine,
@@ -2208,8 +2205,10 @@ fn layout_text_row(
     stacked_color: Color32,
     below_color: Color32,
 ) -> RowVisual {
-    let (drawn, scale) = drawn_from(grown);
-    let wrap = (width / ACTIVE_GROWTH * drawn).max(1.0);
+    // Fixed layout: drawn at the quiet size, wrapped at the full width,
+    // scaled only at paint. Growing can then never rewrap the line.
+    let (drawn, scale) = (1.0f32, grown);
+    let wrap = width.max(1.0);
     let font = theme::bold(font_size * drawn);
     let mut visual = RowVisual::empty();
     // Main text, with ruby readings measured segment by segment.
@@ -2312,11 +2311,14 @@ fn layout_karaoke_row(
     grown: f32,
     below_color: Color32,
 ) -> RowVisual {
-    let (drawn, scale) = drawn_from(grown);
+    // Fixed layout as in layout_text_row: words laid out at the quiet
+    // size and wrapped at the full width (compared in scaled coords),
+    // so sub-row breaks never move while the line grows.
+    let (drawn, scale) = (1.0f32, grown);
     let font = theme::bold(font_size * drawn);
     let mut visual = RowVisual::empty();
     visual.rtl = crate::bidi::is_rtl(&line.plain_text());
-    let wrap = (width / ACTIVE_GROWTH * drawn).max(1.0) * scale;
+    let wrap = width.max(1.0) * scale;
     let mut row_index = 0usize;
     let mut row_width = 0.0f32;
     let mut row_height = 0.0f32;
@@ -2641,11 +2643,16 @@ fn centred_stack(
             duration,
         )
     };
+    // Colour rides the same tempo-scaled transition as the growth, as
+    // the reference's single CSS transition does.
     let lit_for = |index: usize, focused_look: bool| -> f32 {
         ctx.animate_bool_with_time(
             ui.make_persistent_id(("lyric-lit", salt, uri, index)),
             focused_look,
-            crate::motion::seconds(&ctx, 0.3),
+            crate::motion::seconds(
+                &ctx,
+                row_transition_seconds(anim_index(index), tempo_period) as f32,
+            ),
         )
     };
     // First pass: heights (padding rows take one nominal line; hidden
@@ -2690,7 +2697,10 @@ fn centred_stack(
         let nextup_lit = ctx.animate_bool_with_time(
             ui.make_persistent_id(("lyric-nextup", salt, uri, index)),
             is_next_up(index),
-            crate::motion::seconds(&ctx, 0.3),
+            crate::motion::seconds(
+                &ctx,
+                row_transition_seconds(anim_index(index), tempo_period) as f32,
+            ),
         );
         let main_color = if is_next_up(index) {
             blend(colours.quiet, colours.next_up, nextup_lit)
@@ -3500,25 +3510,61 @@ fn overlay_row_parts(
 #[cfg(test)]
 mod tests {
     use super::{
-        ACTIVE_GROWTH, centred_slot_height, content_margin, drawn_from, karaoke_word_blend,
+        ACTIVE_GROWTH, centred_slot_height, content_margin, karaoke_word_blend,
         preferred_backdrop_art, seek_target, shaded_image,
     };
     use crate::lyrics_view::accounted_row_tops;
 
-    /// A line growing into the sung line is laid out at one of two sizes all
-    /// the way, and scaled to the rest, so the font atlas is asked for two
-    /// sizes however long the songs go on.
+    /// A line growing into the sung line keeps its layout at every growth
+    /// step: same breaks, same line count, height scaling linearly — the
+    /// transition can never rewrap or snap a line count mid-flight.
     #[test]
-    fn a_growing_line_is_drawn_from_the_quiet_or_the_active_letters() {
-        let sung = ACTIVE_GROWTH;
-        for step in 0..=300 {
-            let grown = 1.0 + (sung - 1.0) * step as f32 / 300.0;
-            let (drawn, scale) = drawn_from(grown);
-            assert!(drawn == 1.0 || drawn == sung, "step {step}");
-            assert!((drawn * scale - grown).abs() < 1e-6, "step {step}");
-        }
-        assert_eq!(drawn_from(1.0), (1.0, 1.0));
-        assert_eq!(drawn_from(sung), (sung, 1.0));
+    fn a_growing_line_never_rewraps() {
+        use crate::lyrics_view::{ComposedLine, RichText};
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let line = ComposedLine {
+                main: RichText::plain(
+                    "Streetlights blinking down the river road \
+                     every window holding someone's evening",
+                ),
+                stacked: None,
+                below: None,
+                at_ms: Some(0),
+                end_at_ms: None,
+            };
+            let mut previous: Option<(usize, f32)> = None;
+            for grown in [1.0f32, 1.03, 1.05, 1.07, ACTIVE_GROWTH] {
+                let visual = super::layout_text_row(
+                    ui.painter(),
+                    &line,
+                    300.0,
+                    32.0,
+                    grown,
+                    egui::Color32::WHITE,
+                    egui::Color32::WHITE,
+                    egui::Color32::WHITE,
+                );
+                let rows = visual
+                    .main
+                    .as_ref()
+                    .map(|galley| galley.rows.len())
+                    .unwrap_or(0);
+                assert!(rows >= 2, "the sample line wraps at this width");
+                if let Some((prev_rows, prev_unit)) = previous {
+                    assert_eq!(rows, prev_rows, "line count changed at grown {grown}");
+                    let unit = visual.main_height / grown;
+                    assert!(
+                        (unit - prev_unit).abs() < 1.0,
+                        "height not linear in growth at {grown}: {unit} vs {prev_unit}"
+                    );
+                }
+                previous = Some((rows, visual.main_height / grown));
+            }
+        })
+        .textures_delta
+        .clear();
     }
 
     /// The blurred backdrop covers its whole rect: its two triangles must
