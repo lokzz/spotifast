@@ -549,8 +549,8 @@ fn shaded_image(
     for (pos, uv, color) in [
         (rect.left_top(), uv.left_top(), top),
         (rect.right_top(), uv.right_top(), top),
-        (rect.left_bottom(), uv.left_bottom(), bottom),
         (rect.right_bottom(), uv.right_bottom(), bottom),
+        (rect.left_bottom(), uv.left_bottom(), bottom),
     ] {
         mesh.vertices.push(egui::epaint::Vertex { pos, uv, color });
     }
@@ -3412,7 +3412,7 @@ fn overlay_row_text(
 mod tests {
     use super::{
         ACTIVE_GROWTH, centred_slot_height, content_margin, drawn_from, karaoke_word_blend,
-        preferred_backdrop_art, seek_target,
+        preferred_backdrop_art, seek_target, shaded_image,
     };
     use crate::lyrics_view::accounted_row_tops;
 
@@ -3430,6 +3430,51 @@ mod tests {
         }
         assert_eq!(drawn_from(1.0), (1.0, 1.0));
         assert_eq!(drawn_from(sung), (sung, 1.0));
+    }
+
+    /// The blurred backdrop covers its whole rect: its two triangles must
+    /// meet along a diagonal, which needs the corners in perimeter order.
+    /// In column order (left top, right top, left bottom, right bottom)
+    /// the same indices leave the triangle from the rect's centre to its
+    /// right corners uncovered, showing the panel fill there instead.
+    #[test]
+    fn the_backdrop_image_covers_its_whole_rect() {
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 1000.0));
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.2), egui::pos2(1.0, 0.8));
+        let shape = shaded_image(
+            egui::TextureId::default(),
+            rect,
+            uv,
+            [egui::Color32::WHITE, egui::Color32::BLACK],
+        );
+        let egui::Shape::Mesh(mesh) = shape else {
+            panic!("the backdrop is one mesh");
+        };
+        fn inside(point: egui::Pos2, a: egui::Pos2, b: egui::Pos2, c: egui::Pos2) -> bool {
+            let sign = |p: egui::Pos2, q: egui::Pos2, r: egui::Pos2| {
+                (p.x - r.x) * (q.y - r.y) - (q.x - r.x) * (p.y - r.y)
+            };
+            let d = [sign(point, a, b), sign(point, b, c), sign(point, c, a)];
+            !(d.iter().any(|d| *d < -1e-3) && d.iter().any(|d| *d > 1e-3))
+        }
+        let covered = |point: egui::Pos2| {
+            mesh.indices.chunks_exact(3).any(|triangle| {
+                let [a, b, c] = [triangle[0], triangle[1], triangle[2]]
+                    .map(|index| mesh.vertices[index as usize].pos);
+                inside(point, a, b, c)
+            })
+        };
+        for step in 1..20 {
+            for other in 1..20 {
+                let point = egui::pos2(
+                    rect.width() * step as f32 / 20.0,
+                    rect.height() * other as f32 / 20.0,
+                );
+                assert!(covered(point), "uncovered at {point}");
+            }
+        }
+        // The right edge's middle, which column order left uncovered.
+        assert!(covered(egui::pos2(1800.0, 500.0)));
     }
 
     /// A lyric line laid out at `size` points.
