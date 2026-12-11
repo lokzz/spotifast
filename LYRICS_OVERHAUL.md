@@ -1206,3 +1206,45 @@ and the MilkDrop `immersive`/`immersive_click` pair (`:453-494`, used by
 retargeting `fullscreen_contents` breaks fullscreen compilation — that
 one call is the entire cross-wire; everything else in the shell is
 state (`app.lyrics` et al.), not rendering, and survives untouched.
+
+## 14. Post-build reconciliation (design sessions S1–S12) and open items
+
+The Spicetify workspace's session records (QUICK_CATCHUP + SESSION1–12) were
+reconciled against this port after the build. Eight fixes landed (overlay
+settle-after-park/supersede/generation guard, prefetch promotion, complete
+cache blocks, overlay query line and coloured slots, provider invalidation
+and stamp clearing, debug-toggle gating, late-adoption and find-all toasts,
+conversion-failure retry, split header deletion). Timer slots were also
+widened 1.5× (58px→87px, 68px→102px) at the user's request.
+
+Open items deliberately deferred, with their session citations:
+
+- **Scrolling-list layout cache.** The scrolling behaviours lay out every
+  row every frame; at reference scale (S8 Phase 7 perf review, S9 layout
+  cache) a multi-thousand-line song in the scrolling list can jank. The
+  centred stack windows its rows and is unaffected. Fix shape: cache
+  `RowVisual`s per (row, width, font, growth, colour) with conservative
+  invalidation, or virtualise rows like `widgets::virtual_rows`.
+- **Fake-overlay debug harness.** The reference Debug menu has a synthetic
+  16-provider fake sweep and a start-at-deletion mode (S10 Phase 5) plus
+  Clear overlay; ours has only the removal freeze and the debug-button
+  toggle. Porting the fake sweep needs a debug-only event source; Clear
+  overlay is a one-action `blocks.clear()` if wanted sooner.
+- **Fetch-reason renaming.** Reference reasons are named (`pageOpen`,
+  `modeSwitch`, `upload`, `reload`, `retry`, `clear`, S8 Phase 6) and show
+  in the overlay header; ours are `fetch`/`find-more`/`find-all`/
+  `prefetch`/`cache`/`fallback`. Needs a reason field on `LyricsRequest`.
+- **Tempo endpoint skip while overridden.** The reference never hits
+  audio-features while the tempo override is pinned (S3 Phase 4); ours
+  always measures and only the pin decides what the view uses. One flag on
+  `LyricsRequest` if strict parity is wanted.
+- **Kuroshiro `spaced` re-spacing parity.** Kuroshiro's spaced romaji
+  re-spaces non-Japanese tokens (`what ' s   real ?`, S12 Phase 2 pinned
+  fact); ours attaches punctuation to the preceding word. Ours reads
+  better; parity would mean deliberately worse output. Left as-is unless
+  the user asks.
+
+Still needing a live GUI pass: a real `server_v1` sweep end to end (all
+verification here is fake-server/unit), karaoke wipe and CJK conversion
+visuals with real lyrics, overlay behaviour in the light theme, and the
+scrolling list's follow feel at speed.
