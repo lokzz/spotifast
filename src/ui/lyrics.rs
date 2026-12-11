@@ -1536,9 +1536,10 @@ fn musixmatch_language_label(language: &str) -> String {
 
 // ---- Adjustments menu -------------------------------------------------------
 
-/// The Adjustments panel: a titled narrow panel of spinner steppers,
-/// dropdowns and toggles (font size, window lines, alignment, next-up,
-/// timer, compact, delays, tempo).
+/// The Adjustments panel: only the per-track controls that are not
+/// already canonical in Settings (track delay, track tempo with its
+/// override, compact), matching the reference's division
+/// (final_v4 OptionsMenu.js Adjustments vs Settings.js).
 #[allow(clippy::too_many_lines)]
 fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let locale = app.locale;
@@ -1549,15 +1550,7 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
         &gettext(locale, "Adjustments"),
     );
     let settings = &app.settings;
-    let font_size = crate::settings::clamp_lyrics_font_size(settings.lyrics_font_size);
-    let lines_before = settings.lyrics_lines_before;
-    let lines_after = settings.lyrics_lines_after;
-    let alignment = settings.lyrics_alignment;
-    let nextup = crate::settings::clamp_lyrics_nextup_time(settings.lyrics_nextup_time);
-    let nextup_scroll = settings.lyrics_nextup_scroll;
-    let timer_on = settings.lyrics_nextline_timer;
     let centred = settings.lyrics_centred_stack;
-    let global_delay = settings.lyrics_global_delay_ms;
     let track_delay = app
         .lyrics_uri
         .as_deref()
@@ -1565,15 +1558,7 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
         .unwrap_or_default();
     let tempo_on = settings.lyrics_tempo_override;
     let tempo_value = crate::settings::clamp_lyrics_tempo_value(settings.lyrics_tempo_value);
-    let mut new_font: Option<f32> = None;
-    let mut new_before: Option<u32> = None;
-    let mut new_after: Option<u32> = None;
-    let mut new_alignment: Option<LyricsAlignment> = None;
-    let mut new_nextup: Option<f32> = None;
-    let mut new_scroll: Option<bool> = None;
-    let mut new_timer: Option<bool> = None;
     let mut new_centred: Option<bool> = None;
-    let mut new_global: Option<i32> = None;
     let mut new_track: Option<i32> = None;
     let mut new_tempo_on: Option<bool> = None;
     let mut new_tempo: Option<f32> = None;
@@ -1583,18 +1568,6 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
         .show(&response, |menu| {
             let ui = menu.ui();
             titled_panel(ui, palette, &gettext(locale, "Adjustments"), 270.0, |ui| {
-                panel_row(ui, palette, locale, &gettext(locale, "Font size"), |ui| {
-                    let (minus, plus) = panel_stepper(
-                        ui,
-                        palette,
-                        &format!("{font_size:.0}"),
-                        &gettext(locale, "Smaller text"),
-                        &gettext(locale, "Larger text"),
-                    );
-                    if minus || plus {
-                        new_font = Some(font_size + step_delta(minus, plus, 4.0));
-                    }
-                });
                 panel_row(ui, palette, locale, &gettext(locale, "Track delay"), |ui| {
                     let (minus, plus) = panel_stepper(
                         ui,
@@ -1632,147 +1605,10 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                 panel_row(ui, palette, locale, &gettext(locale, "Compact"), |ui| {
                     panel_toggle(ui, centred, &mut new_centred);
                 });
-                panel_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Lines before"),
-                    |ui| {
-                        let (minus, plus) = panel_stepper(
-                            ui,
-                            palette,
-                            &format!("{lines_before}"),
-                            &gettext(locale, "Decrease"),
-                            &gettext(locale, "Increase"),
-                        );
-                        if minus || plus {
-                            let next = (lines_before as i32 + step_delta(minus, plus, 1.0) as i32)
-                                .clamp(0, 4) as u32;
-                            new_before = Some(next);
-                        }
-                    },
-                );
-                panel_row(ui, palette, locale, &gettext(locale, "Lines after"), |ui| {
-                    let (minus, plus) = panel_stepper(
-                        ui,
-                        palette,
-                        &format!("{lines_after}"),
-                        &gettext(locale, "Decrease"),
-                        &gettext(locale, "Increase"),
-                    );
-                    if minus || plus {
-                        let next = (lines_after as i32 + step_delta(minus, plus, 1.0) as i32)
-                            .clamp(0, 4) as u32;
-                        new_after = Some(next);
-                    }
-                });
-                let alignment_options: Vec<(String, String)> = vec![
-                    (gettext(locale, "Left").to_string(), "left".to_string()),
-                    (gettext(locale, "Centre").to_string(), "centre".to_string()),
-                    (gettext(locale, "Right").to_string(), "right".to_string()),
-                ];
-                let alignment_value = match alignment {
-                    LyricsAlignment::Left => "left",
-                    LyricsAlignment::Centre => "centre",
-                    LyricsAlignment::Right => "right",
-                };
-                let alignment_label = alignment_options
-                    .iter()
-                    .find(|(_, value)| value == alignment_value)
-                    .map(|(label, _)| label.clone())
-                    .unwrap_or_default();
-                panel_row(ui, palette, locale, &gettext(locale, "Alignment"), |ui| {
-                    if let Some(value) = panel_dropdown(
-                        ui,
-                        palette,
-                        "adjustments-alignment",
-                        &alignment_label,
-                        &alignment_options,
-                        alignment_value,
-                    ) {
-                        new_alignment = Some(match value.as_str() {
-                            "left" => LyricsAlignment::Left,
-                            "right" => LyricsAlignment::Right,
-                            _ => LyricsAlignment::Centre,
-                        });
-                    }
-                });
-                panel_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Next-up time"),
-                    |ui| {
-                        let (minus, plus) = panel_stepper(
-                            ui,
-                            palette,
-                            &format!("{nextup:.2}s"),
-                            &gettext(locale, "Decrease"),
-                            &gettext(locale, "Increase"),
-                        );
-                        if minus || plus {
-                            new_nextup = Some(nextup + step_delta(minus, plus, 0.25));
-                        }
-                    },
-                );
-                panel_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Next-up glide"),
-                    |ui| {
-                        panel_toggle(ui, nextup_scroll, &mut new_scroll);
-                    },
-                );
-                panel_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Next-line timer"),
-                    |ui| {
-                        panel_toggle(ui, timer_on, &mut new_timer);
-                    },
-                );
-                panel_row(ui, palette, locale, &gettext(locale, "Delay"), |ui| {
-                    let (minus, plus) = panel_stepper(
-                        ui,
-                        palette,
-                        &format!("{global_delay} ms"),
-                        &gettext(locale, "Decrease"),
-                        &gettext(locale, "Increase"),
-                    );
-                    if minus || plus {
-                        new_global = Some(global_delay + step_delta(minus, plus, 250.0) as i32);
-                    }
-                });
             });
         });
-    if let Some(size) = new_font {
-        app.actions.push(Action::SetLyricsFontSize(size));
-    }
-    if let Some(count) = new_before {
-        app.actions.push(Action::SetLyricsLinesBefore(count));
-    }
-    if let Some(count) = new_after {
-        app.actions.push(Action::SetLyricsLinesAfter(count));
-    }
-    if let Some(alignment) = new_alignment {
-        app.actions.push(Action::SetLyricsAlignment(alignment));
-    }
-    if let Some(seconds) = new_nextup {
-        app.actions.push(Action::SetLyricsNextupTime(seconds));
-    }
-    if let Some(on) = new_scroll {
-        app.actions.push(Action::SetLyricsNextupScroll(on));
-    }
-    if let Some(on) = new_timer {
-        app.actions.push(Action::SetLyricsNextlineTimer(on));
-    }
     if let Some(on) = new_centred {
         app.actions.push(Action::SetLyricsCentredStack(on));
-    }
-    if let Some(delay) = new_global {
-        app.actions.push(Action::SetLyricsGlobalDelayMs(delay));
     }
     if let Some(delay) = new_track {
         app.actions.push(Action::SetLyricsTrackDelayMs(delay));
