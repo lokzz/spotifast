@@ -330,6 +330,59 @@ pub fn pick_result<'a>(
         .or_else(|| results.first())
 }
 
+/// What a late-arriving result does to the screen, per the reference's
+/// adoption rules: it is adopted (display switches to it) only when
+/// nothing is displayed yet, the screen is empty, or it fills the shown
+/// slot that nothing displayed fills; otherwise the display stands and
+/// the arrival is only noticed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LateAdoption {
+    Adopt,
+    NoticeOnly,
+}
+
+/// Decides a late result's fate from the screen it lands on.
+pub fn late_adoption(
+    has_displayed: bool,
+    screen_empty: bool,
+    displayed_fills_wanted: bool,
+    late_fills_wanted: bool,
+) -> LateAdoption {
+    if !has_displayed || screen_empty || (!displayed_fills_wanted && late_fills_wanted) {
+        LateAdoption::Adopt
+    } else {
+        LateAdoption::NoticeOnly
+    }
+}
+
+/// The find-all completion toast: every found provider grouped by the
+/// slots it fills, `[K] a, b · [S] c`. `None` when nothing was found.
+pub fn find_all_toast(found_ids: &[String], results: &[FetchedLyrics]) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for mode in LyricsMode::ALL {
+        let ids: Vec<&str> = results
+            .iter()
+            .filter(|result| {
+                result.fills(mode)
+                    && result
+                        .source_id
+                        .as_deref()
+                        .is_some_and(|id| found_ids.iter().any(|found| found == id))
+            })
+            .filter_map(|result| result.source_id.as_deref())
+            .collect();
+        if !ids.is_empty() {
+            let letter = match mode {
+                LyricsMode::Karaoke => "K",
+                LyricsMode::Synced => "S",
+                LyricsMode::Unsynced => "U",
+            };
+            parts.push(format!("[{letter}] {}", ids.join(", ")));
+        }
+    }
+    (!parts.is_empty()).then(|| format!("Found: {}", parts.join(" · ")))
+}
+
 // ---- language detection ----------------------------------------------------
 
 fn is_kana(c: char) -> bool {
@@ -1512,6 +1565,53 @@ mod tests {
         assert_eq!(derive_mode(None, Some(Karaoke), filled), Some(Karaoke));
         assert_eq!(derive_mode(None, None, filled), Some(Synced));
         assert_eq!(derive_mode(None, None, |_| false), None);
+    }
+
+    #[test]
+    fn late_results_adopt_only_into_an_empty_or_unfilled_screen() {
+        use LateAdoption::*;
+        // Nothing displayed yet, or an empty screen: adopt.
+        assert_eq!(late_adoption(false, false, false, true), Adopt);
+        assert_eq!(late_adoption(true, true, false, false), Adopt);
+        // Shown slot unfilled and the late result fills it: adopt.
+        assert_eq!(late_adoption(true, false, false, true), Adopt);
+        // Displayed result already fills the slot: notice only, even
+        // when the late one fills it too.
+        assert_eq!(late_adoption(true, false, true, true), NoticeOnly);
+        // Shown slot unfilled and the late result does not fill it either.
+        assert_eq!(late_adoption(true, false, false, false), NoticeOnly);
+    }
+
+    #[test]
+    fn find_all_toast_groups_found_ids_by_slot() {
+        let mut kara = FetchedLyrics {
+            source_id: Some("musixmatch".to_string()),
+            ..FetchedLyrics::default()
+        };
+        kara.karaoke = Some(vec![crate::lyrics::KaraokeLine::default()]);
+        kara.synced = Some(vec![crate::lyrics::SlotLine {
+            at_ms: Some(0),
+            text: "x".to_string(),
+            ..Default::default()
+        }]);
+        let plain = FetchedLyrics {
+            source_id: Some("lrclib".to_string()),
+            unsynced: Some(vec![crate::lyrics::SlotLine {
+                text: "x".to_string(),
+                ..Default::default()
+            }]),
+            ..FetchedLyrics::default()
+        };
+        let results = vec![kara, plain];
+        assert_eq!(
+            find_all_toast(&["musixmatch".to_string(), "lrclib".to_string()], &results),
+            Some("Found: [K] musixmatch · [S] musixmatch · [U] lrclib".to_string())
+        );
+        assert_eq!(
+            find_all_toast(&["lrclib".to_string()], &results),
+            Some("Found: [U] lrclib".to_string())
+        );
+        assert_eq!(find_all_toast(&[], &results), None);
     }
 
     #[test]

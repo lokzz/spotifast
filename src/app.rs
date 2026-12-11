@@ -831,6 +831,8 @@ pub struct App {
     /// The live prefetch session (uri, generation), if one was sent and
     /// not yet promoted: the next painting request for that uri joins it.
     pub lyrics_prefetch_session: Option<(String, u64)>,
+    /// The find-all sweep session awaiting its settle toast, if any.
+    pub lyrics_find_all_session: Option<u64>,
     /// The Provider Server roster and versions, once a sweep names them.
     pub lyrics_roster: Vec<crate::lyrics_server::RosterProvider>,
     pub lyrics_server_meta: Option<crate::lyrics_server::Meta>,
@@ -1676,6 +1678,7 @@ impl App {
             lyrics_handoff: None,
             lyrics_final_generation: 0,
             lyrics_prefetch_session: None,
+            lyrics_find_all_session: None,
             lyrics_roster: Vec::new(),
             lyrics_server_meta: None,
             lyrics_overlay: Default::default(),
@@ -3426,6 +3429,17 @@ impl App {
                     // the current track's own.
                     use crate::lyrics_view::LyricsSweepEvent;
                     if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                        if let LyricsSweepEvent::Settled { session, found_ids } = &event
+                            && self.lyrics_find_all_session == Some(*session)
+                        {
+                            self.lyrics_find_all_session = None;
+                            if let Some(message) = crate::lyrics_view::find_all_toast(
+                                found_ids,
+                                &self.lyrics_track.results,
+                            ) {
+                                self.toast(message);
+                            }
+                        }
                         match &event {
                             LyricsSweepEvent::Try { id, .. } => self.mark_lyrics_tried(id),
                             LyricsSweepEvent::Settled { found_ids, .. }
@@ -3446,10 +3460,36 @@ impl App {
                     generation: _,
                     result,
                     cached: _,
-                    late: _,
+                    late,
                 } => {
                     if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                        // A late result's fate is decided against the
+                        // screen it lands on, before it joins the store.
+                        let adoption = late.then(|| self.late_adoption(&result));
+                        let name = result
+                            .source_name
+                            .clone()
+                            .filter(|name| !name.is_empty())
+                            .or_else(|| result.source_id.clone())
+                            .unwrap_or_default();
                         self.store_lyrics_result(result);
+                        if let Some(adoption) = adoption {
+                            let message = match adoption {
+                                crate::lyrics_view::LateAdoption::Adopt => gettext(
+                                    self.locale,
+                                    // Translators: Keep {name} unchanged. It is the provider's name.
+                                    "Lyrics found from: {name}",
+                                )
+                                .replace("{name}", &name),
+                                crate::lyrics_view::LateAdoption::NoticeOnly => gettext(
+                                    self.locale,
+                                    // Translators: Keep {name} unchanged. It is the provider's name.
+                                    "Lyrics arrived late from: {name}",
+                                )
+                                .replace("{name}", &name),
+                            };
+                            self.toast(message);
+                        }
                     }
                 }
                 Event::LyricsRoster { roster, meta } => {
@@ -5035,6 +5075,27 @@ impl App {
         }
     }
 
+    /// Decides a late result's fate against the screen it lands on, per
+    /// the reference adoption rules (see `lyrics_view::late_adoption`).
+    fn late_adoption(
+        &self,
+        late_result: &crate::lyrics::FetchedLyrics,
+    ) -> crate::lyrics_view::LateAdoption {
+        let wanted = self.lyrics_mode();
+        let displayed = self.lyrics_displayed_result();
+        let has_displayed = self.lyrics_track.displayed_id.is_some() && displayed.is_some();
+        let screen_empty = displayed.as_ref().is_none_or(|found| !found.has_content());
+        let displayed_fills = match (wanted, &displayed) {
+            (Some(mode), Some(found)) => found.fills(mode),
+            _ => false,
+        };
+        let late_fills = match wanted {
+            Some(mode) => late_result.fills(mode),
+            None => late_result.has_content(),
+        };
+        crate::lyrics_view::late_adoption(has_displayed, screen_empty, displayed_fills, late_fills)
+    }
+
     /// Stores one fetched result for the current track, replacing any
     /// earlier result from the same source, retiring its miss stamps for
     /// the slots it fills, and re-deriving which result is displayed.
@@ -5200,6 +5261,9 @@ impl App {
         } else {
             self.take_lyrics_promotion(&uri)
         };
+        if !prefetch && !stop_on_hit {
+            self.lyrics_find_all_session = Some(promote_session.unwrap_or(generation));
+        }
         let known_misses = if prefetch {
             Vec::new()
         } else {
@@ -18806,6 +18870,42 @@ mod tests {
         app.apply_actions(&ctx);
         assert_eq!(app.lyrics_untried_queue(None), ["netease"]);
         app.backend.shutdown();
+    }
+
+    /// The late-adoption matrix over the live screen: adopt into an
+    /// unfilled shown slot, notice-only when the display already fills it.
+    #[test]
+    fn late_results_adopt_by_the_screen_they_land_on() {
+        use crate::lyrics::{FetchedLyrics, KaraokeLine, LyricsMode, SlotLine};
+        use crate::lyrics_view::LateAdoption;
+        let mut app = test_app("lyrics-late-adoption");
+        let synced = FetchedLyrics {
+            source_id: Some("lrclib".to_string()),
+            synced: Some(vec![SlotLine {
+                at_ms: Some(0),
+                text: "words".to_string(),
+                ..SlotLine::default()
+            }]),
+            ..FetchedLyrics::default()
+        };
+        let karaoke_only = FetchedLyrics {
+            source_id: Some("musixmatch".to_string()),
+            karaoke: Some(vec![KaraokeLine::default()]),
+            ..FetchedLyrics::default()
+        };
+        app.store_lyrics_result(synced.clone());
+        // Auto mode is synced and displayed fills it: notice only.
+        assert_eq!(app.late_adoption(&karaoke_only), LateAdoption::NoticeOnly);
+        assert_eq!(app.late_adoption(&synced), LateAdoption::NoticeOnly);
+        // Explicit karaoke with nothing filling it: adopt.
+        app.lyrics_track.explicit_mode = Some(LyricsMode::Karaoke);
+        assert_eq!(app.late_adoption(&karaoke_only), LateAdoption::Adopt);
+        assert_eq!(app.late_adoption(&synced), LateAdoption::NoticeOnly);
+        // Nothing displayed at all: adopt whatever landed.
+        let mut empty = test_app("lyrics-late-empty");
+        assert_eq!(empty.late_adoption(&synced), LateAdoption::Adopt);
+        app.backend.shutdown();
+        empty.backend.shutdown();
     }
 
     /// A painting request joins the live prefetch session for its uri
