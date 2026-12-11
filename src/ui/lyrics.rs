@@ -2844,7 +2844,8 @@ fn centred_stack(
             let main_y = y + item.visual.ruby_height + item.visual.main_height / 2.0;
             if index == active {
                 let text = if let Some(lead) = &pause_before {
-                    let x = content.right() + 68.0 - timer_width(&painter, lead, font_size);
+                    let x =
+                        content.right() + PAUSE_TIMER_SLOT - timer_width(&painter, lead, font_size);
                     paint_timer(&painter, lead, x, main_y, font_size, colours.quiet);
                     None
                 } else {
@@ -2853,7 +2854,8 @@ fn centred_stack(
                 if let Some(alpha) = text {
                     if alpha > 0.0 {
                         let label = "0.0s";
-                        let x = content.right() + 58.0 - timer_width(&painter, label, font_size);
+                        let x =
+                            content.right() + TIMER_SLOT - timer_width(&painter, label, font_size);
                         paint_timer_alpha(
                             &painter,
                             label,
@@ -2867,7 +2869,8 @@ fn centred_stack(
                 }
             } else if Some(index) == next_index {
                 if let Some(text) = &next_timer {
-                    let x = content.right() + 58.0 - timer_width(&painter, text, font_size);
+                    let x =
+                        content.right() + TIMER_SLOT - timer_width(&painter, text, font_size);
                     let color = if is_next_up(index) {
                         colours.next_up
                     } else if timer_fallback_armed {
@@ -2893,6 +2896,16 @@ fn row_start(row: &TimedRow) -> Option<u32> {
 fn main_color_resolved(main: Color32, colours: &RowColours) -> Color32 {
     blend(main, colours.quiet, 0.5).gamma_multiply(0.85)
 }
+
+/// The next-line timer's fixed slot past the content's right edge: the
+/// reference's 58px widened by half at the user's request, so the countdown
+/// sits farther from the lyric text. Fixed at every width (the reference's
+/// S9 decision: no media-query variants), and the scrolling list, which
+/// has no timer by that same design, is untouched.
+const TIMER_SLOT: f32 = 87.0;
+
+/// The parenthesised pause lead's wider slot: 1.5× the reference's 68px.
+const PAUSE_TIMER_SLOT: f32 = 102.0;
 
 fn timer_width(painter: &egui::Painter, text: &str, font_size: f32) -> f32 {
     painter
@@ -3529,6 +3542,14 @@ mod tests {
         assert_eq!(content_margin(1100.0), 150.0);
         assert_eq!(content_margin(1400.0), 200.0);
         assert!(content_margin(120.0) < 60.0);
+    }
+
+    /// The timer slots sit half again as far past the content edge as the
+    /// reference's fixed 58px/68px, at every width.
+    #[test]
+    fn timer_slots_are_one_and_a_half_times_the_reference_slots() {
+        assert_eq!(super::TIMER_SLOT, 87.0);
+        assert_eq!(super::PAUSE_TIMER_SLOT, 102.0);
     }
 
     /// Karaoke words wipe by their own progress; past lines go quiet
