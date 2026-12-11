@@ -1355,6 +1355,17 @@ impl App {
         // settings beside it until migration binds that password in the store.
         settings.proxy_password_legacy |= dirs.proxy_secret_file().try_exists().unwrap_or(true);
         let plays = crate::history::History::load(&dirs.history_file());
+        let lyrics_delays: BTreeMap<String, i32> =
+            std::fs::read_to_string(dirs.lyrics_delays_file())
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .map(|map: BTreeMap<String, i32>| {
+                    map.into_iter()
+                        .filter(|(_, delay)| *delay != 0)
+                        .map(|(uri, delay)| (uri, crate::settings::clamp_lyrics_delay_ms(delay)))
+                        .collect()
+                })
+                .unwrap_or_default();
         let tap = crate::vis::AudioTap::new();
         let eq = crate::eq::shared();
         if let Ok(mut shared) = eq.lock() {
@@ -1654,7 +1665,7 @@ impl App {
             lyrics_converter: Default::default(),
             lyrics_conversions: HashMap::new(),
             lyrics_language_cache: None,
-            lyrics_track_delays: BTreeMap::new(),
+            lyrics_track_delays: lyrics_delays,
             lyrics_tempo_cache: Vec::new(),
             lyrics_handoff: None,
             lyrics_roster: Vec::new(),
@@ -3376,9 +3387,17 @@ impl App {
                     uri,
                     generation: _,
                     result,
-                    ..
+                    tempo_bpm,
                 } => {
                     if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                        if let Some(bpm) = tempo_bpm {
+                            self.lyrics_tempo_cache.retain(|(held, _)| held != &uri);
+                            self.lyrics_tempo_cache.push((uri.clone(), bpm));
+                            if self.lyrics_tempo_cache.len() > 128 {
+                                let excess = self.lyrics_tempo_cache.len() - 128;
+                                self.lyrics_tempo_cache.drain(..excess);
+                            }
+                        }
                         self.lyrics = match result {
                             Ok(Some(found)) => {
                                 let legacy = found.legacy();
@@ -6462,6 +6481,22 @@ impl App {
                 )
                 .replace("{error}", &error.to_string()),
             ),
+        }
+    }
+
+    /// Persists the per-track lyric delays to their own file, through the
+    /// file writer (never on the UI thread). Demo data never overwrites
+    /// the real file, as with settings.
+    fn save_lyrics_delays(&mut self) {
+        if self.offline {
+            return;
+        }
+        if let Ok(text) = serde_json::to_string(&self.lyrics_track_delays) {
+            self.files.write(
+                &self.dirs.lyrics_delays_file(),
+                text,
+                fastframe_file::Access::Default,
+            );
         }
     }
 
@@ -14900,6 +14935,7 @@ impl App {
                     } else {
                         self.lyrics_track_delays.insert(uri, delay);
                     }
+                    self.save_lyrics_delays();
                 }
             }
             Action::SetLyricsTempoOverride(on) => {

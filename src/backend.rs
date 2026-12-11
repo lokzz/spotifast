@@ -1158,6 +1158,8 @@ pub enum Event {
         uri: String,
         generation: u64,
         result: Result<Option<crate::lyrics::FetchedLyrics>, String>,
+        /// The track's measured tempo in BPM, when the session could ask.
+        tempo_bpm: Option<f64>,
     },
     /// One sweep event for the fetch overlay, in arrival order.
     LyricsProgress {
@@ -5031,7 +5033,17 @@ impl Worker {
                 LyricsFetchOutcome::Done(found) => Ok(found),
                 LyricsFetchOutcome::Fallback if prefetch => Ok(None),
                 LyricsFetchOutcome::Fallback => {
-                    run_lyrics_fallback(&pump, &http, engine, &request, &cache_dir).await
+                    run_lyrics_fallback(&pump, &http, engine.clone(), &request, &cache_dir).await
+                }
+            };
+            // The measured tempo rides along for the animation tempo; a
+            // failed ask simply leaves the fallback period in place.
+            let tempo_bpm = if prefetch {
+                None
+            } else {
+                match &engine {
+                    Some(engine) => engine.audio_tempo(&request.uri).await.ok().flatten(),
+                    None => None,
                 }
             };
             // A prefetch sweep only warms: it answers nothing.
@@ -5040,6 +5052,7 @@ impl Worker {
                     uri: request.uri.clone(),
                     generation: request.generation,
                     result,
+                    tempo_bpm,
                 });
             }
             waker.wake();

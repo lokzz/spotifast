@@ -161,6 +161,12 @@ impl AppDirs {
         self.state.join("history.json")
     }
 
+    /// Per-track lyric delays in milliseconds, by track uri. Its own file
+    /// so an unbounded map of adjustments never grows the settings file.
+    pub fn lyrics_delays_file(&self) -> PathBuf {
+        self.state.join("lyrics-delays.json")
+    }
+
     pub fn shared_web_token_file(&self) -> PathBuf {
         self.state.join("shared_web_api_token.json")
     }

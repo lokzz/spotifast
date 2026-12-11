@@ -920,6 +920,33 @@ impl Engine {
         }
     }
 
+    /// The track's measured tempo in BPM, from Spotify's audio-features
+    /// endpoint, for scaling the lyrics view's animation tempo.
+    /// `Ok(None)` when Spotify has none for the track.
+    pub async fn audio_tempo(&self, track_uri: &str) -> Result<Option<f64>> {
+        let Some(id) = track_uri
+            .rsplit(':')
+            .next()
+            .and_then(|id| SpotifyId::from_base62(id).ok())
+        else {
+            return Ok(None);
+        };
+        let endpoint = format!(
+            "https://spclient.wg.spotify.com/audio-attributes/v1/audio-features/{}?format=json",
+            id.to_base62()
+        );
+        match self
+            .session
+            .spclient()
+            .request_as_json(&reqwest::Method::GET, &endpoint, None, None)
+            .await
+        {
+            Ok(bytes) => Ok(tempo_from_json(&bytes)),
+            Err(error) if error.kind == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(anyhow!("spotify audio features: {error}")),
+        }
+    }
+
     /// The track's album cover, which the lyrics request names.
     async fn album_cover(&self, id: &SpotifyId) -> Option<FileId> {
         let uri = SpotifyUri::Track { id: *id };
@@ -1868,6 +1895,14 @@ fn lyrics_endpoint(id: &SpotifyId, cover: Option<&FileId>) -> String {
     }
 }
 
+/// The `tempo` field of an audio-features answer, in BPM, when it is a
+/// usable positive number.
+fn tempo_from_json(bytes: &[u8]) -> Option<f64> {
+    let json: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let tempo = json.get("tempo")?.as_f64()?;
+    (tempo.is_finite() && tempo > 0.0).then_some(tempo)
+}
+
 /// What came back for a lyrics request, and what to log of it: its shape and
 /// size, never its words.
 fn read_lyrics(bytes: &[u8]) -> (Option<serde_json::Value>, String) {
@@ -1889,6 +1924,16 @@ fn read_lyrics(bytes: &[u8]) -> (Option<serde_json::Value>, String) {
 #[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn audio_features_tempo_reads_a_positive_number_only() {
+        assert_eq!(super::tempo_from_json(br#"{"tempo":121.5}"#), Some(121.5));
+        assert_eq!(super::tempo_from_json(br#"{"tempo":"fast"}"#), None);
+        assert_eq!(super::tempo_from_json(br#"{"tempo":0}"#), None);
+        assert_eq!(super::tempo_from_json(br#"{"tempo":-3}"#), None);
+        assert_eq!(super::tempo_from_json(br#"{}"#), None);
+        assert_eq!(super::tempo_from_json(b"not json"), None);
+    }
+
     #[test]
     fn loading_another_song_keeps_repeat_with_or_without_shuffle() {
         for shuffle in [None, Some(false), Some(true)] {
