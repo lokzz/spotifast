@@ -110,10 +110,13 @@ fn content_margin(width: f32) -> f32 {
     margin.min((width / 2.0 - 40.0).max(16.0))
 }
 
-/// One centred-stack row's slot height: its content (sub-lines included,
-/// rows grow with them and never overlap) over at least one nominal
-/// `font + 4` line, plus the 4px the reference line-height adds.
-fn centred_slot_height(content_height: f32, font_size: f32) -> f32 {
+/// One row's slot height in every lyrics list (centred stack, scrolling
+/// list, unsynced): its content (sub-lines included, rows grow with
+/// them and never overlap) over at least one nominal `font + 4` line,
+/// plus the 4px the reference line-height adds
+/// (`--lyrics-line-height: calc(4px + var(--lyrics-font-size))`).
+/// Compact and non-compact spacing therefore agree by construction.
+fn line_slot_height(content_height: f32, font_size: f32) -> f32 {
     (content_height + 4.0).max(font_size + 4.0)
 }
 
@@ -3564,7 +3567,7 @@ fn centred_stack(
         if is_padding(index) {
             prepared.push(Prepared {
                 visual: RowVisual::empty(),
-                slot_height: font_size + 4.0,
+                slot_height: line_slot_height(font_size, font_size),
                 focused,
                 pause: row.pause(),
                 main_color: colours.quiet,
@@ -3624,7 +3627,7 @@ fn centred_stack(
         };
         prepared.push(Prepared {
             visual,
-            slot_height: centred_slot_height(content_height, font_size),
+            slot_height: line_slot_height(content_height, font_size),
             focused,
             pause: row.pause(),
             main_color,
@@ -3949,11 +3952,10 @@ fn scrolling_list(
                         colours.quiet.gamma_multiply(0.5),
                     ),
                 };
-                let gap = font_size * 0.35;
                 let slot_height = if row.pause() {
-                    font_size + gap
+                    line_slot_height(font_size, font_size)
                 } else {
-                    visual.content_height + gap
+                    line_slot_height(visual.content_height, font_size)
                 };
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(content.width(), slot_height), Sense::click());
@@ -4092,7 +4094,7 @@ fn unsynced_rows(
                     palette.text.gamma_multiply(0.5),
                 );
                 let gap = font_size * 0.35;
-                let slot_height = visual.content_height + gap;
+                let slot_height = line_slot_height(visual.content_height, font_size);
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(content.width(), slot_height), Sense::hover());
                 paint_row(
@@ -4463,8 +4465,8 @@ fn overlay_row_parts(
 #[cfg(test)]
 mod tests {
     use super::{
-        ACTIVE_GROWTH, OVERLAY_MARKER_SIZE, centred_block, centred_slot_height, content_margin,
-        karaoke_word_blend, overlay_marker, overlay_row_parts, preferred_backdrop_art, seek_target,
+        ACTIVE_GROWTH, OVERLAY_MARKER_SIZE, centred_block, content_margin, karaoke_word_blend,
+        line_slot_height, overlay_marker, overlay_row_parts, preferred_backdrop_art, seek_target,
         shaded_image,
     };
     use crate::lyrics_view::{OverlayRow, OverlayRowStatus, accounted_row_tops};
@@ -4950,14 +4952,15 @@ mod tests {
         output.textures_delta.clear();
     }
 
-    /// Centred-stack rows grow with their sub-lines: accounted tops never
-    /// overlap, however tall a row's content gets.
+    /// Every lyrics list (centred stack and scrolling alike) slots rows
+    /// by the one rule: rows grow with their sub-lines, accounted tops
+    /// never overlap, and a nominal line is font + 4.
     #[test]
     fn centred_rows_account_for_sub_lines_without_overlapping() {
         let font = 32.0;
         let heights: Vec<f32> = [36.0, 80.0, 36.0, 120.0]
             .iter()
-            .map(|content| centred_slot_height(*content, font))
+            .map(|content| line_slot_height(*content, font))
             .collect();
         let tops = accounted_row_tops(&heights);
         for (index, top) in tops.iter().enumerate().skip(1) {
@@ -4966,8 +4969,11 @@ mod tests {
                 "row {index} overlaps the row above"
             );
         }
-        // A nominal line is at least font + 4.
-        assert_eq!(centred_slot_height(10.0, font), font + 4.0);
+        // A nominal line is at least font + 4, and a taller row is its
+        // content + 4: the same slot in the centred stack and the
+        // scrolling list.
+        assert_eq!(line_slot_height(10.0, font), font + 4.0);
+        assert_eq!(line_slot_height(80.0, font), 84.0);
     }
 
     /// Side margins follow the reference breakpoints and never eat the
