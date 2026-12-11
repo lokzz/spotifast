@@ -1,6 +1,6 @@
 //! The left panel: navigation and Your Library.
 
-use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Vec2, pos2, vec2};
+use egui::{CornerRadius, Frame, Margin, Rect, Sense, Vec2, pos2, vec2};
 
 use crate::api::models::pick_image;
 use crate::app::App;
@@ -736,22 +736,48 @@ pub(crate) fn rail_width() -> f32 {
     rail_content_width() + f32::from(SIDEBAR_LEFT_INSET) + f32::from(SIDEBAR_RIGHT_INSET)
 }
 
-/// The nav rows' glyph centre, the same x in both states.
+/// The nav rows' glyph centre at rest in the text sidebar.
 fn nav_icon_center_x() -> f32 {
     NAV_ICON_CENTER_X
 }
 
-/// The Library header's glyph centre, the same x in both states.
+/// The Library header's glyph centre at rest in the text sidebar.
 fn library_icon_center_x() -> f32 {
     LIBRARY_ICON_LEFT + LIBRARY_ICON_SIZE / 2.0
 }
 
-/// Where a nav row draws its glyph.
-fn nav_icon_rect(rect: Rect) -> Rect {
-    Rect::from_center_size(
-        pos2(rect.left() + nav_icon_center_x(), rect.center().y),
-        Vec2::splat(NAV_ICON_SIZE),
-    )
+/// The rail's centre in the panel's content coordinates: the middle of the
+/// 80-point column, less the frame's left inset.
+fn rail_icon_center_x() -> f32 {
+    rail_width() / 2.0 - f32::from(SIDEBAR_LEFT_INSET)
+}
+
+/// Where an icon sits between its text-mode x and its rail x, in content
+/// coordinates. `t` is egui's eased animation value: 0 at rest in the text
+/// sidebar, 1 fully in the rail. The line is the same both ways.
+fn icon_x_at(text_x: f32, rail_x: f32, t: f32) -> f32 {
+    egui::lerp(text_x..=rail_x, t.clamp(0.0, 1.0))
+}
+
+/// The two header buttons, right-aligned in the text sidebar: hide, then
+/// create. Returned in that order.
+fn header_button_rects(right: f32, center_y: f32, side: f32, spacing: f32) -> [Rect; 2] {
+    let hide_x = right - side / 2.0;
+    let plus_x = hide_x - side - spacing;
+    [
+        Rect::from_center_size(pos2(hide_x, center_y), Vec2::splat(side)),
+        Rect::from_center_size(pos2(plus_x, center_y), Vec2::splat(side)),
+    ]
+}
+
+/// The two header buttons side by side around the rail's centre, on one
+/// baseline.
+fn rail_button_rects(center_x: f32, center_y: f32, side: f32, spacing: f32) -> [Rect; 2] {
+    let half = (side + spacing) / 2.0;
+    [
+        Rect::from_center_size(pos2(center_x - half, center_y), Vec2::splat(side)),
+        Rect::from_center_size(pos2(center_x + half, center_y), Vec2::splat(side)),
+    ]
 }
 
 /// Which state a drag of the sidebar's edge lands in.
@@ -782,44 +808,116 @@ fn sidebar_snap(
     }
 }
 
-/// The Library glyph at the header's own x, the same in both states.
-fn library_icon(ui: &mut egui::Ui, palette: &Palette) {
-    ui.add_space(LIBRARY_ICON_LEFT);
-    theme::icon(ui, Icon::Library, LIBRARY_ICON_SIZE, palette.secondary);
-}
+/// The Library header in either state. The glyph glides between its
+/// text-mode x and the rail's centre; in the rail the hide and create buttons
+/// share one row under it, then the Show and Sort triggers follow.
+fn sidebar_header(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    locale: Locale,
+    rail: bool,
+    t: f32,
+    shelf: &mut Filter,
+) {
+    let content_left = ui.max_rect().left();
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+    let icon_x = icon_x_at(library_icon_center_x(), rail_icon_center_x(), t);
+    theme::paint_icon(
+        ui,
+        Icon::Library,
+        Rect::from_center_size(
+            pos2(content_left + icon_x, row.center().y),
+            Vec2::splat(LIBRARY_ICON_SIZE),
+        ),
+        LIBRARY_ICON_SIZE,
+        palette.secondary,
+    );
 
-/// The rail's header: the Library glyph, then its two remaining controls
-/// stacked under it on the same axis.
-fn rail_header(app: &mut App, ui: &mut egui::Ui, palette: &Palette, locale: &Locale) {
-    ui.horizontal(|ui| {
-        library_icon(ui, palette);
-    });
-    let center = ui.max_rect().left() + library_icon_center_x();
-    let hide = super::keys::platform_shortcut(
-        &gettext(*locale, "Hide sidebar (Ctrl+B)"),
-        &gettext(*locale, "Hide sidebar (Cmd+B)"),
-    )
-    .to_string();
-    let create = gettext(*locale, "Create a playlist").into_owned();
-    for (id, icon, label) in [
-        ("hide", Icon::PanelLeft, hide),
-        ("create", Icon::Plus, create),
-    ] {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
-        let button = Rect::from_center_size(pos2(center, rect.center().y), Vec2::splat(30.0));
+    let side = theme::icon_button_side(ui.ctx(), 16.0);
+    let spacing = 2.0;
+    let text = header_button_rects(row.right(), row.center().y, side, spacing);
+    let text_from = [
+        text[0].center().x - content_left,
+        text[1].center().x - content_left,
+    ];
+    let store = egui::Id::unique("sidebar-header-text-buttons");
+    // While the text sidebar draws, remember where its buttons sat. The
+    // rail inherits them as the start of the glide after the panel narrows.
+    if !rail {
+        ui.data_mut(|data| data.insert_temp(store, text_from));
+    }
+    let from = if rail {
+        ui.data(|data| data.get_temp::<[f32; 2]>(store))
+            .unwrap_or(text_from)
+    } else {
+        text_from
+    };
+    let half = (side + spacing) / 2.0;
+    let to = [rail_icon_center_x() - half, rail_icon_center_x() + half];
+
+    if !rail && t < 0.15 {
+        // The heading takes the room the buttons leave, a little smaller
+        // where a translation runs long, and gives way entirely in the rail.
+        let heading = gettext(locale, "Library");
+        let room = text[1].left() - 6.0 - (content_left + 46.0);
+        let fits = [15.0, 14.0, 13.0].into_iter().find(|&size| {
+            ui.painter()
+                .layout_no_wrap(heading.to_string(), theme::bold(size), palette.text)
+                .size()
+                .x
+                <= room
+        });
+        if let Some(size) = fits {
+            ui.painter().text(
+                pos2(content_left + 46.0, row.center().y),
+                egui::Align2::LEFT_CENTER,
+                heading,
+                theme::bold(size),
+                palette.text,
+            );
+        }
+    }
+
+    // Off the rail, both buttons share the heading's row. In it they take
+    // one row of their own: the same baseline, side by side on the axis.
+    let pair_y = if rail {
+        ui.add_space(2.0);
+        ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover())
+            .0
+            .center()
+            .y
+    } else {
+        row.center().y
+    };
+
+    let labels = [
+        super::keys::platform_shortcut(
+            &gettext(locale, "Hide sidebar (Ctrl+B)"),
+            &gettext(locale, "Hide sidebar (Cmd+B)"),
+        )
+        .to_string(),
+        gettext(locale, "Create a playlist").into_owned(),
+    ];
+    let rail_pair = rail_button_rects(content_left + rail_icon_center_x(), pair_y, side, spacing);
+    for (index, icon) in [Icon::PanelLeft, Icon::Plus].into_iter().enumerate() {
+        let x = icon_x_at(from[index], to[index], t);
+        let base = if rail { rail_pair[index] } else { text[index] };
+        let rect =
+            Rect::from_center_size(pos2(content_left + x, base.center().y), Vec2::splat(side));
         let response = theme::icon_button_at(
             ui,
-            ui.make_persistent_id(("sidebar-rail", id)),
-            button,
+            ui.make_persistent_id(("sidebar-header", index)),
+            rect,
             icon,
             16.0,
             palette.secondary,
             palette.text,
             false,
-            &label,
+            &labels[index],
         );
         if response.clicked() {
-            if id == "hide" {
+            if index == 0 {
                 app.actions.push(Action::ToggleSidebar);
             } else {
                 app.actions.push(Action::ShowDialog(Dialog::CreatePlaylist {
@@ -830,52 +928,39 @@ fn rail_header(app: &mut App, ui: &mut egui::Ui, palette: &Palette, locale: &Loc
             }
         }
     }
-}
 
-/// The rail's shelf and sort triggers, stacked and centred at the bottom.
-fn rail_controls(app: &mut App, ui: &mut egui::Ui, shelf: &mut Filter, locale: Locale) {
-    let palette = app.palette;
-    let selected = selected_sort(app, *shelf);
-    let offered = library_sorts_offered(app, *shelf);
-    let side = theme::icon_button_side(ui.ctx(), 16.0);
-    egui::Panel::bottom("sidebar-rail-controls")
-        .exact_size(side * 2.0 + 10.0)
-        .resizable(false)
-        .show_separator_line(false)
-        .frame(Frame::new())
-        .show(ui, |ui| {
-            let mut shown = *shelf;
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.add_space(((ui.available_width() - side) / 2.0).max(0.0));
-                let response = theme::icon_button(
-                    ui,
-                    Icon::Library,
-                    16.0,
-                    palette.secondary,
-                    palette.text,
-                    &shelf_label(locale, shown),
-                );
+    if rail {
+        ui.add_space(2.0);
+        let mut shown = *shelf;
+        let selected = selected_sort(app, *shelf);
+        let offered = library_sorts_offered(app, *shelf);
+        let axis = content_left + rail_icon_center_x();
+        for (index, icon, label) in [
+            (0, Icon::Library, shelf_label(locale, shown).to_string()),
+            (1, Icon::Clock, sort_label(locale, selected).to_string()),
+        ] {
+            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover());
+            let rect = Rect::from_center_size(pos2(axis, row.center().y), Vec2::splat(side));
+            let response = theme::icon_button_at(
+                ui,
+                ui.make_persistent_id(("sidebar-rail-trigger", index)),
+                rect,
+                icon,
+                16.0,
+                palette.secondary,
+                palette.text,
+                false,
+                &label,
+            );
+            if index == 0 {
                 shelf_menu(&response, locale, &mut shown);
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.add_space(((ui.available_width() - side) / 2.0).max(0.0));
-                let response = theme::icon_button(
-                    ui,
-                    Icon::Clock,
-                    16.0,
-                    palette.secondary,
-                    palette.text,
-                    &sort_label(locale, selected),
-                );
-                if let Some(sort) = sort_menu_items(&response, locale, selected, &offered) {
-                    app.actions
-                        .push(Action::SetLibrarySort { shelf: shown, sort });
-                }
-            });
-            *shelf = shown;
-        });
+            } else if let Some(sort) = sort_menu_items(&response, locale, selected, &offered) {
+                app.actions
+                    .push(Action::SetLibrarySort { shelf: shown, sort });
+            }
+        }
+        *shelf = shown;
+    }
 }
 
 /// The Library list's scroll bar: a narrow floating handle with no track,
@@ -1256,6 +1341,7 @@ fn nav_row(
     label: &str,
     active: bool,
     text: bool,
+    t: f32,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
     if ui.is_rect_visible(rect) {
@@ -1264,7 +1350,11 @@ fn nav_row(
         } else {
             palette.secondary
         };
-        let icon_rect = nav_icon_rect(rect);
+        let icon_x = icon_x_at(nav_icon_center_x(), rail_icon_center_x(), t);
+        let icon_rect = Rect::from_center_size(
+            pos2(rect.left() + icon_x, rect.center().y),
+            Vec2::splat(NAV_ICON_SIZE),
+        );
         icon.image(color, NAV_ICON_SIZE).paint_at(ui, icon_rect);
         if text {
             ui.painter().text(
@@ -1295,6 +1385,13 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let page = app.page().clone();
     let locale = app.locale;
     let rail = app.settings.sidebar_collapsed;
+    // One eased value drives every icon's glide: 0 in the text sidebar, 1 in
+    // the rail.
+    let icon_t = ui.ctx().animate_value_with_time(
+        egui::Id::unique("sidebar-rail-icons"),
+        if rail { 1.0 } else { 0.0 },
+        crate::motion::seconds(ui.ctx(), ICON_ANIMATION_TIME),
+    );
     ui.add_space(4.0);
     if nav_row(
         ui,
@@ -1303,6 +1400,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
         &gettext(locale, "Home"),
         page == Page::Home,
         !rail,
+        icon_t,
     )
     .clicked()
     {
@@ -1315,6 +1413,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
         &gettext(locale, "Search"),
         page == Page::Search,
         !rail,
+        icon_t,
     )
     .clicked()
     {
@@ -1333,67 +1432,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
         .data(|data| data.get_temp::<Filter>(filter_id))
         .unwrap_or_default();
 
-    if rail {
-        rail_header(app, ui, &palette, &locale);
-        rail_controls(app, ui, &mut filter, locale);
-    } else {
-        ui.horizontal(|ui| {
-            library_icon(ui, &palette);
-            ui.add_space(2.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                if theme::icon_button(
-                    ui,
-                    Icon::PanelLeft,
-                    16.0,
-                    palette.secondary,
-                    palette.text,
-                    super::keys::platform_shortcut(
-                        &gettext(locale, "Hide sidebar (Ctrl+B)"),
-                        &gettext(locale, "Hide sidebar (Cmd+B)"),
-                    ),
-                )
-                .clicked()
-                {
-                    app.actions.push(Action::ToggleSidebar);
-                }
-                // One item never deserved a menu: the plus creates directly.
-                if theme::icon_button(
-                    ui,
-                    Icon::Plus,
-                    16.0,
-                    palette.secondary,
-                    palette.text,
-                    &gettext(locale, "Create a playlist"),
-                )
-                .clicked()
-                {
-                    app.actions.push(Action::ShowDialog(Dialog::CreatePlaylist {
-                        name: String::new(),
-                        public: false,
-                        add_uris: Vec::new(),
-                    }));
-                }
-                // The buttons come first; the heading takes the space left,
-                // a little smaller where a translation runs long, and gives way
-                // to them in the narrowest sidebar, where the icon still names
-                // the section.
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let heading = gettext(locale, "Library");
-                    let room = ui.available_width() - 6.0;
-                    let fits = [15.0, 14.0, 13.0].into_iter().find(|&size| {
-                        ui.painter()
-                            .layout_no_wrap(heading.to_string(), theme::bold(size), palette.text)
-                            .size()
-                            .x
-                            <= room
-                    });
-                    if let Some(size) = fits {
-                        theme::text(ui, heading, theme::bold(size), palette.text);
-                    }
-                });
-            });
-        });
+    sidebar_header(app, ui, &palette, locale, rail, icon_t, &mut filter);
+    if !rail {
         ui.add_space(6.0);
 
         // Show and Sort share one row: the shelf, then the order it is in. The
@@ -2018,21 +2058,57 @@ mod tests {
         assert_eq!(sidebar_snap(210.0, 210.0, false, SNAP_HYSTERESIS), None);
     }
 
-    /// The nav and Library glyphs centre on the same x whether the panel is
-    /// the rail or the text sidebar; neither re-centres with the width.
+    /// Icons start at their text-mode x, end at the rail's centre, move one
+    /// way only, and take the same line back out.
     #[test]
-    fn the_icons_keep_their_x_in_both_states() {
-        let text = Rect::from_min_size(pos2(0.0, 0.0), vec2(210.0, 600.0));
-        let rail = Rect::from_min_size(pos2(0.0, 0.0), vec2(rail_content_width(), 600.0));
-        assert_eq!(
-            nav_icon_rect(text).center().x,
-            nav_icon_rect(rail).center().x
-        );
-        assert_eq!(nav_icon_rect(rail).center().x, nav_icon_center_x());
-        assert_eq!(library_icon_center_x(), 17.0);
-        assert_eq!(
-            library_icon_center_x(),
-            LIBRARY_ICON_LEFT + LIBRARY_ICON_SIZE / 2.0
+    fn the_icons_glide_to_the_rail_centre_and_back() {
+        let rail_x = rail_icon_center_x();
+        assert_eq!(rail_x, rail_width() / 2.0 - f32::from(SIDEBAR_LEFT_INSET));
+        assert_eq!(rail_x, 28.0);
+        for text_x in [nav_icon_center_x(), library_icon_center_x()] {
+            assert_eq!(icon_x_at(text_x, rail_x, 0.0), text_x);
+            assert_eq!(icon_x_at(text_x, rail_x, 1.0), rail_x);
+            assert!(
+                (icon_x_at(text_x, rail_x, 0.5) - (text_x + rail_x) / 2.0).abs() < 0.001,
+                "halfway sits halfway"
+            );
+            // Monotone in between.
+            let mut previous = icon_x_at(text_x, rail_x, 0.0);
+            for step in 1..=10 {
+                let x = icon_x_at(text_x, rail_x, step as f32 / 10.0);
+                assert!(x >= previous, "{text_x} to {rail_x} went backwards");
+                previous = x;
+            }
+            // The reverse path retraces the same points.
+            for step in 0..=10 {
+                let t = step as f32 / 10.0;
+                let forward = icon_x_at(text_x, rail_x, 1.0 - t);
+                let mirror = (text_x + rail_x) - forward;
+                assert!(
+                    (icon_x_at(text_x, rail_x, t) - mirror).abs() < 0.001,
+                    "the way back mirrors the way in"
+                );
+            }
+        }
+    }
+
+    /// The hide and create buttons share one baseline in both layouts.
+    #[test]
+    fn the_header_buttons_share_one_baseline() {
+        let side = 30.0;
+        let spacing = 2.0;
+        let text = header_button_rects(230.0, 100.0, side, spacing);
+        let rail = rail_button_rects(28.0, 140.0, side, spacing);
+        for pair in [text, rail] {
+            assert_eq!(pair[0].top(), pair[1].top());
+            assert_eq!(pair[0].bottom(), pair[1].bottom());
+            assert_eq!(pair[0].height(), side);
+            assert_eq!(pair[1].height(), side);
+        }
+        assert!(text[0].left() > text[1].right(), "hide sits right of plus");
+        assert!(
+            rail[0].right() <= rail[1].left(),
+            "the rail pair does not overlap"
         );
     }
 }
@@ -2053,6 +2129,8 @@ const LIBRARY_ICON_SIZE: f32 = 22.0;
 /// How far either side of the rail/text midpoint a drag may stray before it
 /// snaps, so the edge does not flicker at the boundary.
 const SNAP_HYSTERESIS: f32 = 6.0;
+/// The glide from the text-mode icon x to the rail's centre and back.
+const ICON_ANIMATION_TIME: f32 = 0.3;
 const GRID_MIN_CARD_WIDTH: f32 = 108.0;
 const GRID_MAX_COLUMNS: usize = 4;
 const GRID_TEXT_HEIGHT: f32 = 44.0;
