@@ -3041,9 +3041,10 @@ fn render_body(
         return (None, None);
     };
     if result.instrumental {
-        widgets::empty_state(
+        centred_state(
             ui,
             palette,
+            viewport,
             Icon::Music,
             &gettext(app.locale, "Instrumental"),
             &gettext(app.locale, "No timed lyrics for this track."),
@@ -3051,11 +3052,11 @@ fn render_body(
         return (None, None);
     }
     let Some(mode) = derived_mode else {
-        unavailable_face(ui, palette);
+        unavailable_face(ui, palette, viewport);
         return (None, None);
     };
     if !result.fills(mode) {
-        unavailable_face(ui, palette);
+        unavailable_face(ui, palette, viewport);
         return (None, None);
     }
 
@@ -3195,12 +3196,16 @@ fn centred_loading(
     );
 }
 
-/// The no-lyrics state: icon tile, title and body centred in the view.
-fn centred_no_lyrics(
+/// A centred empty state: icon tile, title and body centred in the
+/// lyrics area (below the mode tabs, above the player bar — the
+/// `viewport` every caller passes).
+fn centred_state(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
-    locale: crate::i18n::Locale,
     viewport: Rect,
+    icon: Icon,
+    title: &str,
+    body: &str,
 ) {
     // tile 48 + gap 12 + title + gap 4 + body
     let block = centred_block(viewport, 98.0);
@@ -3208,29 +3213,50 @@ fn centred_no_lyrics(
     let tile = Rect::from_min_size(block.min, vec2(48.0, 48.0));
     let tile = Rect::from_center_size(pos2(block.center().x, tile.center().y), vec2(48.0, 48.0));
     painter.rect_filled(tile, 10.0, palette.secondary.gamma_multiply(0.16));
-    theme::paint_icon(ui, Icon::Mic, tile, 24.0, palette.dim);
+    theme::paint_icon(ui, icon, tile, 24.0, palette.dim);
     let title_rect = painter.text(
         pos2(block.center().x, tile.bottom() + 12.0),
         egui::Align2::CENTER_TOP,
-        gettext(locale, "No lyrics"),
+        title,
         theme::semibold(15.0),
         palette.text,
     );
     painter.text(
         pos2(block.center().x, title_rect.bottom() + 4.0),
         egui::Align2::CENTER_TOP,
-        gettext(locale, "No lyrics found for this track."),
+        body,
         theme::regular(12.0),
         palette.secondary,
     );
 }
 
-/// The `(• _ • )` face for a mode no stored result fills.
-fn unavailable_face(ui: &mut egui::Ui, palette: &theme::Palette) {
-    ui.vertical_centered(|ui| {
-        ui.add_space(40.0);
-        theme::text(ui, "(• _ • )", theme::regular(20.0), palette.secondary);
-    });
+/// The no-lyrics state, centred in the lyrics area.
+fn centred_no_lyrics(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: crate::i18n::Locale,
+    viewport: Rect,
+) {
+    centred_state(
+        ui,
+        palette,
+        viewport,
+        Icon::Mic,
+        &gettext(locale, "No lyrics"),
+        &gettext(locale, "No lyrics found for this track."),
+    );
+}
+
+/// The `(• _ • )` face for a mode no stored result fills, centred in
+/// the lyrics area like the other empty states.
+fn unavailable_face(ui: &mut egui::Ui, palette: &theme::Palette, viewport: Rect) {
+    ui.painter().text(
+        viewport.center(),
+        egui::Align2::CENTER_CENTER,
+        "(• _ • )",
+        theme::regular(20.0),
+        palette.secondary,
+    );
 }
 
 /// The ALT (provider translation) lines for `result`, when the selected
@@ -5214,6 +5240,84 @@ mod tests {
                 "off-centre in {viewport:?}"
             );
             assert!(block.top() > viewport.top() && block.bottom() < viewport.bottom());
+        }
+    }
+
+    /// The sad-face and no-lyrics blocks paint centred in the lyrics
+    /// area (below the tabs, above the player bar) at any offset, not
+    /// top-anchored: measured painted bounds centre on the viewport.
+    #[test]
+    fn painted_empty_states_centre_in_the_viewport() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let palette = crate::theme::Palette::dark();
+        for viewport in [
+            egui::Rect::from_min_size(egui::pos2(0.0, 90.0), egui::vec2(900.0, 600.0)),
+            egui::Rect::from_min_size(egui::pos2(260.0, 120.0), egui::vec2(700.0, 500.0)),
+        ] {
+            for paint_face in [true, false] {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1280.0, 800.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        if paint_face {
+                            super::unavailable_face(ui, &palette, viewport);
+                        } else {
+                            super::centred_no_lyrics(
+                                ui,
+                                &palette,
+                                crate::i18n::Locale::English,
+                                viewport,
+                            );
+                        }
+                    },
+                );
+                output.textures_delta.clear();
+                let mut bounds: Option<egui::Rect> = None;
+                fn grow(bounds: &mut Option<egui::Rect>, rect: egui::Rect) {
+                    *bounds = Some(match bounds {
+                        Some(existing) => existing.union(rect),
+                        None => rect,
+                    });
+                }
+                fn collect(shape: &egui::epaint::Shape, bounds: &mut Option<egui::Rect>) {
+                    match shape {
+                        egui::Shape::Text(text) => {
+                            // Line-box bounds (what alignment centres),
+                            // not glyph ink (which sits inside them).
+                            grow(bounds, text.galley.rect.translate(text.pos.to_vec2()));
+                        }
+                        egui::Shape::Rect(rect_shape) => grow(bounds, rect_shape.rect),
+                        egui::Shape::Vec(inner) => {
+                            for shape in inner {
+                                collect(shape, bounds);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                for clipped in &output.shapes {
+                    collect(&clipped.shape, &mut bounds);
+                }
+                let bounds = bounds.expect("empty state painted something");
+                let centre = bounds.center();
+                let drift = (centre - viewport.center()).length();
+                assert!(
+                    drift < 3.0,
+                    "{kind} painted centre {centre} vs viewport centre {} in {viewport:?}",
+                    viewport.center(),
+                    kind = if paint_face {
+                        "sad face"
+                    } else {
+                        "no-lyrics block"
+                    }
+                );
+            }
         }
     }
 
