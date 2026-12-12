@@ -4714,6 +4714,17 @@ struct StackFrame {
     tops: Vec<(usize, f32)>,
 }
 
+/// The egui temp ids the centred stack created for one track, so a track
+/// change can drop the previous track's animation state instead of
+/// leaving four entries per line in the temp map for the whole session.
+#[derive(Clone)]
+struct TrackIds {
+    uri: String,
+    animations: Vec<egui::Id>,
+    swap: egui::Id,
+    frame: egui::Id,
+}
+
 fn centred_stack(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -4732,6 +4743,23 @@ fn centred_stack(
     tempo_period: f64,
 ) {
     let ctx = ui.ctx().clone();
+    // Drop the previous track's animation state: growth, colour, next-up,
+    // visibility, swap and stack-frame ids would otherwise stay in the
+    // temp map for the rest of the session, four entries per line per
+    // track.
+    let ids_key = ui.make_persistent_id(("lyric-track-ids", salt, karaoke));
+    if let Some(previous) = ctx.data_mut(|data| data.get_temp::<TrackIds>(ids_key))
+        && previous.uri != uri
+    {
+        ctx.data_mut(|data| {
+            for id in &previous.animations {
+                data.remove::<TimedAnimation>(*id);
+            }
+            data.remove::<SwapAnim>(previous.swap);
+            data.remove::<StackFrame>(previous.frame);
+        });
+    }
+    let recorded: std::cell::RefCell<Vec<egui::Id>> = std::cell::RefCell::new(Vec::new());
     let before = crate::settings::clamp_lyrics_lines(app.settings.lyrics_lines_before);
     let after = crate::settings::clamp_lyrics_lines(app.settings.lyrics_lines_after);
     let (start, end) = window_slice(rows, active, before, after);
@@ -4756,12 +4784,9 @@ fn centred_stack(
             &ctx,
             row_transition_seconds(anim_index(index), tempo_period) as f32,
         );
-        let scale = animated_value(
-            &ctx,
-            ui.make_persistent_id(("lyric-growth", salt, uri, karaoke, index)),
-            target,
-            duration,
-        );
+        let id = ui.make_persistent_id(("lyric-growth", salt, uri, karaoke, index));
+        recorded.borrow_mut().push(id);
+        let scale = animated_value(&ctx, id, target, duration);
         (scale, (scale - target).abs() > 1e-4)
     };
     // Colour rides the same tempo-scaled transition as the growth, as
@@ -4771,12 +4796,9 @@ fn centred_stack(
             &ctx,
             row_transition_seconds(anim_index(index), tempo_period) as f32,
         );
-        animated_value(
-            &ctx,
-            ui.make_persistent_id(("lyric-lit", salt, uri, karaoke, index)),
-            if focused_look { 1.0 } else { 0.0 },
-            duration,
-        )
+        let id = ui.make_persistent_id(("lyric-lit", salt, uri, karaoke, index));
+        recorded.borrow_mut().push(id);
+        animated_value(&ctx, id, if focused_look { 1.0 } else { 0.0 }, duration)
     };
     // Compact adopts the scrolling list's pitch: slot height plus the
     // item spacing egui puts between allocated rows in flow layout
@@ -4867,9 +4889,11 @@ fn centred_stack(
         }
         let (grown, growing) = grown_for(index);
         let lit = lit_for(index, active_look);
+        let nextup_id = ui.make_persistent_id(("lyric-nextup", salt, uri, karaoke, index));
+        recorded.borrow_mut().push(nextup_id);
         let nextup_lit = animated_value(
             &ctx,
-            ui.make_persistent_id(("lyric-nextup", salt, uri, karaoke, index)),
+            nextup_id,
             if is_next_up(index) { 1.0 } else { 0.0 },
             crate::motion::seconds(
                 &ctx,
@@ -5049,9 +5073,11 @@ fn centred_stack(
         // opacity on its padding line): a line leaving the range keeps
         // a painted presence while it glides out, and the line entering
         // fades in, instead of appearing or vanishing at the swap.
+        let visible_id = ui.make_persistent_id(("lyric-visible", salt, uri, karaoke, index));
+        recorded.borrow_mut().push(visible_id);
         let visible = animated_value(
             &ctx,
-            ui.make_persistent_id(("lyric-visible", salt, uri, karaoke, index)),
+            visible_id,
             if item.in_range { 1.0 } else { 0.0 },
             crate::motion::seconds(
                 &ctx,
@@ -5192,6 +5218,21 @@ fn centred_stack(
     if fading {
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
+    // Record every animation id this frame used, so the next track can
+    // drop them all (this must come after painting, which creates the
+    // visibility ids).
+    let animations: Vec<egui::Id> = recorded.borrow_mut().drain(..).collect();
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            ids_key,
+            TrackIds {
+                uri: uri.to_string(),
+                animations,
+                swap: swap_id,
+                frame: frame_id,
+            },
+        );
+    });
 }
 
 fn row_start(row: &TimedRow) -> Option<u32> {
@@ -7746,6 +7787,103 @@ mod tests {
             text_centre(&after, "Current").is_some(),
             "popover closed after picking a dropdown option"
         );
+    }
+
+    /// Changing track drops the previous track's per-line animation
+    /// entries from egui's temp map instead of leaving four per line there
+    /// for the rest of the session.
+    #[test]
+    fn a_track_change_drops_the_previous_tracks_animation_state() {
+        use super::{RowColours, TimedRow};
+        use crate::app::{App, AppOptions};
+        use crate::lyrics_view::{ComposedLine, RichText};
+        use crate::paths::AppDirs;
+        let root = std::env::temp_dir().join(format!("spotifast-track-ids-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let waker = crate::backend::Waker::default();
+        let mut app = App::new(
+            &waker,
+            AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            crate::settings::Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        app.reveal_theme_changes = false;
+        let rows: Vec<TimedRow> = (0..8)
+            .map(|index| {
+                TimedRow::Text(ComposedLine {
+                    main: RichText::plain(format!("line {index}")),
+                    stacked: None,
+                    below: None,
+                    at_ms: Some(index as u32 * 3000),
+                    end_at_ms: None,
+                })
+            })
+            .collect();
+        let colours = RowColours {
+            active: egui::Color32::WHITE,
+            quiet: egui::Color32::GRAY,
+            next_up: egui::Color32::LIGHT_GRAY,
+        };
+        let content = egui::Rect::from_min_size(egui::pos2(100.0, 0.0), egui::vec2(900.0, 600.0));
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut frame = 0u32;
+        let mut paint = |uri: &str, active: usize| {
+            frame += 1;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    time: Some(f64::from(frame) * 0.05),
+                    ..Default::default()
+                },
+                |ui| {
+                    super::centred_stack(
+                        &mut app,
+                        ui,
+                        &crate::theme::Palette::dark(),
+                        content,
+                        "track-ids-test",
+                        uri,
+                        &rows,
+                        active,
+                        active as u32 * 3000,
+                        32.0,
+                        &colours,
+                        egui::Align::Center,
+                        false,
+                        &|_| false,
+                        0.25,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+        };
+        for _ in 0..3 {
+            paint("spotify:track:first", 0);
+        }
+        let after_first = ctx.data(|data| data.count::<super::TimedAnimation>());
+        for _ in 0..3 {
+            paint("spotify:track:second", 4);
+        }
+        let after_second = ctx.data(|data| data.count::<super::TimedAnimation>());
+        assert!(after_first <= 16, "first track grew to {after_first}");
+        assert!(
+            after_second <= 16,
+            "the previous track's animation state accumulated: {after_second} entries"
+        );
+        app.backend.shutdown();
     }
 
     /// The stack's animation state is per mode: switching between Synced
