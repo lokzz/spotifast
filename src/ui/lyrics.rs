@@ -23,7 +23,7 @@ use crate::lyrics_view::{
     adjusted_animation_indices, centred_stack_offset, compose_lines, derive_mode,
     find_next_line_start, karaoke_below_text, next_line_index, next_up_armed, next_up_glide,
     next_up_lead_ms, pause_before_timer_text, process_pause_lines, reveal_progress,
-    row_transition_seconds, tempo_period_seconds, timer_text, window_slice,
+    row_transition_seconds, timer_text, window_slice,
 };
 use crate::model::{Action, Loadable};
 use crate::settings::LyricsAlignment;
@@ -1742,6 +1742,25 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
         .unwrap_or_default();
     let tempo_on = settings.lyrics_tempo_override;
     let tempo_value = crate::settings::clamp_lyrics_tempo_value(settings.lyrics_tempo_value);
+    // With the override off the readout is the song's own tempo period
+    // (the reference's liveTempo), not the pinned value it would use.
+    let live_tempo = app
+        .lyrics_uri
+        .as_deref()
+        .and_then(|uri| {
+            app.lyrics_tempo_cache
+                .iter()
+                .rev()
+                .find(|(held_uri, _)| held_uri == uri)
+        })
+        .map(|(_, bpm)| crate::lyrics_view::tempo_period_seconds(*bpm));
+    let shown_tempo = if tempo_on {
+        tempo_value
+    } else {
+        live_tempo
+            .map(|period| period as f32)
+            .unwrap_or(tempo_value)
+    };
     let mut new_centred: Option<bool> = None;
     let mut new_track: Option<i32> = None;
     let mut new_tempo_on: Option<bool> = None;
@@ -1782,8 +1801,9 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                             }
                         } else {
                             // Locked while the override is off: no buttons
-                            // to click, and the denied cursor says so.
-                            panel_stepper_locked(ui, palette, &format!("{tempo_value:.2}s"));
+                            // to click, and the denied cursor says so. The
+                            // value shown is the song's own tempo.
+                            panel_stepper_locked(ui, palette, &format!("{shown_tempo:.2}s"));
                         }
                     });
                     panel_row(ui, palette, locale, &gettext(locale, "Override"), |ui| {
@@ -4054,20 +4074,7 @@ fn timed_rows(
     let lead_ms = next_up_lead_ms(f64::from(settings.lyrics_nextup_time));
     let is_next_up =
         |index: usize| next_up_armed(&rows, active, position, lead_ms, karaoke) == Some(index);
-    let tempo_period = if app.settings.lyrics_tempo_override {
-        f64::from(crate::settings::clamp_lyrics_tempo_value(
-            app.settings.lyrics_tempo_value,
-        ))
-    } else if let Some((_, bpm)) = app
-        .lyrics_tempo_cache
-        .iter()
-        .rev()
-        .find(|(held_uri, _)| held_uri == uri)
-    {
-        tempo_period_seconds(*bpm)
-    } else {
-        0.25
-    };
+    let tempo_period = app.lyrics_tempo_period(uri);
     if settings.lyrics_centred_stack {
         centred_stack(
             app,

@@ -5243,6 +5243,28 @@ impl App {
         })
     }
 
+    /// The lyric transition period for `uri`: the pinned override when it
+    /// is on, else the track's measured tempo mapped to a period, else the
+    /// reference's default. The menu's readout and the renderer both read
+    /// this, so turning the override off shows (and uses) the song's own
+    /// tempo again instead of the pinned value.
+    pub fn lyrics_tempo_period(&self, uri: &str) -> f64 {
+        if self.settings.lyrics_tempo_override {
+            return f64::from(crate::settings::clamp_lyrics_tempo_value(
+                self.settings.lyrics_tempo_value,
+            ));
+        }
+        if let Some((_, bpm)) = self
+            .lyrics_tempo_cache
+            .iter()
+            .rev()
+            .find(|(held_uri, _)| held_uri == uri)
+        {
+            return crate::lyrics_view::tempo_period_seconds(*bpm);
+        }
+        0.25
+    }
+
     /// The total lyric delay for `uri` (global plus its own), clamped.
     pub fn lyrics_delay_for(&self, uri: &str) -> i32 {
         let track = self
@@ -27412,6 +27434,32 @@ mod tests {
         );
         app.reveal_theme_changes = false;
         app
+    }
+
+    /// The track-tempo override only pins the animation period while it
+    /// is on: turning it off returns both the shown and the used value to
+    /// the song's own measured tempo, and the value after an on/off round
+    /// trip is exactly the one from before the override was ever touched.
+    #[test]
+    fn the_tempo_override_off_restores_the_song_tempo() {
+        let mut app = test_app("tempo-override-off");
+        let uri = "spotify:track:tempo";
+        app.lyrics_uri = Some(uri.to_string());
+        app.lyrics_tempo_cache.push((uri.to_string(), 120.0));
+        let never_touched = app.lyrics_tempo_period(uri);
+        assert!((never_touched - crate::lyrics_view::tempo_period_seconds(120.0)).abs() < 1e-9);
+
+        app.settings.lyrics_tempo_override = true;
+        app.settings.lyrics_tempo_value = 0.05;
+        let pinned = app.lyrics_tempo_period(uri);
+        assert!((pinned - 0.05).abs() < 1e-6, "pinned period {pinned}");
+
+        app.settings.lyrics_tempo_override = false;
+        let restored = app.lyrics_tempo_period(uri);
+        assert!(
+            (restored - never_touched).abs() < 1e-9,
+            "override off kept {restored}, song tempo is {never_touched}"
+        );
     }
 
     /// #1233: pages are made sure of on every frame. A playlist whose songs
