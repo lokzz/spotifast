@@ -3029,7 +3029,7 @@ mod tests {
     }
 
     #[test]
-    fn translated_lyrics_controls_keep_follow_retry_and_fullscreen_actions() {
+    fn translated_lyrics_controls_keep_retry_and_fullscreen_actions() {
         use crate::i18n::{Locale, gettext, pgettext};
         use clap::ValueEnum;
         use egui::accesskit::{Action as AccessibleAction, Role};
@@ -3043,15 +3043,17 @@ mod tests {
             app.lyrics_following = false;
             accessible_frame(&ctx, &mut app, vec![]);
             let tree = accessible_frame(&ctx, &mut app, vec![]);
-            let follow =
-                accessible_node(&tree, &pgettext(locale, "lyrics", "Follow"), Role::Button);
-            accessible_frame(
-                &ctx,
-                &mut app,
-                vec![accessible_action(follow, AccessibleAction::Click, None)],
+            // Following is automatic now: the page offers no Follow control
+            // in either surface, so the button that used to resume it is
+            // gone and nothing needs clicking.
+            let follow = pgettext(locale, "lyrics", "Follow");
+            assert!(
+                !tree
+                    .nodes
+                    .iter()
+                    .any(|(_, node)| node.label() == Some(follow.as_ref())),
+                "{locale:?}: the page still offers Follow"
             );
-            assert!(app.lyrics_following);
-            let tree = accessible_frame(&ctx, &mut app, vec![]);
             let expand =
                 accessible_node(&tree, &gettext(locale, "Full screen lyrics"), Role::Button);
             accessible_frame(
@@ -3060,17 +3062,14 @@ mod tests {
                 vec![accessible_action(expand, AccessibleAction::Click, None)],
             );
             assert!(app.lyrics_fullscreen.is_some());
-            app.lyrics_following = false;
             let tree = accessible_frame(&ctx, &mut app, vec![]);
-            let follow =
-                accessible_node(&tree, &pgettext(locale, "lyrics", "Follow"), Role::Button);
-            accessible_frame(
-                &ctx,
-                &mut app,
-                vec![accessible_action(follow, AccessibleAction::Click, None)],
+            assert!(
+                !tree
+                    .nodes
+                    .iter()
+                    .any(|(_, node)| node.label() == Some(follow.as_ref())),
+                "{locale:?}: full screen still offers Follow"
             );
-            assert!(app.lyrics_following);
-            let tree = accessible_frame(&ctx, &mut app, vec![]);
             let leave = accessible_node(
                 &tree,
                 &gettext(locale, "Leave full screen (Esc)"),
@@ -3100,8 +3099,9 @@ mod tests {
         }
     }
 
-    /// The lyrics page keeps Follow and the full-screen button, and no
+    /// The lyrics page keeps the full-screen and cluster controls, and no
     /// longer repeats the track and cover the player bar already shows.
+    /// Following is automatic, so the old Follow button is gone.
     #[test]
     fn the_lyrics_page_keeps_its_controls_and_drops_the_track_heading() {
         use crate::i18n::{gettext, pgettext};
@@ -3145,12 +3145,18 @@ mod tests {
             &gettext(app.locale, "Full screen lyrics"),
             Role::Button,
         );
-        accessible_node(
-            &tree,
-            &pgettext(app.locale, "lyrics", "Follow"),
-            Role::Button,
+        accessible_node(&tree, &gettext(app.locale, "Adjustments"), Role::Button);
+        accessible_node(&tree, &gettext(app.locale, "Providers"), Role::Button);
+        // Following is automatic in the rewritten page: there is no Follow
+        // control to click, on the page or anywhere in its cluster.
+        let follow = pgettext(app.locale, "lyrics", "Follow");
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some(follow.as_ref())),
+            "the rewritten page offers no Follow control"
         );
-        accessible_node(&tree, "Aa", Role::Button);
         app.backend.shutdown();
     }
 
