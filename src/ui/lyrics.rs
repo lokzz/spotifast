@@ -2126,7 +2126,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                     if minus || plus {
                                         new_line_spacing = Some(
                                             crate::settings::clamp_lyrics_line_spacing(
-                                                line_spacing + step_delta(minus, plus, 1.0),
+                                                line_spacing + step_delta(minus, plus, 4.0),
                                             ),
                                         );
                                     }

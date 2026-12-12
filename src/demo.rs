@@ -3214,8 +3214,8 @@ mod tests {
             vec![accessible_action(more, AccessibleAction::Click, None)],
         );
         assert!(
-            (app.settings.lyrics_line_spacing - 28.0).abs() < 1e-4,
-            "one step is one point: {}",
+            (app.settings.lyrics_line_spacing - 31.0).abs() < 1e-4,
+            "one step is four points: {}",
             app.settings.lyrics_line_spacing
         );
         app.actions.push(Action::SetLyricsLineSpacing(999.0));
