@@ -3689,6 +3689,10 @@ msgstr "更新至 {version}"
 msgid "What do you want to play?"
 msgstr "想播放什麼？"
 
+#: src/ui/topbar.rs:502
+msgid "Logged in as"
+msgstr "已登入為"
+
 #: src/ui/topbar.rs:561
 msgid ""
 "Spotifast is offline. Reconnecting automatically when connection returns."

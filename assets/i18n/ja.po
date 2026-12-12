@@ -3805,6 +3805,10 @@ msgstr "{version}にアップデート"
 msgid "What do you want to play?"
 msgstr "何を再生しますか？"
 
+#: src/ui/topbar.rs:502
+msgid "Logged in as"
+msgstr "ログイン中:"
+
 #: src/ui/topbar.rs:561
 msgid ""
 "Spotifast is offline. Reconnecting automatically when connection returns."

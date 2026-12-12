@@ -492,7 +492,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             ui.add_space(10.0);
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
-                                theme::text(ui, &name, theme::semibold(14.0), palette.text);
+                                // "Logged in as" is a dimmed prefix at the
+                                // palette's secondary colour; the name keeps
+                                // the normal text colour and size.
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    theme::text(
+                                        ui,
+                                        gettext(locale, "Logged in as"),
+                                        theme::semibold(14.0),
+                                        palette.secondary,
+                                    );
+                                    theme::text(ui, &name, theme::semibold(14.0), palette.text);
+                                });
                                 if let Some(product) =
                                     app.user.as_ref().and_then(|user| user.product.clone())
                                 {

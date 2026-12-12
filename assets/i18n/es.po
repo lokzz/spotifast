@@ -3840,6 +3840,10 @@ msgstr "Actualizar a {version}"
 msgid "What do you want to play?"
 msgstr "¿Qué quieres reproducir?"
 
+#: src/ui/topbar.rs:502
+msgid "Logged in as"
+msgstr "Sesión iniciada como"
+
 #: src/ui/topbar.rs:561
 msgid ""
 "Spotifast is offline. Reconnecting automatically when connection returns."

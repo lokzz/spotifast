@@ -3645,6 +3645,10 @@ msgstr ""
 msgid "What do you want to play?"
 msgstr ""
 
+#: src/ui/topbar.rs:502
+msgid "Logged in as"
+msgstr ""
+
 #: src/ui/topbar.rs:561
 msgid ""
 "Spotifast is offline. Reconnecting automatically when connection returns."

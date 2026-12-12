@@ -3857,6 +3857,10 @@ msgstr "Оновити до {version}"
 msgid "What do you want to play?"
 msgstr "Що хочете послухати?"
 
+#: src/ui/topbar.rs:502
+msgid "Logged in as"
+msgstr "Ви увійшли як"
+
 #: src/ui/topbar.rs:561
 msgid ""
 "Spotifast is offline. Reconnecting automatically when connection returns."

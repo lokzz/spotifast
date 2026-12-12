@@ -3830,6 +3830,10 @@ msgstr "Bijwerken naar {version}"
 msgid "What do you want to play?"
 msgstr "Wat wil je afspelen?"
 
+#: src/ui/topbar.rs:502
+msgid "Logged in as"
+msgstr "Ingelogd als"
+
 #: src/ui/topbar.rs:561
 msgid ""
 "Spotifast is offline. Reconnecting automatically when connection returns."

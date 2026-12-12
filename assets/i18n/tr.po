@@ -3827,6 +3827,10 @@ msgstr "{version} sürümüne güncelle"
 msgid "What do you want to play?"
 msgstr "Ne çalmak istersiniz?"
 
+#: src/ui/topbar.rs:502
+msgid "Logged in as"
+msgstr "Oturum açıldı:"
+
 #: src/ui/topbar.rs:561
 msgid ""
 "Spotifast is offline. Reconnecting automatically when connection returns."
