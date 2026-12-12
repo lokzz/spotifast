@@ -458,6 +458,16 @@ pub(super) fn spotify_access_control(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// The character-spacing readout and the value a step writes, taken from
+/// the clamped value: a hand-edited outlier shows what the view actually
+/// draws, and a step moves from there.
+fn char_spacing_step(stored: f32, delta: f32) -> (f32, Option<f32>) {
+    let current = crate::settings::clamp_lyrics_char_spacing(stored);
+    let stepped = crate::settings::clamp_lyrics_char_spacing(current + delta);
+    let changed = (stepped - current).abs() > 0.001;
+    (current, changed.then_some(stepped))
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
@@ -1660,21 +1670,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        let mut spacing = app.settings.lyrics_char_spacing;
-                        if theme::soft_button(ui, &palette, None, "+", false).clicked() {
-                            spacing = crate::settings::clamp_lyrics_char_spacing(spacing + 0.1);
+                        let (current, plus_step) =
+                            char_spacing_step(app.settings.lyrics_char_spacing, 0.1);
+                        if theme::soft_button(ui, &palette, None, "+", false).clicked()
+                            && let Some(next) = plus_step
+                        {
+                            app.actions.push(Action::SetLyricsCharSpacing(next));
                         }
                         theme::text(
                             ui,
-                            format!("{spacing:.1}x"),
+                            format!("{current:.1}x"),
                             theme::medium(13.5),
                             palette.text,
                         );
-                        if theme::soft_button(ui, &palette, None, "-", false).clicked() {
-                            spacing = crate::settings::clamp_lyrics_char_spacing(spacing - 0.1);
-                        }
-                        if (spacing - app.settings.lyrics_char_spacing).abs() > 0.001 {
-                            app.actions.push(Action::SetLyricsCharSpacing(spacing));
+                        if theme::soft_button(ui, &palette, None, "-", false).clicked()
+                            && let Some(next) =
+                                char_spacing_step(app.settings.lyrics_char_spacing, -0.1).1
+                        {
+                            app.actions.push(Action::SetLyricsCharSpacing(next));
                         }
                     });
                 },
@@ -2780,6 +2793,21 @@ fn eq_curve(ui: &mut egui::Ui, palette: &Palette, settings: &crate::eq::EqSettin
 #[cfg(test)]
 mod tests {
     use super::{RELEASE_NOTES_URL, RowText, row_matches, section_matches};
+
+    /// A hand-edited character spacing shows and steps from the clamp, not
+    /// from the stored outlier.
+    #[test]
+    fn the_char_spacing_row_reads_the_clamped_value() {
+        assert_eq!(super::char_spacing_step(9.0, 0.1), (3.0, None));
+        let (shown, step) = super::char_spacing_step(9.0, -0.1);
+        assert_eq!(shown, 3.0);
+        assert!((step.unwrap() - 2.9).abs() < 1e-4, "{step:?}");
+        assert_eq!(super::char_spacing_step(3.0, 0.1), (3.0, None));
+        let (shown, step) = super::char_spacing_step(1.0, 0.1);
+        assert_eq!(shown, 1.0);
+        assert!((step.unwrap() - 1.1).abs() < 1e-4);
+        assert_eq!(super::char_spacing_step(0.3, -0.1), (0.3, None));
+    }
 
     /// macOS has a menu bar where Linux and Windows have a tray, and the
     /// start-up choices say so (#1006).
