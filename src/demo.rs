@@ -1777,6 +1777,23 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     }
                 }
             }
+            // A long playlist whose loaded window starts at song 1001, so
+            // its row numbers take four digits under the headings.
+            "deep-playlist" => {
+                if let Some(page) = app.playlist_pages.get_mut("pl1") {
+                    page.items.base_offset = 1000;
+                    // No total, so the rows are just the loaded window:
+                    // the headings stay in view above the four-digit
+                    // numbers instead of the page starting 1000 rows above
+                    // them.
+                    page.items.total = None;
+                    page.items.next_offset = None;
+                    page.items.revision += 1;
+                    if let Some(playlist) = page.playlist.get_mut() {
+                        playlist.tracks = Some(crate::api::models::TrackCount { total: 1600 });
+                    }
+                }
+            }
             // A playlist and owner longer than a narrow Library row holds,
             // so a capture shows where a row's two lines end.
             "long-library-name" => {
