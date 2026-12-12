@@ -905,9 +905,11 @@ fn titled_panel(
     width: f32,
     rows: impl FnOnce(&mut egui::Ui),
 ) {
+    // No stroke of our own: the hosting Menu's surface already draws
+    // the 1px hairline ring, and a second stroke on the same edge
+    // read as a thick border.
     egui::Frame::new()
         .fill(palette.panel)
-        .stroke(egui::Stroke::new(1.0, palette.outline))
         .corner_radius(8.0)
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
