@@ -3614,6 +3614,7 @@ fn cluster_extends(c: char) -> bool {
 /// width plus the scaled space after the word, except at row ends),
 /// the width of each wrapped sub-row, and the total height. All in
 /// scaled (growth-applied) coordinates.
+#[derive(Clone)]
 struct WordRows {
     words: Vec<(std::sync::Arc<egui::Galley>, f32, usize)>,
     row_widths: Vec<f32>,
@@ -3696,6 +3697,8 @@ fn layout_word_rows(
     scale: f32,
     char_spacing: f32,
 ) -> WordRows {
+    #[cfg(test)]
+    count_row_layout();
     if crate::bidi::has_rtl(text) {
         // A line that merely starts with Latin can still hold a Hebrew or
         // Arabic phrase: any RTL run means the whole line must be shaped
@@ -3927,7 +3930,66 @@ fn layout_ruby_rows(
     }
 }
 
+/// Counts row layouts in tests, to prove the scrolling list reuses them.
+/// Thread-local so parallel tests cannot see each other's counts.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ROW_LAYOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn count_row_layout() {
+    ROW_LAYOUTS.with(|count| count.set(count.get() + 1));
+}
+
+/// The laid-out rows of a scrolling list, reused until an input that
+/// shapes them changes. One cache per surface (the track is part of the
+/// key), so a track change replaces it instead of accumulating.
+#[derive(Clone, Default)]
+struct RowVisualCache {
+    key: Option<VisualKey>,
+    rows: std::collections::HashMap<(usize, [u8; 4], bool), RowVisual>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct VisualKey {
+    uri: String,
+    width: u32,
+    font: u32,
+    char_spacing: u32,
+    karaoke: bool,
+}
+
+/// A row's layout from the cache, shaping it only on a miss.
+fn cached_visual(
+    ctx: &egui::Context,
+    id: egui::Id,
+    key: &VisualKey,
+    row: usize,
+    colour: Color32,
+    hovered: bool,
+    make: impl FnOnce() -> RowVisual,
+) -> RowVisual {
+    let mut cache = ctx
+        .data_mut(|data| data.get_temp::<RowVisualCache>(id))
+        .unwrap_or_default();
+    if cache.key.as_ref() != Some(key) {
+        cache = RowVisualCache {
+            key: Some(key.clone()),
+            rows: std::collections::HashMap::new(),
+        };
+    }
+    let entry = cache
+        .rows
+        .entry((row, colour.to_array(), hovered))
+        .or_insert_with(make);
+    let visual = entry.clone();
+    ctx.data_mut(|data| data.insert_temp(id, cache));
+    visual
+}
+
 /// One laid-out row: galleys ready to paint, with heights accounted.
+#[derive(Clone)]
 struct RowVisual {
     /// The main text galley (text rows), already scaled for growth.
     main: Option<std::sync::Arc<egui::Galley>>,
@@ -4127,6 +4189,8 @@ fn layout_karaoke_row(
     below_color: Color32,
     char_spacing: f32,
 ) -> RowVisual {
+    #[cfg(test)]
+    count_row_layout();
     // Fixed layout as in layout_text_row: words laid out at the quiet
     // size and wrapped at the full width (compared in scaled coords),
     // so sub-row breaks never move while the line grows. Word texts
@@ -5340,6 +5404,18 @@ fn scrolling_list(
     let spacing_delta = line_spacing_delta(app.settings.lyrics_line_spacing);
     let animation = crate::motion::scroll(ui.ctx(), 0.45);
     let was_unpositioned = app.lyrics_line_shown.is_none();
+    let cache_id = ui.make_persistent_id((
+        "lyric-row-visuals",
+        salt,
+        if karaoke { "karaoke" } else { "text" },
+    ));
+    let visual_key = VisualKey {
+        uri: uri.to_string(),
+        width: content.width().to_bits(),
+        font: font_size.to_bits(),
+        char_spacing: char_spacing.to_bits(),
+        karaoke,
+    };
     let padding = (content.height() / 2.0 - 99.0 - font_size).max(24.0);
     let mut scroll_target: Option<Rect> = None;
     // The scroll area fills the content rect exactly, so painted x
@@ -5370,26 +5446,46 @@ fn scrolling_list(
                     colours.quiet
                 };
                 let visual = match row {
-                    TimedRow::Text(line) => layout_text_row(
-                        &painter,
-                        line,
-                        content.width(),
-                        font_size,
-                        1.0,
+                    TimedRow::Text(line) => cached_visual(
+                        ui.ctx(),
+                        cache_id,
+                        &visual_key,
+                        index,
                         main_color,
-                        main_color.gamma_multiply(0.85),
-                        main_color_resolved(main_color, colours),
-                        char_spacing,
+                        false,
+                        || {
+                            layout_text_row(
+                                &painter,
+                                line,
+                                content.width(),
+                                font_size,
+                                1.0,
+                                main_color,
+                                main_color.gamma_multiply(0.85),
+                                main_color_resolved(main_color, colours),
+                                char_spacing,
+                            )
+                        },
                     ),
-                    TimedRow::Kara(line, below) => layout_karaoke_row(
-                        &painter,
-                        line,
-                        below.as_deref(),
-                        content.width(),
-                        font_size,
-                        1.0,
-                        colours.quiet.gamma_multiply(0.5),
-                        char_spacing,
+                    TimedRow::Kara(line, below) => cached_visual(
+                        ui.ctx(),
+                        cache_id,
+                        &visual_key,
+                        index,
+                        colours.quiet,
+                        false,
+                        || {
+                            layout_karaoke_row(
+                                &painter,
+                                line,
+                                below.as_deref(),
+                                content.width(),
+                                font_size,
+                                1.0,
+                                colours.quiet.gamma_multiply(0.5),
+                                char_spacing,
+                            )
+                        },
                     ),
                 };
                 let slot_height = (if row.pause() {
@@ -5415,16 +5511,26 @@ fn scrolling_list(
                     let effective = if hovered { colours.active } else { main_color };
                     let visual = if hovered {
                         match row {
-                            TimedRow::Text(line) => layout_text_row(
-                                &painter,
-                                line,
-                                content.width(),
-                                font_size,
-                                1.0,
+                            TimedRow::Text(line) => cached_visual(
+                                ui.ctx(),
+                                cache_id,
+                                &visual_key,
+                                index,
                                 effective,
-                                effective.gamma_multiply(0.85),
-                                main_color_resolved(effective, colours),
-                                char_spacing,
+                                true,
+                                || {
+                                    layout_text_row(
+                                        &painter,
+                                        line,
+                                        content.width(),
+                                        font_size,
+                                        1.0,
+                                        effective,
+                                        effective.gamma_multiply(0.85),
+                                        main_color_resolved(effective, colours),
+                                        char_spacing,
+                                    )
+                                },
                             ),
                             TimedRow::Kara(_, _) => visual,
                         }
@@ -5497,6 +5603,40 @@ fn scrolling_list(
 
 /// The untimed tab: plain scrolling flow, every line in the active
 /// colour, hover underlines, no seek and no following.
+/// A cheap identity for a set of untimed lines, so their cached layouts
+/// are not reused for another track's text: hashes lengths and text (no
+/// allocation).
+fn lines_fingerprint(rows: &[ComposedLine]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    rows.len().hash(&mut hasher);
+    let text =
+        |value: &RichText, hasher: &mut std::collections::hash_map::DefaultHasher| match value {
+            RichText::Plain(string) => {
+                true.hash(hasher);
+                string.hash(hasher);
+            }
+            RichText::Ruby(segments) => {
+                false.hash(hasher);
+                for segment in segments {
+                    segment.text.hash(hasher);
+                    segment.reading.hash(hasher);
+                }
+            }
+        };
+    for row in rows {
+        text(&row.main, &mut hasher);
+        if let Some(stacked) = &row.stacked {
+            text(stacked, &mut hasher);
+        }
+        if let Some(below) = &row.below {
+            text(below, &mut hasher);
+        }
+        row.at_ms.hash(&mut hasher);
+    }
+    format!("{:016x}", hasher.finish())
+}
+
 fn unsynced_rows(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -5522,6 +5662,15 @@ fn unsynced_rows(
         LyricsAlignment::Right => Align::Max,
     };
     let padding = (content.height() / 2.0 - 99.0 - font_size).max(24.0);
+    let cache_id = ui.make_persistent_id(("lyric-row-visuals", "unsynced"));
+    let char_spacing = crate::settings::clamp_lyrics_char_spacing(app.settings.lyrics_char_spacing);
+    let visual_key = VisualKey {
+        uri: lines_fingerprint(rows),
+        width: content.width().to_bits(),
+        font: font_size.to_bits(),
+        char_spacing: char_spacing.to_bits(),
+        karaoke: false,
+    };
     let mut child = ui.new_child(UiBuilder::new().max_rect(content));
     let scroll = crate::autoscroll::show(
         &mut child,
@@ -5532,17 +5681,27 @@ fn unsynced_rows(
             ui.set_width(content.width());
             ui.add_space(padding.min(80.0));
             let painter = ui.painter().clone();
-            for line in rows {
-                let visual = layout_text_row(
-                    &painter,
-                    line,
-                    content.width(),
-                    font_size,
-                    1.0,
+            for (index, line) in rows.iter().enumerate() {
+                let visual = cached_visual(
+                    ui.ctx(),
+                    cache_id,
+                    &visual_key,
+                    index,
                     palette.text,
-                    palette.text.gamma_multiply(0.85),
-                    palette.text.gamma_multiply(0.5),
-                    crate::settings::clamp_lyrics_char_spacing(app.settings.lyrics_char_spacing),
+                    false,
+                    || {
+                        layout_text_row(
+                            &painter,
+                            line,
+                            content.width(),
+                            font_size,
+                            1.0,
+                            palette.text,
+                            palette.text.gamma_multiply(0.85),
+                            palette.text.gamma_multiply(0.5),
+                            char_spacing,
+                        )
+                    },
                 );
                 let gap = font_size * 0.35;
                 let slot_height = line_slot_height(visual.content_height, font_size)
@@ -8005,6 +8164,94 @@ mod tests {
             (first - settled).abs() < 1.0,
             "the karaoke stack started from the synced frame: {first} -> {settled}"
         );
+        app.backend.shutdown();
+    }
+
+    /// The scrolling list shapes each row once and reuses it while nothing
+    /// that affects the layout changes.
+    #[test]
+    fn the_scrolling_list_reuses_its_laid_out_rows() {
+        use super::{RowColours, TimedRow};
+        use crate::app::{App, AppOptions};
+        use crate::lyrics_view::{ComposedLine, RichText};
+        use crate::paths::AppDirs;
+        let root =
+            std::env::temp_dir().join(format!("spotifast-scroll-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let waker = crate::backend::Waker::default();
+        let mut app = App::new(
+            &waker,
+            AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            crate::settings::Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        app.reveal_theme_changes = false;
+        let rows: Vec<TimedRow> = (0..8)
+            .map(|index| {
+                TimedRow::Text(ComposedLine {
+                    main: RichText::plain(format!("line {index}")),
+                    stacked: None,
+                    below: None,
+                    at_ms: Some(index as u32 * 3000),
+                    end_at_ms: None,
+                })
+            })
+            .collect();
+        let colours = RowColours {
+            active: egui::Color32::WHITE,
+            quiet: egui::Color32::GRAY,
+            next_up: egui::Color32::LIGHT_GRAY,
+        };
+        let content = egui::Rect::from_min_size(egui::pos2(100.0, 0.0), egui::vec2(900.0, 600.0));
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut counts = Vec::new();
+        for frame in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    time: Some(f64::from(frame) * 0.05),
+                    ..Default::default()
+                },
+                |ui| {
+                    super::scrolling_list(
+                        &mut app,
+                        ui,
+                        &crate::theme::Palette::dark(),
+                        content,
+                        "scroll-cache",
+                        "spotify:track:scroll-cache",
+                        &rows,
+                        2,
+                        3000,
+                        32.0,
+                        &colours,
+                        egui::Align::Center,
+                        false,
+                        &|_| false,
+                        true,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            counts.push(super::ROW_LAYOUTS.with(|count| count.replace(0)));
+        }
+        eprintln!("row layouts per frame: {counts:?}");
+        assert!(counts[0] > 0, "nothing was laid out at all: {counts:?}");
+        assert_eq!(counts[1], 0, "the second frame re-shaped rows: {counts:?}");
+        assert_eq!(counts[2], 0, "the third frame re-shaped rows: {counts:?}");
         app.backend.shutdown();
     }
 
