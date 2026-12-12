@@ -1838,14 +1838,6 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                                 Some(app.backend.art()),
                             );
                         }
-                        if playing {
-                            ui.painter().rect_stroke(
-                                cover_rect,
-                                CornerRadius::same(if entry.round { 22 } else { 6 }),
-                                egui::Stroke::new(2.0, palette.accent),
-                                egui::StrokeKind::Inside,
-                            );
-                        }
                     } else if let Some((_, collapsed, _)) = &entry.folder {
                         let chevron = if *collapsed {
                             Icon::ChevronRight

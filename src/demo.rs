@@ -11298,6 +11298,53 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The rail's playing entry carries no green border around its cover:
+    /// the demo's playing playlist is in the rail, and no stroked rect in
+    /// the frame may use the accent at the old border's 2 pt width.
+    #[test]
+    fn the_library_rail_draws_no_border_around_the_playing_cover() {
+        fn accent_borders(shape: &egui::epaint::Shape, accent: egui::Color32, found: &mut usize) {
+            match shape {
+                egui::epaint::Shape::Rect(rect)
+                    if rect.stroke.width == 2.0 && rect.stroke.color == accent =>
+                {
+                    *found += 1;
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| accent_borders(shape, accent, found));
+                }
+                _ => {}
+            }
+        }
+
+        let (ctx, mut app) = accessible_app("library-rail-playing-border");
+        app.settings.sidebar_collapsed = true;
+        assert!(
+            app.playing_context_uri().is_some(),
+            "the demo must be playing from a context for this to mean anything"
+        );
+        let accent = app.palette.accent;
+        let view = crate::ui::sidebar::show;
+        let size = egui::vec2(1280.0, 700.0);
+        let mut found = 0;
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                },
+                |ui| view(&mut app, ui),
+            );
+            output.textures_delta.clear();
+            found = 0;
+            for clipped in &output.shapes {
+                accent_borders(&clipped.shape, accent, &mut found);
+            }
+        }
+        assert_eq!(found, 0, "the playing cover still draws a green border");
+        app.backend.shutdown();
+    }
+
     /// A single Library row click keeps navigating and never starts playback.
     #[test]
     fn single_clicking_a_sidebar_row_only_navigates() {
