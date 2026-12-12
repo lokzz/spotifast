@@ -596,9 +596,10 @@ fn strip_ws(text: &str) -> String {
 /// order and row rules are the reference's: pinyin attaches under the
 /// original when there is no translation; with both, the original stays
 /// main, the conversion stacks under it and the translation goes below;
-/// conversion alone replaces the main text (the original goes below in
-/// below mode); a translation alone replaces or goes below by the same
-/// display mode. `below` is the translation display setting.
+/// conversion alone also stacks under the original (the main line is
+/// never replaced by a conversion); a translation alone replaces or
+/// goes below by the display mode. `below` is the translation display
+/// setting.
 pub fn compose_lines(
     original: &[SlotLine],
     alt: Option<&[SlotLine]>,
@@ -669,8 +670,9 @@ pub fn compose_lines(
             })
             .collect();
     }
-    // Conversion alone: it replaces the main text; in below mode the
-    // original stays main and the conversion goes below.
+    // Conversion alone: the original stays main and the conversion
+    // stacks under it as the sub-line (the reference's stacked
+    // conversion), whatever the translation display mode says.
     if let Some(converted) = converted {
         return original
             .iter()
@@ -679,16 +681,11 @@ pub fn compose_lines(
                 let Some(converted) = converted.get(index) else {
                     return plain(line);
                 };
-                let below_mode = display_below
-                    && strip_ws(&converted.original_text) != strip_ws(&converted.text.plain_text());
+                let same = strip_ws(&converted.text.plain_text()) == strip_ws(&line.text);
                 ComposedLine {
-                    main: if display_below {
-                        RichText::plain(line.text.clone())
-                    } else {
-                        converted.text.clone()
-                    },
-                    stacked: None,
-                    below: below_mode.then(|| converted.text.clone()),
+                    main: RichText::plain(line.text.clone()),
+                    stacked: (!same).then(|| converted.text.clone()),
+                    below: None,
                     at_ms: line.at_ms,
                     end_at_ms: line.end_at_ms,
                 }
@@ -725,9 +722,9 @@ pub fn compose_lines(
 }
 
 /// The sub-line material for a karaoke line from the synced slot's composed
-/// lines: the below row when there is one, else the main text (a replacing
-/// conversion), matched by start time first and by index after that. The
-/// view shows it under the word wipe, never brightness-animated.
+/// lines: the below row when there is one, else the stacked conversion,
+/// else the main text, matched by start time first and by index after
+/// that. The view shows it under the word wipe, never brightness-animated.
 pub fn karaoke_below_text(
     material: &[ComposedLine],
     at_ms: u32,
@@ -741,7 +738,8 @@ pub fn karaoke_below_text(
     let text = line
         .below
         .as_ref()
-        .map(|below| below.plain_text())
+        .or(line.stacked.as_ref())
+        .map(|material| material.plain_text())
         .unwrap_or_else(|| line.main.plain_text());
     let text = text.trim().to_string();
     (!text.is_empty() && strip_ws(&text) != strip_ws(karaoke_plain)).then_some(text)
@@ -1736,21 +1734,30 @@ mod tests {
     }
 
     #[test]
-    fn conversion_replaces_unless_below_mode_keeps_the_original_main() {
+    fn conversion_alone_stacks_under_the_original_main() {
         let original = vec![slot(0, "\u{685c}")];
         let converted = vec![ConvertedLine {
             text: RichText::plain("sakura"),
             original_text: "\u{685c}".to_string(),
         }];
-        let replaced = compose_lines(&original, None, Some(&converted), false, false);
-        assert_eq!(composed_main(&replaced[0]), "sakura");
-        assert_eq!(replaced[0].below, None);
-        let below = compose_lines(&original, None, Some(&converted), false, true);
-        assert_eq!(composed_main(&below[0]), "\u{685c}");
-        assert_eq!(
-            below[0].below.as_ref().map(|t| t.plain_text()),
-            Some("sakura".to_string())
-        );
+        // The main line is never replaced by a conversion, in either
+        // translation display mode: the conversion is the sub-line.
+        for display_below in [false, true] {
+            let lines = compose_lines(&original, None, Some(&converted), false, display_below);
+            assert_eq!(composed_main(&lines[0]), "\u{685c}");
+            assert_eq!(
+                lines[0].stacked.as_ref().map(|t| t.plain_text()),
+                Some("sakura".to_string())
+            );
+            assert_eq!(lines[0].below, None);
+        }
+        // A conversion identical to the original attaches nothing.
+        let same = vec![ConvertedLine {
+            text: RichText::plain("\u{685c}"),
+            original_text: "\u{685c}".to_string(),
+        }];
+        let lines = compose_lines(&original, None, Some(&same), false, false);
+        assert_eq!(lines[0].stacked, None);
     }
 
     #[test]
