@@ -937,6 +937,10 @@ pub enum Command {
     /// Mint a fresh Musixmatch user token (the reference's client-side
     /// token.get flow), for the settings Refresh token button.
     MintMusixmatchToken,
+    /// Drop every cached server result produced by one provider (its
+    /// settings changed, so its old answers are stale). Runs off the UI
+    /// thread: the cache directory is scanned for matching envelopes.
+    InvalidateLyricsProvider(String),
     /// The account's playlist tree, folders and all, from the session.
     Rootlist,
     /// Internal: a rootlist read completed for this signed-in session.
@@ -2958,6 +2962,9 @@ impl Worker {
                 Command::Lyrics(request) => self.fetch_lyrics(*request),
                 Command::LyricsServerCheck(config) => self.check_lyrics_server(config),
                 Command::MintMusixmatchToken => self.mint_musixmatch_token(),
+                Command::InvalidateLyricsProvider(provider) => {
+                    self.invalidate_lyrics_provider_cache(provider);
+                }
                 Command::Rootlist => self.fetch_rootlist(),
                 Command::RootlistFinished { generation, result } => {
                     self.on_rootlist_finished(generation, result);
@@ -5088,8 +5095,19 @@ impl Worker {
         });
     }
 
-    /// Mints a Musixmatch user token exactly as the reference client
-    /// does (its Settings "Refresh token" flow): an anonymous token.get
+    /// Drops one provider's cached results from the disk cache on a
+    /// blocking worker: the UI thread never scans or deletes files.
+    fn invalidate_lyrics_provider_cache(&self, provider: String) {
+        let cache_dir = self.dirs.lyrics_cache_dir();
+        tokio::task::spawn_blocking(move || {
+            let removed = crate::lyrics::invalidate_cached_provider(&cache_dir, &provider);
+            if removed > 0 {
+                log::debug!("lyrics cache: dropped {removed} files for {provider}");
+            }
+        });
+    }
+
+    /// Mints a Musixmatch user token exactly as the reference client    /// does (its Settings "Refresh token" flow): an anonymous token.get
     /// against the mobile API. The token is handed to the app as a
     /// provider value and never logged.
     fn mint_musixmatch_token(&self) {
@@ -7555,6 +7573,8 @@ fn ingest_stored(
                     Some(result) => {
                         crate::lyrics::store_fetched(
                             &server_cache_path(cache_dir, uri, id),
+                            uri,
+                            id,
                             &result,
                             Some(server_version),
                         );
@@ -7619,6 +7639,8 @@ fn ingest_stored(
         Some(result) => {
             crate::lyrics::store_fetched(
                 &server_cache_path(cache_dir, uri, id),
+                uri,
+                id,
                 &result,
                 Some(server_version),
             );

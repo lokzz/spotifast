@@ -1215,6 +1215,14 @@ struct CachedFetched {
     version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     server_version: Option<String>,
+    /// The track the result belongs to, so a provider change can find its
+    /// files without knowing every uri the session ever visited.
+    #[serde(default)]
+    uri: String,
+    /// The provider that produced it (the `source_id`), matched when a
+    /// provider's settings change invalidates its cached results.
+    #[serde(default)]
+    source_id: String,
     result: FetchedLyrics,
 }
 
@@ -1250,18 +1258,70 @@ pub fn server_cache_path(cache_dir: &Path, uri: &str, provider: &str) -> PathBuf
 }
 
 /// Remember a fetched result at `path`, with the server version that
-/// produced it.
-pub fn store_fetched(path: &Path, result: &FetchedLyrics, server_version: Option<&str>) {
+/// produced it and the track and provider it belongs to.
+pub fn store_fetched(
+    path: &Path,
+    uri: &str,
+    source_id: &str,
+    result: &FetchedLyrics,
+    server_version: Option<&str>,
+) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     if let Ok(text) = serde_json::to_string(&CachedFetched {
         version: FETCHED_CACHE_VERSION,
         server_version: server_version.map(str::to_string),
+        uri: uri.to_string(),
+        source_id: source_id.to_string(),
         result: result.clone(),
     }) {
         let _ = std::fs::write(path, text);
     }
+}
+
+/// Removes every cached server result produced by `provider`, wherever in
+/// the cache directory it sits. A provider's settings change makes its old
+/// answers stale, and the in-memory session only knows the tracks it saw;
+/// the envelope's `source_id` is what identifies the rest. Returns how
+/// many files were removed. Runs on a blocking worker, never the UI thread.
+pub fn invalidate_cached_provider(cache_dir: &Path, provider: &str) -> usize {
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_server_file = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("server-") && name.ends_with(".json"));
+        if !is_server_file {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(cached) = serde_json::from_str::<CachedFetched>(&text) else {
+            continue;
+        };
+        // Older envelopes carry no source id: their result's own id still
+        // identifies the provider.
+        let source = if cached.source_id.is_empty() {
+            cached
+                .result
+                .source_id
+                .as_deref()
+                .unwrap_or_default()
+                .to_string()
+        } else {
+            cached.source_id
+        };
+        if source == provider && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 #[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]
@@ -1760,6 +1820,55 @@ mod tests {
         assert!(FetchedLyrics::from_legacy(&Lyrics::default(), "x", "X").is_none());
     }
 
+    /// A provider change drops its cached results wherever they sit, found
+    /// by the envelope's source id (a legacy envelope falls back to the
+    /// result's own id), without touching another provider's files.
+    #[test]
+    fn invalidating_a_provider_clears_its_disk_cache() {
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-lyrics-invalidate-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let result = |source: &str| FetchedLyrics {
+            synced: Some(vec![SlotLine {
+                at_ms: Some(0),
+                text: "words".to_string(),
+                ..SlotLine::default()
+            }]),
+            source_id: Some(source.to_string()),
+            ..FetchedLyrics::default()
+        };
+        let first = server_cache_path(&root, "spotify:track:one", "musixmatch");
+        let second = server_cache_path(&root, "spotify:track:two", "lrclib");
+        store_fetched(
+            &first,
+            "spotify:track:one",
+            "musixmatch",
+            &result("musixmatch"),
+            Some("1.0.0"),
+        );
+        store_fetched(
+            &second,
+            "spotify:track:two",
+            "lrclib",
+            &result("lrclib"),
+            Some("1.0.0"),
+        );
+        // A legacy envelope without the new fields still matches by result.
+        let legacy = server_cache_path(&root, "spotify:track:three", "musixmatch");
+        let legacy_body = serde_json::json!({
+            "version": FETCHED_CACHE_VERSION,
+            "result": result("musixmatch"),
+        });
+        std::fs::write(&legacy, legacy_body.to_string()).unwrap();
+        assert_eq!(invalidate_cached_provider(&root, "musixmatch"), 2);
+        assert!(!first.exists(), "current-provider file survived");
+        assert!(!legacy.exists(), "legacy envelope survived");
+        assert!(second.exists(), "another provider's file was removed");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn fetched_cache_round_trips_and_honours_the_server_version() {
         let root =
@@ -1774,7 +1883,7 @@ mod tests {
             source_id: Some("lrclib".to_string()),
             ..FetchedLyrics::default()
         };
-        store_fetched(&path, &result, Some("1.0.0"));
+        store_fetched(&path, "spotify:track:x", "lrclib", &result, Some("1.0.0"));
         assert_eq!(cached_fetched(&path, Some("1.0.0")), Some(result.clone()));
         assert_eq!(cached_fetched(&path, None), Some(result));
         assert_eq!(cached_fetched(&path, Some("2.0.0")), None);

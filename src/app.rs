@@ -5154,13 +5154,11 @@ impl App {
         for track in self.lyrics_tracks.values_mut() {
             drop_from(track);
         }
-        let cache_dir = self.dirs.lyrics_cache_dir();
-        if let Some(uri) = self.lyrics_uri.clone() {
-            let _ = std::fs::remove_file(crate::lyrics::server_cache_path(&cache_dir, &uri, id));
-        }
-        for uri in self.lyrics_track_order.clone() {
-            let _ = std::fs::remove_file(crate::lyrics::server_cache_path(&cache_dir, &uri, id));
-        }
+        // The in-memory results drop now; the disk cache is scanned for
+        // this provider's envelopes on the backend's blocking worker, so a
+        // large cache never stalls a frame.
+        self.backend
+            .send(Command::InvalidateLyricsProvider(id.to_string()));
         self.lyrics_conversions.clear();
         self.lyrics_language_cache = None;
         self.refresh_lyrics_displayed();
