@@ -2735,10 +2735,10 @@ fn body(
         }
     }
     let (playing_timed, credit_result) = render_body(app, ui, palette, viewport, salt);
+    config_cluster(app, ui, palette, viewport);
     if let Some(found) = &credit_result {
         credit_caption(app, ui, palette, viewport, found);
     }
-    config_cluster(app, ui, palette, viewport);
     overlay_blocks(app, ui, palette, viewport);
     if let Some(mode) = playing_timed {
         let every = if mode == LyricsMode::Karaoke { 50 } else { 100 };
@@ -2747,8 +2747,10 @@ fn body(
     }
 }
 
-/// The provider credit caption at the viewport's bottom right, as the
-/// reference draws it: who provided the words, plus any copyright lines.
+/// The provider credit caption under the config-cluster buttons at the
+/// viewport's bottom right (the cluster rect ends 12px above the
+/// viewport bottom; the caption sits in that strip, a few px below the
+/// buttons, buttons unmoved): who provided the words, plus copyright.
 fn credit_caption(
     app: &App,
     ui: &mut egui::Ui,
@@ -2780,10 +2782,10 @@ fn credit_caption(
         }
     }
     ui.painter().text(
-        pos2(viewport.right() - 16.0, viewport.bottom() - 60.0),
+        pos2(viewport.right() - 16.0, viewport.bottom() - 9.0),
         egui::Align2::RIGHT_TOP,
         text,
-        theme::regular(12.0),
+        theme::regular(11.0),
         palette.dim,
     );
 }
