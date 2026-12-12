@@ -1620,7 +1620,13 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                                 "neteaseTranslation".to_string(),
                             ));
                         }
-                        for language in &result.translation_available {
+                        // Only the language the provider actually embedded
+                        // has lines to show; an advertised-only language
+                        // would silently do nothing.
+                        if let Some(translation) = &result.translation
+                            && let Some(language) = translation.language.as_deref()
+                            && !translation.lines.is_empty()
+                        {
                             provider_options.push((
                                 musixmatch_language_label(language),
                                 format!("musixmatchTranslation:{language}"),
@@ -3405,11 +3411,18 @@ fn alt_lines<'a>(
     settings: &crate::settings::Settings,
     result: &'a FetchedLyrics,
 ) -> Option<&'a [SlotLine]> {
-    if settings.lyrics_translation_source == "neteaseTranslation" {
-        result.translation.as_ref().map(|t| t.lines.as_slice())
-    } else {
-        None
+    let source = settings.lyrics_translation_source.as_str();
+    if source == "neteaseTranslation" {
+        return result.translation.as_ref().map(|t| t.lines.as_slice());
     }
+    if let Some(language) = source.strip_prefix("musixmatchTranslation:") {
+        let translation = result.translation.as_ref()?;
+        let held = translation.language.as_deref()?;
+        if held.eq_ignore_ascii_case(language) && !translation.lines.is_empty() {
+            return Some(translation.lines.as_slice());
+        }
+    }
+    None
 }
 
 /// Composition for one slot: conversion (cached per provider/slot/target)
@@ -6636,6 +6649,35 @@ mod tests {
                 content.right()
             );
         }
+    }
+
+    /// A Musixmatch translation is shown only for the language the result
+    /// actually embedded, and the menu offers only that language: an
+    /// advertised-but-missing language used to be selectable and do
+    /// nothing.
+    #[test]
+    fn a_musixmatch_translation_honours_its_embedded_language() {
+        use crate::lyrics::{FetchedLyrics, SlotLine, Translation};
+        let result = FetchedLyrics {
+            translation: Some(Translation {
+                language: Some("en".to_string()),
+                lines: vec![SlotLine {
+                    at_ms: Some(0),
+                    text: "hello".to_string(),
+                    ..SlotLine::default()
+                }],
+            }),
+            ..FetchedLyrics::default()
+        };
+        let mut settings = crate::settings::Settings::default();
+        settings.lyrics_translation_source = "musixmatchTranslation:en".to_string();
+        assert!(super::alt_lines(&settings, &result).is_some());
+        settings.lyrics_translation_source = "musixmatchTranslation:EN".to_string();
+        assert!(super::alt_lines(&settings, &result).is_some());
+        settings.lyrics_translation_source = "musixmatchTranslation:fr".to_string();
+        assert!(super::alt_lines(&settings, &result).is_none());
+        settings.lyrics_translation_source = "neteaseTranslation".to_string();
+        assert!(super::alt_lines(&settings, &result).is_some());
     }
 
     /// A settings text field follows the value underneath it: a token
