@@ -1850,9 +1850,17 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     // Panel height arithmetic: the whole panel (frame padding, title
     // row, scroll viewport) fits the window minus ~20px top and
     // bottom. The scroll viewport fills what the panel has left
-    // exactly — no reserved strip, no dead space at the bottom —
-    // and shrink-wraps when the content is shorter than the cap.
-    let panel_max_height = (viewport.height() - 40.0 - 96.0).max(200.0);
+    // exactly — its bottom edge is the panel's bottom padding, with
+    // no reserved strip and no dead space — and the panel
+    // shrink-wraps when the (measured, previous-frame) content is
+    // shorter than the cap.
+    let cap_scroll = (viewport.height() - 40.0 - 76.0).max(160.0);
+    let measured_id = id.with("content-height");
+    let measured = ctx
+        .data_mut(|data| data.get_temp::<f32>(measured_id))
+        .unwrap_or(cap_scroll);
+    let panel_max_height = measured.min(cap_scroll);
+    let mut measured_now: Option<f32> = None;
     let modal_area =
         egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0));
     let modal = egui::Modal::new(id)
@@ -1877,6 +1885,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
         )
         .show(&ctx, |ui| {
                     ui.set_width(panel_width);
+                    ui.set_min_height(panel_max_height + 36.0);
                     ui.horizontal(|ui| {
                         theme::text(
                             ui,
@@ -1900,8 +1909,9 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                         });
                     });
                     ui.add_space(8.0);
-                    egui::ScrollArea::vertical()
+                    let scroll_output = egui::ScrollArea::vertical()
                         .max_height(panel_max_height)
+                        .auto_shrink([false, false])
                         .show(ui, |ui| {
                             // Rows stop 18px short of the scroll
                             // viewport's right edge, so the scrollbar
@@ -2495,7 +2505,11 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                 },
                             );
                         });
+                    measured_now = Some(scroll_output.content_size.y);
         });
+    if let Some(height) = measured_now {
+        ctx.data_mut(|data| data.insert_temp(measured_id, height));
+    }
     if modal.should_close() {
         close = true;
     }
