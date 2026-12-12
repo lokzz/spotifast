@@ -317,7 +317,7 @@ impl FetchedLyrics {
         };
         let karaoke = payload.get("karaoke").and_then(|slot| {
             let lines = slot.as_array()?;
-            let kept: Vec<KaraokeLine> = lines
+            let mut kept: Vec<KaraokeLine> = lines
                 .iter()
                 .filter_map(|line| {
                     let at_ms = stamp_ms(line.get("startTime"))?;
@@ -348,11 +348,14 @@ impl FetchedLyrics {
                     })
                 })
                 .collect();
+            // The view finds the active line by start time, so ingest
+            // sorts: a server payload may list lines in any order.
+            kept.sort_by_key(|line| line.at_ms);
             (!kept.is_empty()).then_some(kept)
         });
         let synced = payload.get("synced").and_then(|slot| {
             let lines = slot.as_array()?;
-            let kept: Vec<SlotLine> = lines
+            let mut kept: Vec<SlotLine> = lines
                 .iter()
                 .filter_map(|line| {
                     let text = text(line).filter(|text| !text.is_empty())?;
@@ -365,6 +368,7 @@ impl FetchedLyrics {
                     })
                 })
                 .collect();
+            kept.sort_by_key(|line| line.at_ms);
             (!kept.is_empty()).then_some(kept)
         });
         let unsynced = payload.get("unsynced").and_then(|slot| {
@@ -1634,6 +1638,40 @@ mod tests {
         let timed = parse_lrc("[00:00.00]\n[00:05.00]A verse\n[00:09.00]♪\n[00:20.00]Next");
         assert_eq!(timed.len(), 4);
         assert!(is_pause_text(&timed[0].text));
+    }
+
+    /// A server payload may list lines in any order; ingest sorts them by
+    /// start time because the view's active-line lookup assumes order.
+    #[test]
+    fn server_lines_arrive_sorted() {
+        let payload = serde_json::json!({
+            "synced": [
+                {"startTime": 5000, "text": "third"},
+                {"startTime": 1000, "text": "first"},
+                {"startTime": 3000, "text": "second"},
+            ],
+            "karaoke": [
+                {"startTime": 7000, "text": [{"time": 500, "word": "later "}]},
+                {"startTime": 2000, "text": [{"time": 500, "word": "sooner "}]},
+            ],
+        });
+        let result = FetchedLyrics::from_server_payload(&payload, "x").unwrap();
+        let synced: Vec<Option<u32>> = result
+            .synced
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|line| line.at_ms)
+            .collect();
+        assert_eq!(synced, vec![Some(1000), Some(3000), Some(5000)]);
+        let karaoke: Vec<u32> = result
+            .karaoke
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|line| line.at_ms)
+            .collect();
+        assert_eq!(karaoke, vec![2000, 7000]);
     }
 
     #[test]
