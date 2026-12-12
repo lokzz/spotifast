@@ -1022,6 +1022,40 @@ fn panel_dropdown(
     picked
 }
 
+/// A dropdown for the settings modal: a right-aligned button opening a
+/// normal overlay popup selector. No inline expansion, so opening or
+/// choosing never shifts the modal's layout; the popup closes on
+/// selection or click-outside by itself. Returns the chosen value.
+fn panel_popup_dropdown(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    id: &str,
+    current_label: &str,
+    options: &[(String, String)],
+    selected_value: &str,
+) -> Option<String> {
+    let mut selected = selected_value.to_string();
+    let mut picked = None;
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(current_label.to_string())
+        .width(150.0)
+        .show_ui(ui, |ui| {
+            for (label, value) in options {
+                if value.starts_with('\0') {
+                    theme::text(ui, label.as_str(), theme::regular(12.0), palette.dim);
+                    continue;
+                }
+                if ui
+                    .selectable_value(&mut selected, value.clone(), label.as_str())
+                    .changed()
+                {
+                    picked = Some(selected.clone());
+                }
+            }
+        });
+    picked
+}
+
 /// One labelled toggle as a panel row's right-aligned check.
 fn panel_toggle(ui: &mut egui::Ui, checked: bool, out: &mut Option<bool>) {
     let mut value = checked;
@@ -1983,7 +2017,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                 &gettext(locale, "Alignment"),
                                 None,
                                 |ui| {
-                                    if let Some(value) = panel_dropdown(
+                                    if let Some(value) = panel_popup_dropdown(
                                         ui,
                                         palette,
                                         "modal-alignment",
@@ -2017,7 +2051,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                 let current_value = current.to_string();
                                 let row_id = format!("modal-lines-{label}");
                                 modal_row(ui, palette, &label.to_string(), None, |ui| {
-                                    if let Some(value) = panel_dropdown(
+                                    if let Some(value) = panel_popup_dropdown(
                                         ui,
                                         palette,
                                         &row_id,
@@ -2234,7 +2268,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                                     } else {
                                                         current.clone()
                                                     };
-                                                    if let Some(value) = panel_dropdown(
+                                                    if let Some(value) = panel_popup_dropdown(
                                                         ui,
                                                         palette,
                                                         &format!(
@@ -4814,6 +4848,88 @@ mod tests {
             text_centre(&closed, "Beta").is_none(),
             "options stayed open after picking"
         );
+    }
+
+    /// A settings popup dropdown opens as an overlay (options painted in
+    /// the popup layer, layout untouched) and picking returns the value.
+    #[test]
+    fn a_panel_popup_dropdown_opens_as_overlay_and_picks() {
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let palette = crate::theme::Palette::dark();
+        let options: Vec<(String, String)> = vec![
+            ("Alpha".to_string(), "a".to_string()),
+            ("Beta".to_string(), "b".to_string()),
+        ];
+        let picked: RefCell<Option<String>> = RefCell::new(None);
+        let mut pass = 0u64;
+        let mut frame = |events: Vec<egui::Event>| {
+            pass += 1;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    time: Some(pass as f64 * 0.1),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let got = super::panel_popup_dropdown(
+                        ui,
+                        &palette,
+                        "test-popup-dropdown",
+                        "Current",
+                        &options,
+                        "a",
+                    );
+                    *picked.borrow_mut() = got;
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        fn text_centre(output: &egui::FullOutput, wanted: &str) -> Option<egui::Pos2> {
+            fn find(shape: &egui::epaint::Shape, wanted: &str) -> Option<egui::Pos2> {
+                match shape {
+                    egui::Shape::Text(text) if text.galley.job.text.contains(wanted) => {
+                        Some(text.galley.rect.translate(text.pos.to_vec2()).center())
+                    }
+                    egui::Shape::Vec(inner) => inner.iter().find_map(|shape| find(shape, wanted)),
+                    _ => None,
+                }
+            }
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| find(&clipped.shape, wanted))
+        }
+        let click = |pos: egui::Pos2| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        let layout = frame(vec![]);
+        let button = text_centre(&layout, "Current").expect("popup dropdown button painted");
+        let _ = frame(click(button));
+        let opened = frame(vec![]);
+        let beta = text_centre(&opened, "Beta").expect("popup option painted as overlay");
+        let _ = frame(click(beta));
+        assert_eq!(picked.borrow().as_deref(), Some("b"));
     }
 
     /// A line growing into the sung line keeps its layout at every growth
