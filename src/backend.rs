@@ -7363,10 +7363,37 @@ async fn run_server_sweep(
     let config = &request.server;
     let session = pump.session;
     let prefetch = request.prefetch;
-    let meta = match crate::lyrics_server::fetch_meta(http, config).await {
-        Ok(meta) => meta,
+    let kind = if request.stop_on_hit {
+        OverlaySessionKind::Live
+    } else {
+        OverlaySessionKind::More
+    };
+    let reason = if prefetch {
+        "prefetch"
+    } else if !request.stop_on_hit {
+        "find-all"
+    } else if request.slot.is_some() {
+        "find-more"
+    } else {
+        "fetch"
+    };
+    // A request that already knows its queue needs nothing from the roster:
+    // open the overlay's session before the lookups so its header is up
+    // while they run.
+    if let Some(queue) = &request.queue {
+        pump.progress(LyricsSweepEvent::SessionStarted {
+            session,
+            kind,
+            queue_size: queue.len(),
+            reason: reason.to_string(),
+            title: request.query.title.clone(),
+            artist: request.query.artist.clone(),
+        });
+    }
+    let (meta, roster, _from_cache) = match crate::lyrics_server::fetch_prep(http, config).await {
+        Ok(prep) => prep,
         Err(error) => {
-            log::debug!("lyric server meta unavailable: {error:#}");
+            log::debug!("lyric server meta/roster unavailable: {error:#}");
             return LyricsFetchOutcome::Fallback;
         }
     };
@@ -7379,13 +7406,6 @@ async fn run_server_sweep(
         );
         return LyricsFetchOutcome::Fallback;
     }
-    let roster = match crate::lyrics_server::fetch_roster(http, config).await {
-        Ok(roster) => roster,
-        Err(error) => {
-            log::debug!("lyric server roster unavailable: {error:#}");
-            return LyricsFetchOutcome::Fallback;
-        }
-    };
     let _ = pump.events.send(Event::LyricsRoster {
         roster: roster.clone(),
         meta: meta.clone(),
@@ -7398,7 +7418,8 @@ async fn run_server_sweep(
         return LyricsFetchOutcome::Fallback;
     }
     // Best effort: tell the server our values so its cache follows them.
-    let _ = crate::lyrics_server::push_config(http, config, &queue).await;
+    // An unchanged configuration is not sent again before every sweep.
+    let _ = crate::lyrics_server::push_config_once(http, config, &queue).await;
 
     let wanted = request.slot;
     let fills_wanted = |result: &crate::lyrics::FetchedLyrics| match wanted {
@@ -7490,20 +7511,6 @@ async fn run_server_sweep(
         finish_cache(pump, &stored);
         return LyricsFetchOutcome::Done(stored);
     }
-    let kind = if request.stop_on_hit {
-        OverlaySessionKind::Live
-    } else {
-        OverlaySessionKind::More
-    };
-    let reason = if prefetch {
-        "prefetch"
-    } else if !request.stop_on_hit {
-        "find-all"
-    } else if wanted.is_some() {
-        "find-more"
-    } else {
-        "fetch"
-    };
     pump.progress(LyricsSweepEvent::SessionStarted {
         session,
         kind,

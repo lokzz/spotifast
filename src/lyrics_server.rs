@@ -26,6 +26,123 @@ pub const CLIENT_ID: &str = "spotifast";
 /// How long meta and roster lookups may take before the server counts as
 /// unreachable and the data fallback answers instead.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(4);
+/// How long a configuration's meta + roster stay fresh, so successive
+/// sweeps do not pay the two lookups again; a failure is remembered for a
+/// shorter while so an unreachable server is not hammered.
+const PREP_FRESH: Duration = Duration::from_secs(60);
+const PREP_NEGATIVE: Duration = Duration::from_secs(10);
+
+/// The server's meta and roster for one configuration, kept briefly.
+struct PrepEntry {
+    config: ServerConfig,
+    at: std::time::Instant,
+    result: Option<(Meta, Vec<RosterProvider>)>,
+}
+
+static PREP: std::sync::OnceLock<std::sync::Mutex<Option<PrepEntry>>> = std::sync::OnceLock::new();
+
+/// What a cached prep entry means for a lookup now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PrepState {
+    /// The meta and roster are recent enough to reuse.
+    Fresh,
+    /// The last attempt failed recently: fail fast instead of retrying.
+    Failed,
+    /// Absent, other configuration, or older than its window.
+    Stale,
+}
+
+fn prep_state(entry: &PrepEntry, config: &ServerConfig) -> PrepState {
+    if entry.config != *config {
+        return PrepState::Stale;
+    }
+    let age = entry.at.elapsed();
+    match &entry.result {
+        Some(_) if age < PREP_FRESH => PrepState::Fresh,
+        None if age < PREP_NEGATIVE => PrepState::Failed,
+        _ => PrepState::Stale,
+    }
+}
+
+/// Whether this configuration still needs pushing to the server.
+fn push_needed(
+    last: Option<&(ServerConfig, Vec<String>)>,
+    config: &ServerConfig,
+    queue: &[String],
+) -> bool {
+    last.is_none_or(|(pushed, pushed_queue)| pushed != config || pushed_queue != queue)
+}
+
+/// The meta and roster for `config`, from a short cache keyed by the whole
+/// configuration (a changed value, queue or transport misses it).
+pub async fn fetch_prep(
+    http: &reqwest::Client,
+    config: &ServerConfig,
+) -> Result<(Meta, Vec<RosterProvider>, bool)> {
+    {
+        let guard = PREP
+            .get_or_init(|| std::sync::Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = guard.as_ref() {
+            match prep_state(entry, config) {
+                PrepState::Fresh => {
+                    let result = entry.result.clone().unwrap_or_default();
+                    return Ok((result.0, result.1, true));
+                }
+                PrepState::Failed => {
+                    anyhow::bail!("lyric server unreachable (recently failed)");
+                }
+                PrepState::Stale => {}
+            }
+        }
+    }
+    let result = async {
+        let meta = fetch_meta(http, config).await?;
+        let roster = fetch_roster(http, config).await?;
+        Ok::<_, anyhow::Error>((meta, roster))
+    }
+    .await;
+    let mut guard = PREP
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard = Some(PrepEntry {
+        config: config.clone(),
+        at: std::time::Instant::now(),
+        result: result.as_ref().ok().cloned(),
+    });
+    result.map(|(meta, roster)| (meta, roster, false))
+}
+
+/// The last configuration pushed to the server, so an unchanged one is not
+/// sent again before every sweep.
+static PUSHED: std::sync::OnceLock<std::sync::Mutex<Option<(ServerConfig, Vec<String>)>>> =
+    std::sync::OnceLock::new();
+
+/// Pushes the configuration unless exactly this one was pushed already.
+pub async fn push_config_once(
+    http: &reqwest::Client,
+    config: &ServerConfig,
+    queue: &[String],
+) -> Result<()> {
+    {
+        let guard = PUSHED
+            .get_or_init(|| std::sync::Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !push_needed(guard.as_ref(), config, queue) {
+            return Ok(());
+        }
+    }
+    push_config(http, config, queue).await?;
+    let mut guard = PUSHED
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard = Some((config.clone(), queue.to_vec()));
+    Ok(())
+}
 
 /// The server settings a fetch carries from `Settings`: where it lives,
 /// whether requests proxy, which providers to prefer or skip, and the
@@ -700,6 +817,43 @@ mod tests {
         let rest = framer.finish().expect("trailing frame");
         assert!(matches!(parse_frame(&rest), Some(WireEvent::Done { .. })));
         assert!(framer.finish().is_none());
+    }
+
+    /// The prep cache only reuses a fresh, same-configuration entry (and a
+    /// recent failure fails fast), and the push cache only skips exactly
+    /// what was pushed.
+    #[test]
+    fn prep_and_push_caches_only_skip_matching_work() {
+        let config = ServerConfig::default();
+        let other = ServerConfig {
+            url: "https://elsewhere".to_string(),
+            ..ServerConfig::default()
+        };
+        let fresh = PrepEntry {
+            config: config.clone(),
+            at: std::time::Instant::now(),
+            result: Some((Meta::default(), Vec::new())),
+        };
+        assert_eq!(prep_state(&fresh, &config), PrepState::Fresh);
+        assert_eq!(prep_state(&fresh, &other), PrepState::Stale);
+        let failed = PrepEntry {
+            config: config.clone(),
+            at: std::time::Instant::now(),
+            result: None,
+        };
+        assert_eq!(prep_state(&failed, &config), PrepState::Failed);
+        let old = PrepEntry {
+            config: config.clone(),
+            at: std::time::Instant::now() - PREP_FRESH - Duration::from_secs(1),
+            result: Some((Meta::default(), Vec::new())),
+        };
+        assert_eq!(prep_state(&old, &config), PrepState::Stale);
+        let queue = vec!["a".to_string()];
+        assert!(push_needed(None, &config, &queue));
+        let last = (config.clone(), queue.clone());
+        assert!(!push_needed(Some(&last), &config, &queue));
+        assert!(push_needed(Some(&last), &other, &queue));
+        assert!(push_needed(Some(&last), &config, &["b".to_string()]));
     }
 
     #[test]
