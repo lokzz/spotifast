@@ -788,6 +788,7 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
                         ui.horizontal(|ui| {
                             let (icon, color) = match toast.kind {
                                 ToastKind::Info => (Icon::CircleCheck, palette.accent),
+                                ToastKind::Notice => (Icon::Info, palette.secondary),
                                 ToastKind::Error => (Icon::CircleAlert, palette.danger),
                             };
                             theme::icon(ui, icon, 16.0, color);

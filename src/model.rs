@@ -1140,7 +1140,10 @@ pub enum Dialog {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToastKind {
+    /// A confirmed success or a plain notice with a green check.
     Info,
+    /// A neutral message: a hint, a limitation, or nothing left to try.
+    Notice,
     Error,
 }
 

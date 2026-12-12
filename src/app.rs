@@ -4070,7 +4070,7 @@ impl App {
             }
             LocalPlayback::Authorizing => {
                 if !matches!(self.local_playback, LocalPlayback::Authorizing) {
-                    self.toast(if self.settings.soloist_enabled {
+                    self.toast_notice(if self.settings.soloist_enabled {
                         gettext(self.locale, "Opening your browser to connect Spotify")
                     } else {
                         gettext(self.locale, "Opening your browser to set up local playback")
@@ -4485,7 +4485,7 @@ impl App {
                     self.unavailable_at.clear();
                     self.last_unavailable_reconnect = Some(now);
                     self.backend.send(Command::Reconnect);
-                    self.toast(gettext(
+                    self.toast_notice(gettext(
                         self.locale,
                         "Spotify audio disconnected. Reconnecting local playback",
                     ));
@@ -5484,7 +5484,7 @@ impl App {
         let slot = self.lyrics_mode();
         let queue = self.lyrics_untried_queue(slot);
         if queue.is_empty() {
-            self.toast(gettext(self.locale, "No more providers to try"));
+            self.toast_notice(gettext(self.locale, "No more providers to try"));
             return;
         }
         if now.is_episode || self.offline {
@@ -6183,7 +6183,7 @@ impl App {
             self.winamp
                 .presets
                 .download_missing(folder, ctx.clone(), self.applied_proxy.clone());
-            self.toast(gettext(self.locale, "Downloading MilkDrop preset packs"));
+            self.toast_notice(gettext(self.locale, "Downloading MilkDrop preset packs"));
         }
     }
 
@@ -10938,7 +10938,7 @@ impl App {
                 }
                 match result {
                     Ok(Some(uri)) => self.actions.push(Action::PlaySearchMatch { uri, serial }),
-                    Ok(None) => self.toast(
+                    Ok(None) => self.toast_notice(
                         gettext(
                             self.locale,
                             // Translators: {query} is the words someone searched for.
@@ -11874,7 +11874,7 @@ impl App {
         if device_id.is_none() && self.remote_fresh().is_none() {
             // Spotify would only answer "no active device found".
             self.clear_play_pending();
-            self.toast(gettext(
+            self.toast_notice(gettext(
                 self.locale,
                 "Nothing is playing. Pick something first",
             ));
@@ -12315,7 +12315,7 @@ impl App {
                 self.queue_start_pending = None;
                 self.clear_play_pending();
                 self.queued_play = None;
-                self.toast(gettext(
+                self.toast_notice(gettext(
                     self.locale,
                     "Choose a device, or enable playback on this computer",
                 ));
@@ -12753,12 +12753,12 @@ impl App {
                         return;
                     }
                     if !self.resume_last() {
-                        self.toast(gettext(self.locale, "Pick something to play"));
+                        self.toast_notice(gettext(self.locale, "Pick something to play"));
                     }
                     return;
                 } else {
                     if !self.resume_last() {
-                        self.toast(gettext(self.locale, "Pick something to play"));
+                        self.toast_notice(gettext(self.locale, "Pick something to play"));
                     }
                     return;
                 }
@@ -12770,7 +12770,7 @@ impl App {
                     // pick up where the last run left off, the way the
                     // local branch does. The engine plays it once it is up.
                     if !self.resume_last() {
-                        self.toast(gettext(self.locale, "Pick a song, album, or playlist"));
+                        self.toast_notice(gettext(self.locale, "Pick a song, album, or playlist"));
                     }
                     return;
                 }
@@ -13223,7 +13223,9 @@ impl App {
             request,
         });
         // Translators: {name} is an album name.
-        self.toast(gettext(self.locale, "Loading {name} to queue…").replace("{name}", &label));
+        self.toast_notice(
+            gettext(self.locale, "Loading {name} to queue…").replace("{name}", &label),
+        );
     }
 
     fn receive_album_queue(
@@ -14008,7 +14010,7 @@ impl App {
             .filter(|uri| matches!(util::uri_kind(uri), Some("track" | "episode")))
             .collect();
         if uris.is_empty() {
-            self.toast(gettext(
+            self.toast_notice(gettext(
                 self.locale,
                 "The clipboard has no Spotify song links",
             ));
@@ -15567,7 +15569,7 @@ impl App {
                         crate::settings::LibraryShelf::Playlists,
                     ) == crate::settings::LibrarySort::Spotify
                     {
-                        self.toast(gettext(
+                        self.toast_notice(gettext(
                             self.locale,
                             "Spotify doesn't let apps reorder your playlists, so this order is saved on this computer",
                         ));
@@ -16161,7 +16163,7 @@ impl App {
                         ctx.clone(),
                         self.applied_proxy.clone(),
                     );
-                    self.toast(
+                    self.toast_notice(
                         // Translators: {name} is the name of a visualizer preset pack.
                         gettext(self.locale, "Downloading {name} presets")
                             .replace("{name}", pack.name),
@@ -16218,6 +16220,18 @@ impl App {
         self.toasts.push(Toast {
             message: message.into(),
             kind: ToastKind::Info,
+            created: Instant::now(),
+        });
+        self.toasts.truncate(4);
+    }
+
+    /// A neutral notice: the message reports where things stand (a hint,
+    /// a limitation, or nothing left to try) rather than a success, so it
+    /// carries the info icon instead of the green success check.
+    pub fn toast_notice(&mut self, message: impl Into<String>) {
+        self.toasts.push(Toast {
+            message: message.into(),
+            kind: ToastKind::Notice,
             created: Instant::now(),
         });
         self.toasts.truncate(4);
@@ -27127,6 +27141,17 @@ mod tests {
             "{}",
             toast.message
         );
+    }
+
+    /// Neutral messages carry the info icon, not the green success check:
+    /// an exhausted provider sweep is where things stand, not a success.
+    #[test]
+    fn neutral_toasts_are_notices() {
+        let mut app = test_app("toast-notice");
+        app.toast_notice("No more providers to try");
+        app.toast("Queue cleared");
+        assert_eq!(app.toasts[0].kind, ToastKind::Notice);
+        assert_eq!(app.toasts[1].kind, ToastKind::Info);
     }
 
     #[test]
