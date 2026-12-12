@@ -2056,7 +2056,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let settings = &app.settings;
     let font_size = crate::settings::clamp_lyrics_font_size(settings.lyrics_font_size);
     let line_spacing = crate::settings::clamp_lyrics_line_spacing(settings.lyrics_line_spacing);
-    let global_delay = settings.lyrics_global_delay_ms;
+    let global_delay = crate::settings::clamp_lyrics_delay_ms(settings.lyrics_global_delay_ms);
     let nextup = crate::settings::clamp_lyrics_nextup_time(settings.lyrics_nextup_time);
     let alignment = settings.lyrics_alignment;
     let lines_before = settings.lyrics_lines_before;
@@ -2204,9 +2204,9 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                         &gettext(locale, "Increase"),
                                     );
                                     if minus || plus {
-                                        new_delay = Some(
-                                            global_delay + step_delta(minus, plus, 250.0) as i32,
-                                        );
+                                        new_delay = Some(global_delay.saturating_add(
+                                            step_delta(minus, plus, 250.0) as i32,
+                                        ));
                                     }
                                 },
                             );
