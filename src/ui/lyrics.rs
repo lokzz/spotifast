@@ -2288,6 +2288,10 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                     let on = !disabled.contains(&provider.id);
                                     ui.horizontal(|ui| {
                                         ui.vertical(|ui| {
+                                            // Name, description and transport
+                                            // tags stack at natural line
+                                            // height with no extra gaps.
+                                            ui.spacing_mut().item_spacing.y = 0.0;
                                             theme::text(
                                                 ui,
                                                 &provider.display_name,
