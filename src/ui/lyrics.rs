@@ -4727,7 +4727,7 @@ fn centred_stack(
     font_size: f32,
     colours: &RowColours,
     alignment: Align,
-    _karaoke: bool,
+    karaoke: bool,
     is_next_up: &dyn Fn(usize) -> bool,
     tempo_period: f64,
 ) {
@@ -4758,7 +4758,7 @@ fn centred_stack(
         );
         let scale = animated_value(
             &ctx,
-            ui.make_persistent_id(("lyric-growth", salt, uri, index)),
+            ui.make_persistent_id(("lyric-growth", salt, uri, karaoke, index)),
             target,
             duration,
         );
@@ -4773,7 +4773,7 @@ fn centred_stack(
         );
         animated_value(
             &ctx,
-            ui.make_persistent_id(("lyric-lit", salt, uri, index)),
+            ui.make_persistent_id(("lyric-lit", salt, uri, karaoke, index)),
             if focused_look { 1.0 } else { 0.0 },
             duration,
         )
@@ -4869,7 +4869,7 @@ fn centred_stack(
         let lit = lit_for(index, active_look);
         let nextup_lit = animated_value(
             &ctx,
-            ui.make_persistent_id(("lyric-nextup", salt, uri, index)),
+            ui.make_persistent_id(("lyric-nextup", salt, uri, karaoke, index)),
             if is_next_up(index) { 1.0 } else { 0.0 },
             crate::motion::seconds(
                 &ctx,
@@ -4947,8 +4947,8 @@ fn centred_stack(
     // snapping (and the stack is never re-centred by its total height).
     let offset_duration_ms = row_transition_seconds(anim_index(active), tempo_period) * 1000.0;
     let now_s = ctx.input(|input| input.time);
-    let swap_id = ui.make_persistent_id(("lyrics-swap", salt, uri));
-    let frame_id = ui.make_persistent_id(("lyrics-stack-frame", salt, uri));
+    let swap_id = ui.make_persistent_id(("lyrics-swap", salt, uri, karaoke));
+    let frame_id = ui.make_persistent_id(("lyrics-stack-frame", salt, uri, karaoke));
     let previous_frame = ctx
         .data_mut(|data| data.get_temp::<StackFrame>(frame_id))
         .filter(|frame| frame.uri == uri);
@@ -5051,7 +5051,7 @@ fn centred_stack(
         // fades in, instead of appearing or vanishing at the swap.
         let visible = animated_value(
             &ctx,
-            ui.make_persistent_id(("lyric-visible", salt, uri, index)),
+            ui.make_persistent_id(("lyric-visible", salt, uri, karaoke, index)),
             if item.in_range { 1.0 } else { 0.0 },
             crate::motion::seconds(
                 &ctx,
@@ -5078,7 +5078,7 @@ fn centred_stack(
         let response = item.in_range.then(|| {
             ui.interact(
                 row_rect,
-                ui.make_persistent_id(("lyric-row", salt, uri, index)),
+                ui.make_persistent_id(("lyric-row", salt, uri, karaoke, index)),
                 Sense::click(),
             )
         });
@@ -7746,6 +7746,128 @@ mod tests {
             text_centre(&after, "Current").is_some(),
             "popover closed after picking a dropdown option"
         );
+    }
+
+    /// The stack's animation state is per mode: switching between Synced
+    /// and Karaoke mid-song must not feed the other mode's row tops into
+    /// the re-anchor compensation (a single wrong jump).
+    #[test]
+    fn the_stack_animation_state_is_per_mode() {
+        use super::{RowColours, TimedRow};
+        use crate::app::{App, AppOptions};
+        use crate::lyrics_view::{ComposedLine, RichText};
+        use crate::paths::AppDirs;
+        let root = std::env::temp_dir().join(format!("spotifast-mode-ids-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let waker = crate::backend::Waker::default();
+        let mut app = App::new(
+            &waker,
+            AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            crate::settings::Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        app.reveal_theme_changes = false;
+        let rows: Vec<TimedRow> = (0..8)
+            .map(|index| {
+                TimedRow::Text(ComposedLine {
+                    main: RichText::plain(format!("line {index}")),
+                    stacked: None,
+                    below: None,
+                    at_ms: Some(index as u32 * 3000),
+                    end_at_ms: None,
+                })
+            })
+            .collect();
+        let colours = RowColours {
+            active: egui::Color32::WHITE,
+            quiet: egui::Color32::GRAY,
+            next_up: egui::Color32::LIGHT_GRAY,
+        };
+        let content = egui::Rect::from_min_size(egui::pos2(100.0, 0.0), egui::vec2(900.0, 600.0));
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut paint = |karaoke: bool, active: usize, time: f64| -> f32 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| {
+                    super::centred_stack(
+                        &mut app,
+                        ui,
+                        &crate::theme::Palette::dark(),
+                        content,
+                        "mode-test",
+                        "spotify:track:mode-test",
+                        &rows,
+                        active,
+                        active as u32 * 3000,
+                        32.0,
+                        &colours,
+                        egui::Align::Center,
+                        karaoke,
+                        &|_| false,
+                        0.25,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            let needle = format!("{active}");
+            let mut top = None;
+            fn collect(shape: &egui::epaint::Shape, needle: &str, top: &mut Option<f32>) {
+                match shape {
+                    egui::Shape::Text(text) if text.galley.job.text.contains(needle) => {
+                        for placed in &text.galley.rows {
+                            for glyph in &placed.row.glyphs {
+                                let y = text.pos.y + placed.pos.y + glyph.pos.y;
+                                *top = Some(top.map_or(y, |held: f32| held.min(y)));
+                            }
+                        }
+                    }
+                    egui::Shape::Vec(inner) => {
+                        for shape in inner {
+                            collect(shape, needle, top);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for clipped in &output.shapes {
+                collect(&clipped.shape, &needle, &mut top);
+            }
+            top.expect("active line painted")
+        };
+        // Settle the synced stack at its first line.
+        for frame in 0..4 {
+            paint(false, 0, f64::from(frame) * 0.05);
+        }
+        // The karaoke stack, same track, far away: with mode-keyed ids it
+        // starts already centred instead of gliding in from the synced
+        // stack's frame.
+        let first = paint(true, 5, 0.2);
+        let mut settled = first;
+        for frame in 0..4 {
+            settled = paint(true, 5, 0.25 + f64::from(frame) * 0.05);
+        }
+        assert!(
+            (first - settled).abs() < 1.0,
+            "the karaoke stack started from the synced frame: {first} -> {settled}"
+        );
+        app.backend.shutdown();
     }
 
     /// A ruby conversion attached as the stacked row paints its readings:
