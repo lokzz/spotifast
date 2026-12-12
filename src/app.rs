@@ -831,6 +831,16 @@ pub struct App {
     /// The live prefetch session (uri, generation), if one was sent and
     /// not yet promoted: the next painting request for that uri joins it.
     pub lyrics_prefetch_session: Option<(String, u64)>,
+    /// The overlay session the current track's painting request paints
+    /// into. Usually the newest generation, but a request that joined a
+    /// live prefetch keeps the prefetch's session, so "searching" and
+    /// superseding compare against the block that is really running.
+    lyrics_active_session: Option<u64>,
+    /// The newest painting request's own generation, which becomes its
+    /// block's session if the backend could not join a prefetch. Kept
+    /// apart from [`Self::lyrics_generation`], which a prefetch for
+    /// another track also bumps.
+    lyrics_request_session: Option<u64>,
     /// The find-all sweep session awaiting its settle toast, if any.
     pub lyrics_find_all_session: Option<u64>,
     /// The Provider Server roster and versions, once a sweep names them.
@@ -1681,6 +1691,8 @@ impl App {
             lyrics_handoff: None,
             lyrics_final_generation: 0,
             lyrics_prefetch_session: None,
+            lyrics_active_session: None,
+            lyrics_request_session: None,
             lyrics_find_all_session: None,
             lyrics_roster: Vec::new(),
             lyrics_server_meta: None,
@@ -3432,6 +3444,9 @@ impl App {
                     // never uri-gated here. The miss ledger, though, is
                     // the current track's own.
                     use crate::lyrics_view::LyricsSweepEvent;
+                    if let LyricsSweepEvent::Settled { session, .. } = &event {
+                        self.finish_lyrics_session(*session);
+                    }
                     if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
                         if let LyricsSweepEvent::Settled { session, found_ids } = &event
                             && self.lyrics_find_all_session == Some(*session)
@@ -5060,6 +5075,25 @@ impl App {
         }
     }
 
+    /// A session settled: it is no longer searching, and a prefetch that
+    /// ended without being promoted must not be joined by a later
+    /// painting request (its block is gone, its registry entry too).
+    fn finish_lyrics_session(&mut self, session: u64) {
+        if self.lyrics_active_session == Some(session) {
+            self.lyrics_active_session = None;
+        }
+        if self.lyrics_request_session == Some(session) {
+            self.lyrics_request_session = None;
+        }
+        if self
+            .lyrics_prefetch_session
+            .as_ref()
+            .is_some_and(|(_, held)| *held == session)
+        {
+            self.lyrics_prefetch_session = None;
+        }
+    }
+
     /// Whether a lyric sweep's final answer may paint: only the newest
     /// generation seen so far may, so a superseded sweep finishing late
     /// cannot overwrite a newer sweep's display (its stored results
@@ -5235,11 +5269,15 @@ impl App {
     }
 
     /// Whether a sweep for the current track is still running (the
-    /// Providers menu's "Looking in…" state).
+    /// Providers menu's "Looking in…" state). The comparison is against
+    /// the session the current request paints into, not the newest
+    /// generation: a request that joined a live prefetch keeps the
+    /// prefetch's older session and is still the one running.
     pub fn lyrics_searching(&self) -> bool {
+        let wanted = [self.lyrics_active_session, self.lyrics_request_session];
         self.lyrics_overlay.blocks.iter().any(|block| {
             block.phase == crate::lyrics_view::OverlayPhase::Fetching
-                && block.session == self.lyrics_generation
+                && wanted.contains(&Some(block.session))
         })
     }
 
@@ -5295,7 +5333,7 @@ impl App {
         // this track: its overlay block turns cancelled (its deletion
         // still waits for its own settle).
         if !prefetch && self.lyrics_searching() {
-            let previous = self.lyrics_generation;
+            let previous = self.lyrics_active_session.unwrap_or(self.lyrics_generation);
             let now_ms = self.lyrics_now_ms();
             self.lyrics_overlay.apply(
                 &crate::lyrics_view::LyricsSweepEvent::Superseded { session: previous },
@@ -5313,6 +5351,12 @@ impl App {
         } else {
             self.take_lyrics_promotion(&uri)
         };
+        if !prefetch {
+            // A request that joins a live prefetch paints into the
+            // prefetch's session; any other one paints into its own.
+            self.lyrics_active_session = Some(promote_session.unwrap_or(generation));
+            self.lyrics_request_session = Some(generation);
+        }
         if !prefetch && !stop_on_hit {
             self.lyrics_find_all_session = Some(promote_session.unwrap_or(generation));
         }
@@ -19022,6 +19066,42 @@ mod tests {
         assert_eq!(app.take_lyrics_promotion("spotify:track:other"), None);
         assert_eq!(app.take_lyrics_promotion("spotify:track:next"), Some(42));
         assert_eq!(app.take_lyrics_promotion("spotify:track:next"), None);
+        app.backend.shutdown();
+    }
+
+    /// A painting request that joined a prefetch is still searching even
+    /// though its generation is newer than the prefetch block's session;
+    /// the prefetch's settle ends it, and a prefetch that ends unpromoted
+    /// can no longer be joined later.
+    #[test]
+    fn searching_follows_the_block_a_paint_request_joined() {
+        use crate::lyrics_view::{LyricsSweepEvent, OverlaySessionKind};
+        let mut app = test_app("lyrics-searching-session");
+        let now_ms = app.lyrics_now_ms();
+        app.lyrics_overlay.apply(
+            &LyricsSweepEvent::SessionStarted {
+                session: 4,
+                kind: OverlaySessionKind::Live,
+                queue_size: 2,
+                reason: "prefetch".to_string(),
+                title: "Song".to_string(),
+                artist: "Artist".to_string(),
+            },
+            now_ms,
+        );
+        // A bare prefetch is not the current track's search.
+        assert!(!app.lyrics_searching());
+        app.lyrics_prefetch_session = Some(("spotify:track:next".to_string(), 4));
+        app.lyrics_generation = 9;
+        app.lyrics_active_session = Some(4);
+        app.lyrics_request_session = Some(9);
+        assert!(
+            app.lyrics_searching(),
+            "the joined prefetch block is the running search"
+        );
+        app.finish_lyrics_session(4);
+        assert!(!app.lyrics_searching());
+        assert_eq!(app.lyrics_prefetch_session, None);
         app.backend.shutdown();
     }
 

@@ -2118,8 +2118,9 @@ struct Worker {
     authorize_if_rejected: bool,
     /// The live lyric sweep session per uri (overlay generation): a newer
     /// request for a uri supersedes the registry entry, and the older
-    /// task's progress (except its settle) goes quiet.
-    lyrics_sessions: Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
+    /// task's progress (except its settle) goes quiet. A painting request
+    /// that fits a live prefetch joins it here instead of sweeping twice.
+    lyrics_sessions: Arc<std::sync::Mutex<LiveLyricsSessions>>,
 }
 
 /// A failed Connect probe setup must still reconcile departed provisional rows.
@@ -2224,7 +2225,7 @@ impl Worker {
             engine_retry_generation: 0,
             engine_retry_quiet: false,
             authorize_if_rejected: false,
-            lyrics_sessions: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            lyrics_sessions: Arc::new(std::sync::Mutex::new(LiveLyricsSessions::default())),
         }
     }
 
@@ -5117,23 +5118,38 @@ impl Worker {
     }
 
     fn fetch_lyrics(&self, request: LyricsRequest) {
-        let http = self.http.client();
-        let events = self.events.clone();
-        let waker = self.waker.clone();
-        let cache_dir = self.dirs.lyrics_cache_dir();
-        let engine = self.engine.clone();
-        // Join or open this uri's overlay session: a promoted prefetch
-        // keeps its block (and session id); any other request supersedes
-        // whatever session the uri had.
-        let session = request.promote_session.unwrap_or(request.generation);
+        // A painting request for a track whose prefetch still runs joins
+        // that sweep: it gets the prefetch's rows and final answer, and
+        // the uri never has two sweeps (two provider sets, two token
+        // mints, two disk writes) at once. A promotion whose session is
+        // already gone starts a fresh sweep and paints its cache block.
+        let waiter = PaintWaiter {
+            generation: request.generation,
+            slot: request.slot,
+        };
         {
             let mut sessions = self
                 .lyrics_sessions
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            sessions.insert(request.uri.clone(), session);
+            if sessions.join(&request.uri, request.promote_session, waiter) {
+                return;
+            }
         }
-        let live_check = Some((self.lyrics_sessions.clone(), request.uri.clone(), session));
+        let http = self.http.client();
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        let cache_dir = self.dirs.lyrics_cache_dir();
+        let engine = self.engine.clone();
+        let session = request.generation;
+        let sessions = self.lyrics_sessions.clone();
+        {
+            let mut live = sessions
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            live.start(&request.uri, session);
+        }
+        let live_check = Some((sessions.clone(), request.uri.clone(), session));
         tokio::spawn(async move {
             let pump = LyricsPump {
                 events: events.clone(),
@@ -5171,16 +5187,47 @@ impl Worker {
                 }
                 _ => LyricsFetchOutcome::Fallback,
             };
-            let result = match outcome {
-                LyricsFetchOutcome::Done(found) => Ok(found),
-                LyricsFetchOutcome::Fallback if prefetch => Ok(None),
-                LyricsFetchOutcome::Fallback => {
-                    run_lyrics_fallback(&pump, &http, engine.clone(), &request, &cache_dir).await
+            // The sweep is over: this uri's session ends here, and any
+            // painting requests that joined it take its answer. A prefetch
+            // no paint request joined still only warms: it answers nobody.
+            let waiters = sessions
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take(&request.uri, session);
+            let promoted = !waiters.is_empty();
+            let mut answers: Vec<(u64, Result<Option<crate::lyrics::FetchedLyrics>, String>)> =
+                Vec::new();
+            if !prefetch {
+                let result = match outcome {
+                    LyricsFetchOutcome::Done(stored) => Ok(best_fetched(&stored, request.slot)),
+                    LyricsFetchOutcome::Fallback => {
+                        run_lyrics_fallback(&pump, &http, engine.clone(), &request, &cache_dir)
+                            .await
+                    }
+                };
+                answers.push((request.generation, result));
+            } else if promoted {
+                match outcome {
+                    LyricsFetchOutcome::Done(stored) => {
+                        for waiter in &waiters {
+                            answers
+                                .push((waiter.generation, Ok(best_fetched(&stored, waiter.slot))));
+                        }
+                    }
+                    LyricsFetchOutcome::Fallback => {
+                        let result =
+                            run_lyrics_fallback(&pump, &http, engine.clone(), &request, &cache_dir)
+                                .await;
+                        for waiter in &waiters {
+                            answers.push((waiter.generation, result.clone()));
+                        }
+                    }
                 }
-            };
+            }
             // The measured tempo rides along for the animation tempo; a
-            // failed ask simply leaves the fallback period in place.
-            let tempo_bpm = if prefetch {
+            // failed ask simply leaves the fallback period in place. A
+            // prefetch nobody promoted was not painting anything.
+            let tempo_bpm = if answers.is_empty() {
                 None
             } else {
                 match &engine {
@@ -5188,11 +5235,10 @@ impl Worker {
                     None => None,
                 }
             };
-            // A prefetch sweep only warms: it answers nothing.
-            if !prefetch {
+            for (generation, result) in answers {
                 let _ = events.send(Event::Lyrics {
                     uri: request.uri.clone(),
-                    generation: request.generation,
+                    generation,
                     result,
                     tempo_bpm,
                 });
@@ -6862,6 +6908,95 @@ fn settle<T>(result: Result<T, session_reads::Failure>) -> Option<ApiResult<T>> 
     }
 }
 
+/// A painting request waiting on the prefetch its track was warmed by:
+/// the generation its final answer must carry, and the slot it wants.
+#[derive(Clone, Debug, PartialEq)]
+struct PaintWaiter {
+    generation: u64,
+    slot: Option<crate::lyrics::LyricsMode>,
+}
+
+/// One uri's live lyric session: the overlay session its sweep paints
+/// into, and the painting requests attached to a still-running prefetch.
+#[derive(Clone, Debug, Default)]
+struct LiveLyricsSession {
+    session: u64,
+    waiters: Vec<PaintWaiter>,
+}
+
+/// The live lyric sessions per uri, shared by the sweep tasks and the
+/// worker. One mutex keeps joining a prefetch and settling it from
+/// crossing: a request either joins before the sweep takes its waiters
+/// (and is answered) or finds no live session and starts its own sweep.
+#[derive(Debug, Default)]
+struct LiveLyricsSessions {
+    by_uri: std::collections::HashMap<String, LiveLyricsSession>,
+}
+
+impl LiveLyricsSessions {
+    /// Joins the live session for `uri` when `promote` names it. True when
+    /// the request was attached, so the caller must not start a sweep.
+    fn join(&mut self, uri: &str, promote: Option<u64>, waiter: PaintWaiter) -> bool {
+        let Some(promote) = promote else {
+            return false;
+        };
+        let Some(live) = self.by_uri.get_mut(uri) else {
+            return false;
+        };
+        if live.session != promote {
+            return false;
+        }
+        if !live
+            .waiters
+            .iter()
+            .any(|held| held.generation == waiter.generation)
+        {
+            live.waiters.push(waiter);
+        }
+        true
+    }
+
+    /// Opens (or supersedes) `uri`'s session for a sweep about to start.
+    fn start(&mut self, uri: &str, session: u64) {
+        self.by_uri.insert(
+            uri.to_string(),
+            LiveLyricsSession {
+                session,
+                waiters: Vec::new(),
+            },
+        );
+    }
+
+    fn still_live(&self, uri: &str, session: u64) -> bool {
+        self.by_uri
+            .get(uri)
+            .is_some_and(|live| live.session == session)
+    }
+
+    /// The painting requests currently attached to this session, without
+    /// taking them; a sweep consults this while it runs.
+    fn waiters(&self, uri: &str, session: u64) -> Vec<PaintWaiter> {
+        match self.by_uri.get(uri) {
+            Some(live) if live.session == session => live.waiters.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Ends this session, handing back the painting requests to answer.
+    /// A session a newer request superseded is left alone: its waiters
+    /// paint nothing, and the newer session keeps the uri.
+    fn take(&mut self, uri: &str, session: u64) -> Vec<PaintWaiter> {
+        match self.by_uri.get(uri) {
+            Some(live) if live.session == session => self
+                .by_uri
+                .remove(uri)
+                .map(|live| live.waiters)
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// Sends one lyric request's events: sweep progress for the overlay,
 /// stored results for the track store, and the final answer. The
 /// generation ties every event to its request (and overlay session), so
@@ -6877,25 +7012,29 @@ struct LyricsPump {
     /// once a newer request for the uri supersedes this session, its
     /// progress (except the settle, which a cancelled block still needs)
     /// goes quiet.
-    live_check: Option<(
-        Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
-        String,
-        u64,
-    )>,
+    live_check: Option<(Arc<std::sync::Mutex<LiveLyricsSessions>>, String, u64)>,
 }
 
 impl LyricsPump {
     fn still_live(&self) -> bool {
         match &self.live_check {
-            Some((registry, uri, session)) => {
-                registry
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .get(uri)
-                    .copied()
-                    == Some(*session)
-            }
+            Some((registry, uri, session)) => registry
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .still_live(uri, *session),
             None => true,
+        }
+    }
+
+    /// The painting requests attached to this prefetch right now: once
+    /// there is one, the sweep is the paint request's own.
+    fn paint_waiters(&self) -> Vec<PaintWaiter> {
+        match &self.live_check {
+            Some((registry, uri, session)) => registry
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .waiters(uri, *session),
+            None => Vec::new(),
         }
     }
 
@@ -6926,11 +7065,11 @@ impl LyricsPump {
     }
 }
 
-/// How a server sweep ended: with an answer (maybe `None` when every
-/// provider missed), or with the server unreachable and the data fallback
-/// to run instead.
+/// How a server sweep ended: with every result it stored (empty when all
+/// providers missed), or with the server unreachable and the data
+/// fallback to run instead.
 enum LyricsFetchOutcome {
-    Done(Option<crate::lyrics::FetchedLyrics>),
+    Done(Vec<crate::lyrics::FetchedLyrics>),
     Fallback,
 }
 
@@ -7242,37 +7381,28 @@ async fn run_server_sweep(
             });
         }
     };
-    // Finishing a promoted prefetch session: the prefetch block relabels
-    // to this painting fetch (reason-changed), its rows turn from the
-    // seed, and it settles as the live block it already is.
-    let emit_promoted_finish = |pump: &LyricsPump, stored: &[crate::lyrics::FetchedLyrics]| {
+    // A prefetch a painting request joined is that request's own fetch:
+    // its block (created below or by the cache block) says "fetch", and
+    // the disk seed reaches the track store the sweep would have filled.
+    let promoted_now = |pump: &LyricsPump| !pump.paint_waiters().is_empty();
+    let promote_paint = |pump: &LyricsPump, stored: &[crate::lyrics::FetchedLyrics]| {
         pump.progress(LyricsSweepEvent::ReasonChanged {
             session,
             reason: "fetch".to_string(),
         });
         for result in stored {
-            pump.progress(LyricsSweepEvent::StoredRow {
-                session,
-                id: result.source_id.clone().unwrap_or_default(),
-                slots: filled_modes(result),
-            });
+            pump.stored(result.clone(), false, false);
         }
-        pump.progress(LyricsSweepEvent::Settled {
-            session,
-            found_ids: stored
-                .iter()
-                .filter_map(|result| result.source_id.clone())
-                .collect(),
-        });
     };
-    let promoted = session != request.generation;
-    if seeded_fills {
-        if promoted {
-            emit_promoted_finish(pump, &stored);
-        } else {
-            emit_cache_block(pump, &stored);
+    let finish_cache = |pump: &LyricsPump, stored: &[crate::lyrics::FetchedLyrics]| {
+        emit_cache_block(pump, stored);
+        if promoted_now(pump) {
+            promote_paint(pump, stored);
         }
-        return LyricsFetchOutcome::Done(best_fetched(&stored, wanted));
+    };
+    if seeded_fills {
+        finish_cache(pump, &stored);
+        return LyricsFetchOutcome::Done(stored);
     }
     let sweep_queue: Vec<String> = queue
         .iter()
@@ -7283,12 +7413,8 @@ async fn run_server_sweep(
         // Everything is conclusive and the wanted slot is still empty:
         // the server has nothing more to ask. Show what is stored; the
         // view renders the wanted slot's unavailable face.
-        if promoted {
-            emit_promoted_finish(pump, &stored);
-        } else {
-            emit_cache_block(pump, &stored);
-        }
-        return LyricsFetchOutcome::Done(best_fetched(&stored, wanted));
+        finish_cache(pump, &stored);
+        return LyricsFetchOutcome::Done(stored);
     }
     let kind = if request.stop_on_hit {
         OverlaySessionKind::Live
@@ -7304,15 +7430,6 @@ async fn run_server_sweep(
     } else {
         "fetch"
     };
-    if promoted {
-        // The prefetch block relabels to this painting fetch; the sweep
-        // below runs under its session (the manager ignores the duplicate
-        // SessionStarted and keeps the block's rows).
-        pump.progress(LyricsSweepEvent::ReasonChanged {
-            session,
-            reason: "fetch".to_string(),
-        });
-    }
     pump.progress(LyricsSweepEvent::SessionStarted {
         session,
         kind,
@@ -7363,11 +7480,17 @@ async fn run_server_sweep(
             true
         }
     };
+    // The stream has ended, so every parked provider has resolved. A
+    // prefetch a paint request joined becomes that request's fetch before
+    // the one settle, and its results reach the track store.
+    if promoted_now(pump) {
+        promote_paint(pump, &translator.stored);
+    }
     translator.finish(&sweep_queue, transport_failure);
     if transport_failure && translator.stored.is_empty() {
         return LyricsFetchOutcome::Fallback;
     }
-    LyricsFetchOutcome::Done(best_fetched(&translator.stored, wanted))
+    LyricsFetchOutcome::Done(translator.stored)
 }
 
 /// One `stored`/`late-stored` frame: ingest the payload into the store and
@@ -11940,12 +12063,11 @@ mod tests {
     fn a_superseded_session_goes_quiet_except_its_settle() {
         use crate::lyrics_view::LyricsSweepEvent;
         let (sender, receiver) = std::sync::mpsc::channel();
-        let registry: Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
-            Arc::new(std::sync::Mutex::new(
-                [("spotify:track:x".to_string(), 99u64)]
-                    .into_iter()
-                    .collect(),
-            ));
+        let registry = Arc::new(std::sync::Mutex::new({
+            let mut live = LiveLyricsSessions::default();
+            live.start("spotify:track:x", 99);
+            live
+        }));
         let pump = LyricsPump {
             events: sender,
             uri: "spotify:track:x".to_string(),
@@ -11971,5 +12093,65 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// A painting request whose prefetch still runs attaches to it: one
+    /// waiter for that generation (never two sweeps), which only the
+    /// prefetch's own settle takes. A stale id, another uri, or no
+    /// promotion starts a fresh sweep instead.
+    #[test]
+    fn a_paint_request_joins_the_live_prefetch_instead_of_sweeping_again() {
+        use crate::lyrics::LyricsMode;
+        let waiter = PaintWaiter {
+            generation: 43,
+            slot: Some(LyricsMode::Synced),
+        };
+        let mut live = LiveLyricsSessions::default();
+        live.start("spotify:track:next", 42);
+        assert!(live.join("spotify:track:next", Some(42), waiter.clone()));
+        assert!(
+            live.join("spotify:track:next", Some(42), waiter.clone()),
+            "the same generation joins once"
+        );
+        assert_eq!(
+            live.waiters("spotify:track:next", 42),
+            vec![waiter.clone()],
+            "one waiter, not one per join"
+        );
+        assert!(!live.join("spotify:track:other", Some(42), waiter.clone()));
+        assert!(!live.join("spotify:track:next", Some(41), waiter.clone()));
+        assert!(!live.join("spotify:track:next", None, waiter.clone()));
+        assert_eq!(
+            live.take("spotify:track:next", 42),
+            vec![waiter.clone()],
+            "the prefetch's settle answers its painter"
+        );
+        assert!(!live.still_live("spotify:track:next", 42));
+        assert!(
+            !live.join("spotify:track:next", Some(42), waiter),
+            "a settled prefetch is not joined"
+        );
+    }
+
+    /// A newer request supersedes a live session; the older sweep's end
+    /// takes no waiters and leaves the newer session (and its block) in
+    /// place.
+    #[test]
+    fn a_superseded_sweep_takes_no_waiters_and_keeps_the_newer_session() {
+        use crate::lyrics::LyricsMode;
+        let mut live = LiveLyricsSessions::default();
+        live.start("spotify:track:x", 1);
+        assert!(live.join(
+            "spotify:track:x",
+            Some(1),
+            PaintWaiter {
+                generation: 2,
+                slot: Some(LyricsMode::Synced),
+            }
+        ));
+        live.start("spotify:track:x", 3);
+        assert!(live.take("spotify:track:x", 1).is_empty());
+        assert!(live.still_live("spotify:track:x", 3));
+        assert!(live.waiters("spotify:track:x", 3).is_empty());
     }
 }
