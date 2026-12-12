@@ -802,7 +802,9 @@ fn cluster_icon_button(
 /// The bottom-right config cluster: providers, translation, adjustments,
 /// the lyric server, and the debug button when its setting is on. It sits
 /// where the reference's cache and load icons were; there are no cache or
-/// load controls in this view.
+/// load controls in this view. Their menus anchor by the panel's
+/// bottom-right corner to the clicked button's right edge
+/// (`PopoverPlacement::TopEnd`), extending left and up from it.
 fn config_cluster(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewport: Rect) {
     let width = 232.0;
     let rect = Rect::from_min_max(
@@ -1109,6 +1111,7 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-providers-menu"))
         .close_on_click_outside(true)
+        .placement(fastframe_ui::PopoverPlacement::TopEnd)
         .show(&response, |menu| {
             let ui = menu.ui();
             titled_panel(
@@ -1370,6 +1373,7 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-translation-menu"))
         .close_on_click_outside(true)
+        .placement(fastframe_ui::PopoverPlacement::TopEnd)
         .show(&response, |menu| {
             let ui = menu.ui();
             titled_panel(ui, palette, &gettext(locale, "Conversions"), 280.0, |ui| {
@@ -1604,6 +1608,7 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-adjustments-menu"))
         .close_on_click_outside(true)
+        .placement(fastframe_ui::PopoverPlacement::TopEnd)
         .show(&response, |menu| {
             let ui = menu.ui();
             titled_panel(ui, palette, &gettext(locale, "Adjustments"), 270.0, |ui| {
@@ -2605,6 +2610,7 @@ fn debug_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-debug-menu"))
         .close_on_click_outside(true)
+        .placement(fastframe_ui::PopoverPlacement::TopEnd)
         .show(&response, |menu| {
             let ui = menu.ui();
             titled_panel(ui, palette, &gettext(locale, "Debug"), 240.0, |ui| {
