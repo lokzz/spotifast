@@ -1,5 +1,5 @@
-> ***MY*** personal use only.
-> A personal fork, not the upstream project. Built from [crmne/spotifast](https://github.com/crmne/spotifast) v0.18.0.
+> ***MY*** personal use only.\
+> Not the upstream project. Built from [crmne/spotifast](https://github.com/crmne/spotifast).
 
 <p align="center">
   <img src="docs/assets/images/logo.svg" alt="Spotifast logo" width="88" height="88">
