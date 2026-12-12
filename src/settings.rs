@@ -679,19 +679,14 @@ pub struct Settings {
     pub lyrics_server_proxy: bool,
     /// The proxy URL template (`{url}` is replaced by the target), when
     /// `lyrics_server_proxy` is on. Missing in a file means the
-    /// reference default; an explicitly empty value stays empty and is
-    /// omitted on save (the server then keeps its own default).
-    #[serde(
-        default = "default_lyrics_proxy_template",
-        skip_serializing_if = "String::is_empty"
-    )]
+    /// reference default; an explicitly empty value stays empty (and is
+    /// written as such, so clearing it survives a restart).
+    #[serde(default = "default_lyrics_proxy_template")]
     pub lyrics_server_proxy_template: String,
     /// The FlareSolverr URL handed to the server as transport; empty
-    /// keeps the server's own default.
-    #[serde(
-        default = "default_lyrics_flaresolverr_url",
-        skip_serializing_if = "String::is_empty"
-    )]
+    /// keeps the server's own default, and an explicit empty is written
+    /// so clearing it survives a restart.
+    #[serde(default = "default_lyrics_flaresolverr_url")]
     pub lyrics_server_flaresolverr_url: String,
     /// The ordered provider queue preferred on this machine, merged with
     /// the server's roster at fetch time. Empty means the roster order.
@@ -2404,21 +2399,32 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_proxy_is_omitted_from_the_file() {
-        // Explicitly emptied proxy fields stay out of the file; the
-        // defaults themselves are the reference proxy values.
+    fn an_empty_proxy_survives_the_file() {
+        // An explicitly cleared proxy field is written as an empty string,
+        // so the default does not come back after a restart; only a file
+        // with no key at all gets the shipped default.
         let mut settings = Settings::default();
         settings.lyrics_server_proxy_template = String::new();
         settings.lyrics_server_flaresolverr_url = String::new();
         let json = serde_json::to_string(&settings).unwrap();
-        assert!(!json.contains("proxy"));
-        let defaults = Settings::default();
+        assert!(
+            json.contains("\"lyrics_server_proxy_template\":\"\""),
+            "{json}"
+        );
+        assert!(
+            json.contains("\"lyrics_server_flaresolverr_url\":\"\""),
+            "{json}"
+        );
+        let restored: Settings = serde_json::from_str(&json).unwrap();
+        assert!(restored.lyrics_server_proxy_template.is_empty());
+        assert!(restored.lyrics_server_flaresolverr_url.is_empty());
+        let restored: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(
-            defaults.lyrics_server_proxy_template,
+            restored.lyrics_server_proxy_template,
             super::DEFAULT_LYRICS_PROXY_TEMPLATE
         );
         assert_eq!(
-            defaults.lyrics_server_flaresolverr_url,
+            restored.lyrics_server_flaresolverr_url,
             super::DEFAULT_LYRICS_FLARESOLVERR_URL
         );
     }
