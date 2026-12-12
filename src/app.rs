@@ -5317,6 +5317,21 @@ impl App {
             .collect()
     }
 
+    /// The provider list a server sweep carries: every enabled provider for
+    /// the track, in order. The server owns its result/miss cache and only
+    /// runs what it has not seen, so the client never shrinks the list for
+    /// it (the reference's `_desiredQueue`). `None` when the roster is not
+    /// known yet, so the server merges its own.
+    pub fn lyrics_sweep_queue(&self) -> Option<Vec<String>> {
+        if self.lyrics_roster.is_empty() {
+            return None;
+        }
+        Some(
+            self.lyrics_server_config()
+                .merged_queue(&self.lyrics_roster),
+        )
+    }
+
     /// Whether a sweep for the current track is still running (the
     /// Providers menu's "Looking in…" state). The comparison is against
     /// the session the current request paints into, not the newest
@@ -5521,10 +5536,19 @@ impl App {
         if now.is_episode || self.offline {
             return;
         }
-        let queue = self.lyrics_untried_queue(Some(mode));
-        if queue.is_empty() {
-            return;
-        }
+        // With the server on, the sweep carries every enabled provider and
+        // the server decides what is cached (local misses never shrink the
+        // request). With it off there is no local provider to sweep, so the
+        // ledger's untried set is all there is to ask.
+        let queue = if self.settings.lyrics_server_enabled {
+            self.lyrics_sweep_queue()
+        } else {
+            let untried = self.lyrics_untried_queue(Some(mode));
+            if untried.is_empty() {
+                return;
+            }
+            Some(untried)
+        };
         let local_file = self.local_file(&now.uri).map(std::path::Path::to_path_buf);
         self.send_lyrics_request(
             now.uri.clone(),
@@ -5539,7 +5563,7 @@ impl App {
                 duration_ms: now.duration_ms,
             },
             local_file,
-            Some(queue),
+            queue,
             Some(mode),
             true,
             false,
@@ -5574,8 +5598,10 @@ impl App {
     }
 
     /// Sweeps on for more results for the shown slot, unless a sweep is
-    /// already running. `all` drains the untried queue; otherwise the
-    /// sweep stops at the first new hit filling the slot.
+    /// already running. The request carries the full enabled provider list
+    /// so the server answers from its own cache; only with the server off
+    /// does the local ledger decide what is left to ask. `all` stops at the
+    /// first new hit filling the slot when false.
     fn find_more_lyrics(&mut self, all: bool) {
         let Some(now) = self.now_playing() else {
             return;
@@ -5584,11 +5610,16 @@ impl App {
             return;
         }
         let slot = self.lyrics_mode();
-        let queue = self.lyrics_untried_queue(slot);
-        if queue.is_empty() {
-            self.toast_notice(gettext(self.locale, "No more providers to try"));
-            return;
-        }
+        let queue = if self.settings.lyrics_server_enabled {
+            self.lyrics_sweep_queue()
+        } else {
+            let untried = self.lyrics_untried_queue(slot);
+            if untried.is_empty() {
+                self.toast_notice(gettext(self.locale, "No more providers to try"));
+                return;
+            }
+            Some(untried)
+        };
         if now.is_episode || self.offline {
             return;
         }
@@ -5606,7 +5637,7 @@ impl App {
                 duration_ms: now.duration_ms,
             },
             local_file,
-            Some(queue),
+            queue,
             slot,
             !all,
             false,
@@ -5795,17 +5826,21 @@ impl App {
                 .lyrics_track
                 .empty_at
                 .is_some_and(|at| at.elapsed() <= Duration::from_secs(30));
-        let queue = if self.lyrics_roster.is_empty() {
+        // The ledger decides whether a sweep would ask anything new
+        // (nothing left means show the cache block instead of a network
+        // round trip); what the sweep itself asks for is the full enabled
+        // list, because the server owns its cache.
+        let untried = if self.lyrics_roster.is_empty() {
             None
         } else {
             Some(self.lyrics_untried_queue(wanted))
         };
-        if fresh_empty && queue.as_ref().is_none_or(|queued| queued.is_empty()) {
+        if fresh_empty && untried.as_ref().is_none_or(|queued| queued.is_empty()) {
             self.lyrics = Loadable::Loaded(None);
             self.spawn_local_cache_block();
             return;
         }
-        if let Some(queued) = &queue
+        if let Some(queued) = &untried
             && queued.is_empty()
             && !self.lyrics_track.results.is_empty()
         {
@@ -5817,6 +5852,7 @@ impl App {
             self.spawn_local_cache_block();
             return;
         }
+        let queue = self.lyrics_sweep_queue();
         self.lyrics = match self.lyrics_displayed_result() {
             Some(found) => Loadable::Loaded(Some(found.legacy())),
             None => Loadable::Loading,
@@ -18946,6 +18982,53 @@ mod tests {
             at: Instant::now(),
         });
         assert!(app.lyrics_untried_queue(None).is_empty());
+        app.backend.shutdown();
+    }
+
+    /// A server sweep asks for every enabled provider: the client's result
+    /// and miss ledger only feeds the display and the no-network gates. The
+    /// reference sends its full desired list and lets the server answer
+    /// from its own cache.
+    #[test]
+    fn a_server_sweep_asks_for_every_enabled_provider() {
+        use crate::lyrics::{FetchedLyrics, LyricsMode, SlotLine};
+        let mut app = test_app("sweep-queue");
+        app.settings.lyrics_server_enabled = true;
+        app.lyrics_roster = ["lrclib", "musixmatch", "netease"]
+            .iter()
+            .map(|id| crate::lyrics_server::RosterProvider {
+                id: id.to_string(),
+                ..Default::default()
+            })
+            .collect();
+        app.store_lyrics_result(FetchedLyrics {
+            source_id: Some("lrclib".to_string()),
+            synced: Some(vec![SlotLine {
+                at_ms: Some(0),
+                text: "words".to_string(),
+                ..SlotLine::default()
+            }]),
+            ..FetchedLyrics::default()
+        });
+        app.lyrics_track.misses.push(LyricsMiss {
+            id: "netease".to_string(),
+            slot: LyricsMode::Synced,
+            at: Instant::now(),
+        });
+        // The display ledger knows only musixmatch is left.
+        assert_eq!(
+            app.lyrics_untried_queue(Some(LyricsMode::Synced)),
+            ["musixmatch"]
+        );
+        // The sweep still asks for all three.
+        assert_eq!(
+            app.lyrics_sweep_queue(),
+            Some(vec![
+                "lrclib".to_string(),
+                "musixmatch".to_string(),
+                "netease".to_string()
+            ])
+        );
         app.backend.shutdown();
     }
 

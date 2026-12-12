@@ -7459,16 +7459,15 @@ async fn run_server_sweep(
         Some(mode) => result.fills(mode),
         None => result.has_content(),
     };
-    // Seed from the disk cache: a provider with a stored result is
-    // conclusive and never re-queued.
+    // Seed from the disk cache for an instant paint, but do not let it
+    // shrink the server's queue: the server owns its result/miss cache and
+    // answers cached entries itself (the reference sends the full list).
     let mut stored: Vec<crate::lyrics::FetchedLyrics> = Vec::new();
-    let mut conclusive: Vec<String> = Vec::new();
     for provider in &queue {
         if let Some(hit) = crate::lyrics::cached_fetched(
             &server_cache_path(cache_dir, &request.uri, provider),
             Some(&meta.server_version),
         ) {
-            conclusive.push(provider.clone());
             if !prefetch {
                 pump.stored(hit.clone(), true, false);
             }
@@ -7532,18 +7531,7 @@ async fn run_server_sweep(
         finish_cache(pump, &stored);
         return LyricsFetchOutcome::Done(stored);
     }
-    let sweep_queue: Vec<String> = queue
-        .iter()
-        .filter(|provider| !conclusive.contains(provider))
-        .cloned()
-        .collect();
-    if sweep_queue.is_empty() {
-        // Everything is conclusive and the wanted slot is still empty:
-        // the server has nothing more to ask. Show what is stored; the
-        // view renders the wanted slot's unavailable face.
-        finish_cache(pump, &stored);
-        return LyricsFetchOutcome::Done(stored);
-    }
+    let sweep_queue: Vec<String> = queue.clone();
     pump.progress(LyricsSweepEvent::SessionStarted {
         session,
         kind,
