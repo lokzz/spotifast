@@ -3401,7 +3401,7 @@ fn paint_row(
         cursor_y += visual.ruby_height;
     }
     if let Some(main) = &visual.main {
-        painter.galley(pos2(main_x, cursor_y), main.clone(), fallback);
+        paint_aligned_galley(painter, main, content, cursor_y, alignment, fallback);
         cursor_y += main.size().y;
     }
     if !visual.words.is_empty() {
@@ -3446,13 +3446,38 @@ fn paint_row(
     }
     if let Some(stacked) = &visual.stacked {
         cursor_y += 2.0;
-        painter.galley(pos2(main_x, cursor_y), stacked.clone(), fallback);
+        paint_aligned_galley(painter, stacked, content, cursor_y, alignment, fallback);
         cursor_y += stacked.size().y;
     }
     if let Some(below) = &visual.below {
         cursor_y += 2.0;
-        painter.galley(pos2(main_x, cursor_y), below.clone(), fallback);
+        paint_aligned_galley(painter, below, content, cursor_y, alignment, fallback);
         let _ = cursor_y;
+    }
+}
+
+/// Paints a laid-out galley with every wrapped row aligned on its own:
+/// under centre/right alignment a continuation row hugs the same edge
+/// as the longest row instead of sitting under its left edge. A
+/// single-row galley paints exactly as before.
+fn paint_aligned_galley(
+    painter: &egui::Painter,
+    galley: &std::sync::Arc<egui::Galley>,
+    content: Rect,
+    y: f32,
+    alignment: Align,
+    fallback: Color32,
+) {
+    if galley.rows.len() <= 1 {
+        let x = aligned_x(content, galley.size().x, alignment);
+        painter.galley(pos2(x, y), galley.clone(), fallback);
+        return;
+    }
+    for placed in &galley.rows {
+        let mut single = (**galley).clone();
+        single.rows = vec![placed.clone()];
+        let x = aligned_x(content, placed.row.size.x, alignment) - placed.pos.x;
+        painter.galley(pos2(x, y), std::sync::Arc::new(single), fallback);
     }
 }
 
@@ -4983,6 +5008,92 @@ mod tests {
         let beta = text_centre(&opened, "Beta").expect("popup option painted as overlay");
         let _ = frame(click(beta));
         assert_eq!(picked.borrow().as_deref(), Some("b"));
+    }
+
+    /// A too-long line under right alignment wraps with every row
+    /// hugging the right edge (no continuation row left-flush under
+    /// the longest row, nothing past the edge).
+    #[test]
+    fn a_wrapped_right_aligned_line_hugs_the_right_edge_on_every_row() {
+        use crate::lyrics_view::{ComposedLine, RichText};
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let content = egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(300.0, 300.0));
+        let line = ComposedLine {
+            main: RichText::plain(
+                "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi",
+            ),
+            stacked: None,
+            below: None,
+            at_ms: Some(0),
+            end_at_ms: None,
+        };
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let visual = super::layout_text_row(
+                    ui.painter(),
+                    &line,
+                    content.width(),
+                    32.0,
+                    1.0,
+                    egui::Color32::WHITE,
+                    egui::Color32::WHITE,
+                    egui::Color32::WHITE,
+                );
+                assert!(
+                    visual.main.as_ref().is_some_and(|main| main.rows.len() > 1),
+                    "the sample line must wrap at this width"
+                );
+                super::paint_row(
+                    ui.painter(),
+                    &visual,
+                    content,
+                    content.top(),
+                    egui::Align::Max,
+                    None,
+                    egui::Color32::WHITE,
+                );
+            },
+        );
+        output.textures_delta.clear();
+        // Every painted text row's right edge lands on the content's
+        // right edge (within glyph tolerance).
+        let mut row_rights: Vec<f32> = Vec::new();
+        fn collect(shape: &egui::epaint::Shape, rights: &mut Vec<f32>) {
+            match shape {
+                egui::Shape::Text(text) => {
+                    for placed in &text.galley.rows {
+                        if let Some(last) = placed.row.glyphs.last() {
+                            rights.push(text.pos.x + placed.pos.x + last.pos.x + last.size().x);
+                        }
+                    }
+                }
+                egui::Shape::Vec(inner) => {
+                    for shape in inner {
+                        collect(shape, rights);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut row_rights);
+        }
+        assert!(row_rights.len() > 1, "wrapped rows painted: {row_rights:?}");
+        for right in &row_rights {
+            assert!(
+                (right - content.right()).abs() < 3.0,
+                "row right edge {right} is not on the content right edge {}",
+                content.right()
+            );
+        }
     }
 
     /// A line growing into the sung line keeps its layout at every growth
