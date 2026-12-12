@@ -820,7 +820,8 @@ fn cluster_icon_button(
 /// where the reference's cache and load icons were; there are no cache or
 /// load controls in this view. Their menus anchor by the panel's
 /// bottom-right corner to the clicked button's right edge
-/// (`PopoverPlacement::TopEnd`), extending left and up from it.
+/// (`PopoverPlacement::TopEnd`, anchor shifted 5px up for a touch
+/// more air above the buttons), extending left and up from it.
 fn config_cluster(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewport: Rect) {
     let width = 232.0;
     let rect = Rect::from_min_max(
@@ -1231,150 +1232,156 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
         .id(egui::Id::unique("lyrics-providers-menu"))
         .close_on_click_outside(!dropdown_popup_was_open(ui.ctx()))
         .placement(fastframe_ui::PopoverPlacement::TopEnd)
-        .show(&response, |menu| {
-            let ui = menu.ui();
-            titled_panel(
-                ui,
-                palette,
-                &gettext(locale, "Lyrics providers"),
-                240.0,
-                |ui| {
-                    if !searching_rows.is_empty() {
-                        for id in &searching_rows {
+        .show_beside(
+            &response,
+            response.rect.translate(egui::vec2(0.0, -5.0)),
+            |menu| {
+                let ui = menu.ui();
+                titled_panel(
+                    ui,
+                    palette,
+                    &gettext(locale, "Lyrics providers"),
+                    240.0,
+                    |ui| {
+                        if !searching_rows.is_empty() {
+                            for id in &searching_rows {
+                                theme::text(
+                                    ui,
+                                    format!(
+                                        "{} {}",
+                                        gettext(locale, "Looking in"),
+                                        provider_display_name(app, id)
+                                    ),
+                                    theme::regular(13.0),
+                                    palette.secondary,
+                                );
+                            }
+                            return;
+                        }
+                        let results = &app.lyrics_track.results;
+                        let mut ordered: Vec<&FetchedLyrics> = Vec::new();
+                        if let Some(found) = results
+                            .iter()
+                            .find(|r| r.source_id == displayed_id && displayed_id.is_some())
+                        {
+                            ordered.push(found);
+                        }
+                        for result in results {
+                            let listed = ordered.iter().any(|held| std::ptr::eq(*held, result));
+                            let holds = match mode {
+                                Some(mode) => result.fills(mode),
+                                None => result.has_content(),
+                            };
+                            if !listed && holds {
+                                ordered.push(result);
+                            }
+                        }
+                        if ordered.is_empty() {
                             theme::text(
                                 ui,
-                                format!(
-                                    "{} {}",
-                                    gettext(locale, "Looking in"),
-                                    provider_display_name(app, id)
-                                ),
+                                gettext(locale, "No lyrics stored for this track yet"),
                                 theme::regular(13.0),
                                 palette.secondary,
                             );
-                        }
-                        return;
-                    }
-                    let results = &app.lyrics_track.results;
-                    let mut ordered: Vec<&FetchedLyrics> = Vec::new();
-                    if let Some(found) = results
-                        .iter()
-                        .find(|r| r.source_id == displayed_id && displayed_id.is_some())
-                    {
-                        ordered.push(found);
-                    }
-                    for result in results {
-                        let listed = ordered.iter().any(|held| std::ptr::eq(*held, result));
-                        let holds = match mode {
-                            Some(mode) => result.fills(mode),
-                            None => result.has_content(),
-                        };
-                        if !listed && holds {
-                            ordered.push(result);
-                        }
-                    }
-                    if ordered.is_empty() {
-                        theme::text(
-                            ui,
-                            gettext(locale, "No lyrics stored for this track yet"),
-                            theme::regular(13.0),
-                            palette.secondary,
-                        );
-                    } else {
-                        // The dropdown picks the displayed result, as a
-                        // labelled row like every other panel. The
-                        // weaker-slot counts (unlisted results holding a
-                        // strictly weaker slot than the shown mode) ride
-                        // along as display-only dropdown entries: the
-                        // reference's disabled select options, never
-                        // panel rows of their own.
-                        let current = ordered[0];
-                        let current_label = provider_row_label(current, true);
-                        let mut options: Vec<(String, String)> = ordered
-                            .iter()
-                            .map(|result| {
-                                (
-                                    provider_row_label(result, false),
-                                    result.source_id.clone().unwrap_or_default(),
-                                )
-                            })
-                            .collect();
-                        if let Some(shown_mode) = mode {
-                            for weaker in LyricsMode::ALL {
-                                let strength = |m: LyricsMode| match m {
-                                    LyricsMode::Karaoke => 3,
-                                    LyricsMode::Synced => 2,
-                                    LyricsMode::Unsynced => 1,
-                                };
-                                if strength(weaker) >= strength(shown_mode) {
-                                    continue;
-                                }
-                                let count = results
-                                    .iter()
-                                    .filter(|result| {
-                                        !ordered.iter().any(|held| std::ptr::eq(*held, *result))
-                                            && result.fills(weaker)
-                                    })
-                                    .count();
-                                if count > 0 {
-                                    options.push((
-                                        format!(
-                                            "[{}] {} {}",
-                                            weaker_letter(weaker),
-                                            count,
-                                            if count == 1 {
-                                                gettext(locale, "provider")
-                                            } else {
-                                                gettext(locale, "providers")
-                                            }
-                                        ),
-                                        format!("\0{}", weaker_letter(weaker)),
-                                    ));
+                        } else {
+                            // The dropdown picks the displayed result, as a
+                            // labelled row like every other panel. The
+                            // weaker-slot counts (unlisted results holding a
+                            // strictly weaker slot than the shown mode) ride
+                            // along as display-only dropdown entries: the
+                            // reference's disabled select options, never
+                            // panel rows of their own.
+                            let current = ordered[0];
+                            let current_label = provider_row_label(current, true);
+                            let mut options: Vec<(String, String)> = ordered
+                                .iter()
+                                .map(|result| {
+                                    (
+                                        provider_row_label(result, false),
+                                        result.source_id.clone().unwrap_or_default(),
+                                    )
+                                })
+                                .collect();
+                            if let Some(shown_mode) = mode {
+                                for weaker in LyricsMode::ALL {
+                                    let strength = |m: LyricsMode| match m {
+                                        LyricsMode::Karaoke => 3,
+                                        LyricsMode::Synced => 2,
+                                        LyricsMode::Unsynced => 1,
+                                    };
+                                    if strength(weaker) >= strength(shown_mode) {
+                                        continue;
+                                    }
+                                    let count = results
+                                        .iter()
+                                        .filter(|result| {
+                                            !ordered.iter().any(|held| std::ptr::eq(*held, *result))
+                                                && result.fills(weaker)
+                                        })
+                                        .count();
+                                    if count > 0 {
+                                        options.push((
+                                            format!(
+                                                "[{}] {} {}",
+                                                weaker_letter(weaker),
+                                                count,
+                                                if count == 1 {
+                                                    gettext(locale, "provider")
+                                                } else {
+                                                    gettext(locale, "providers")
+                                                }
+                                            ),
+                                            format!("\0{}", weaker_letter(weaker)),
+                                        ));
+                                    }
                                 }
                             }
-                        }
-                        let selected_value = current.source_id.clone().unwrap_or_default();
-                        if let Some(id) = panel_popup_dropdown(
-                            ui,
-                            palette,
-                            "providers",
-                            &current_label,
-                            &options,
-                            &selected_value,
-                            ui.available_width(),
-                        ) {
-                            picked = Some(id);
-                        }
-                    }
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new(gettext(
-                                    locale,
-                                    "Find one more",
-                                )))
-                                .fill(palette.surface)
-                                .stroke(egui::Stroke::new(1.0, palette.outline)),
-                            )
-                            .clicked()
-                        {
-                            find_one = true;
+                            let selected_value = current.source_id.clone().unwrap_or_default();
+                            if let Some(id) = panel_popup_dropdown(
+                                ui,
+                                palette,
+                                "providers",
+                                &current_label,
+                                &options,
+                                &selected_value,
+                                ui.available_width(),
+                            ) {
+                                picked = Some(id);
+                            }
                         }
                         ui.add_space(8.0);
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new(gettext(locale, "Find all")))
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(egui::RichText::new(gettext(
+                                        locale,
+                                        "Find one more",
+                                    )))
                                     .fill(palette.surface)
                                     .stroke(egui::Stroke::new(1.0, palette.outline)),
-                            )
-                            .clicked()
-                        {
-                            find_all = true;
-                        }
-                    });
-                },
-            );
-        });
+                                )
+                                .clicked()
+                            {
+                                find_one = true;
+                            }
+                            ui.add_space(8.0);
+                            if ui
+                                .add(
+                                    egui::Button::new(egui::RichText::new(gettext(
+                                        locale, "Find all",
+                                    )))
+                                    .fill(palette.surface)
+                                    .stroke(egui::Stroke::new(1.0, palette.outline)),
+                                )
+                                .clicked()
+                            {
+                                find_all = true;
+                            }
+                        });
+                    },
+                );
+            },
+        );
     if let Some(id) = picked {
         app.actions.push(Action::SelectLyricsResult(id));
     } else if find_one {
@@ -1493,176 +1500,180 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
         .id(egui::Id::unique("lyrics-translation-menu"))
         .close_on_click_outside(!dropdown_popup_was_open(ui.ctx()))
         .placement(fastframe_ui::PopoverPlacement::TopEnd)
-        .show(&response, |menu| {
-            let ui = menu.ui();
-            titled_panel(ui, palette, &gettext(locale, "Conversions"), 280.0, |ui| {
-                // Translation provider.
-                let mut provider_options: Vec<(String, String)> =
-                    vec![(gettext(locale, "None").to_string(), "none".to_string())];
-                if let Some(result) = &result {
-                    if result.translation.is_some() {
-                        provider_options.push((
-                            "Chinese (Netease)".to_string(),
-                            "neteaseTranslation".to_string(),
-                        ));
+        .show_beside(
+            &response,
+            response.rect.translate(egui::vec2(0.0, -5.0)),
+            |menu| {
+                let ui = menu.ui();
+                titled_panel(ui, palette, &gettext(locale, "Conversions"), 280.0, |ui| {
+                    // Translation provider.
+                    let mut provider_options: Vec<(String, String)> =
+                        vec![(gettext(locale, "None").to_string(), "none".to_string())];
+                    if let Some(result) = &result {
+                        if result.translation.is_some() {
+                            provider_options.push((
+                                "Chinese (Netease)".to_string(),
+                                "neteaseTranslation".to_string(),
+                            ));
+                        }
+                        for language in &result.translation_available {
+                            provider_options.push((
+                                musixmatch_language_label(language),
+                                format!("musixmatchTranslation:{language}"),
+                            ));
+                        }
                     }
-                    for language in &result.translation_available {
-                        provider_options.push((
-                            musixmatch_language_label(language),
-                            format!("musixmatchTranslation:{language}"),
-                        ));
-                    }
-                }
-                let current_label = provider_options
-                    .iter()
-                    .find(|(_, value)| value == &source)
-                    .map(|(label, _)| label.clone())
-                    .unwrap_or_else(|| gettext(locale, "None").to_string());
-                panel_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Translation Provider"),
-                    |ui| {
-                        if let Some(value) = panel_popup_dropdown(
-                            ui,
-                            palette,
-                            "translation-provider",
-                            &current_label,
-                            &provider_options,
-                            &source,
-                            ui.available_width(),
-                        ) {
-                            new_source = Some(value);
-                        }
-                    },
-                );
-                // Translation display.
-                let display_options: Vec<(String, String)> = vec![
-                    (
-                        gettext(locale, "Replace").to_string(),
-                        "replace".to_string(),
-                    ),
-                    (
-                        gettext(locale, "Below original").to_string(),
-                        "below".to_string(),
-                    ),
-                ];
-                let display_value = match display {
-                    crate::settings::LyricsTranslationDisplay::Replace => "replace",
-                    crate::settings::LyricsTranslationDisplay::Below => "below",
-                };
-                let display_label = display_options
-                    .iter()
-                    .find(|(_, value)| value == display_value)
-                    .map(|(label, _)| label.clone())
-                    .unwrap_or_default();
-                panel_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Translation Display"),
-                    |ui| {
-                        if let Some(value) = panel_popup_dropdown(
-                            ui,
-                            palette,
-                            "translation-display",
-                            &display_label,
-                            &display_options,
-                            display_value,
-                            ui.available_width(),
-                        ) {
-                            new_display = Some(if value == "below" {
-                                crate::settings::LyricsTranslationDisplay::Below
-                            } else {
-                                crate::settings::LyricsTranslationDisplay::Replace
-                            });
-                        }
-                    },
-                );
-                // Language override.
-                let override_options: Vec<(String, String)> = vec![
-                    (gettext(locale, "Off").to_string(), "off".to_string()),
-                    (
-                        gettext(locale, "Chinese (Simplified)").to_string(),
-                        "zh-hans".to_string(),
-                    ),
-                    (
-                        gettext(locale, "Chinese (Traditional)").to_string(),
-                        "zh-hant".to_string(),
-                    ),
-                    (gettext(locale, "Japanese").to_string(), "ja".to_string()),
-                    (gettext(locale, "Korean").to_string(), "ko".to_string()),
-                ];
-                let override_label = override_options
-                    .iter()
-                    .find(|(_, value)| value == &override_code)
-                    .map(|(label, _)| label.clone())
-                    .unwrap_or_else(|| gettext(locale, "Off").to_string());
-                panel_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Language Override"),
-                    |ui| {
-                        if let Some(value) = panel_popup_dropdown(
-                            ui,
-                            palette,
-                            "translation-override",
-                            &override_label,
-                            &override_options,
-                            &override_code,
-                            ui.available_width(),
-                        ) {
-                            new_override = Some(value);
-                        }
-                    },
-                );
-                // Display mode for the detected/overridden family.
-                if let Some((_, options, current)) = &family_modes {
-                    let mode_options: Vec<(String, String)> = options
+                    let current_label = provider_options
                         .iter()
-                        .map(|option| {
-                            let mut label = option.to_string();
-                            if let Some(first) = label.get_mut(0..1) {
-                                first.make_ascii_uppercase();
+                        .find(|(_, value)| value == &source)
+                        .map(|(label, _)| label.clone())
+                        .unwrap_or_else(|| gettext(locale, "None").to_string());
+                    panel_row(
+                        ui,
+                        palette,
+                        locale,
+                        &gettext(locale, "Translation Provider"),
+                        |ui| {
+                            if let Some(value) = panel_popup_dropdown(
+                                ui,
+                                palette,
+                                "translation-provider",
+                                &current_label,
+                                &provider_options,
+                                &source,
+                                ui.available_width(),
+                            ) {
+                                new_source = Some(value);
                             }
-                            (label, option.to_string())
-                        })
-                        .collect();
-                    let current_label = mode_options
+                        },
+                    );
+                    // Translation display.
+                    let display_options: Vec<(String, String)> = vec![
+                        (
+                            gettext(locale, "Replace").to_string(),
+                            "replace".to_string(),
+                        ),
+                        (
+                            gettext(locale, "Below original").to_string(),
+                            "below".to_string(),
+                        ),
+                    ];
+                    let display_value = match display {
+                        crate::settings::LyricsTranslationDisplay::Replace => "replace",
+                        crate::settings::LyricsTranslationDisplay::Below => "below",
+                    };
+                    let display_label = display_options
                         .iter()
-                        .find(|(_, value)| value == current)
+                        .find(|(_, value)| value == display_value)
                         .map(|(label, _)| label.clone())
                         .unwrap_or_default();
                     panel_row(
                         ui,
                         palette,
                         locale,
-                        &gettext(locale, "Display Mode"),
+                        &gettext(locale, "Translation Display"),
                         |ui| {
                             if let Some(value) = panel_popup_dropdown(
                                 ui,
                                 palette,
-                                "translation-display-mode",
-                                &current_label,
-                                &mode_options,
-                                current,
+                                "translation-display",
+                                &display_label,
+                                &display_options,
+                                display_value,
                                 ui.available_width(),
                             ) {
-                                new_mode = Some(value);
+                                new_display = Some(if value == "below" {
+                                    crate::settings::LyricsTranslationDisplay::Below
+                                } else {
+                                    crate::settings::LyricsTranslationDisplay::Replace
+                                });
                             }
                         },
                     );
-                }
-                panel_row(ui, palette, locale, &gettext(locale, "Convert"), |ui| {
-                    panel_toggle(ui, convert_on, &mut new_convert);
+                    // Language override.
+                    let override_options: Vec<(String, String)> = vec![
+                        (gettext(locale, "Off").to_string(), "off".to_string()),
+                        (
+                            gettext(locale, "Chinese (Simplified)").to_string(),
+                            "zh-hans".to_string(),
+                        ),
+                        (
+                            gettext(locale, "Chinese (Traditional)").to_string(),
+                            "zh-hant".to_string(),
+                        ),
+                        (gettext(locale, "Japanese").to_string(), "ja".to_string()),
+                        (gettext(locale, "Korean").to_string(), "ko".to_string()),
+                    ];
+                    let override_label = override_options
+                        .iter()
+                        .find(|(_, value)| value == &override_code)
+                        .map(|(label, _)| label.clone())
+                        .unwrap_or_else(|| gettext(locale, "Off").to_string());
+                    panel_row(
+                        ui,
+                        palette,
+                        locale,
+                        &gettext(locale, "Language Override"),
+                        |ui| {
+                            if let Some(value) = panel_popup_dropdown(
+                                ui,
+                                palette,
+                                "translation-override",
+                                &override_label,
+                                &override_options,
+                                &override_code,
+                                ui.available_width(),
+                            ) {
+                                new_override = Some(value);
+                            }
+                        },
+                    );
+                    // Display mode for the detected/overridden family.
+                    if let Some((_, options, current)) = &family_modes {
+                        let mode_options: Vec<(String, String)> = options
+                            .iter()
+                            .map(|option| {
+                                let mut label = option.to_string();
+                                if let Some(first) = label.get_mut(0..1) {
+                                    first.make_ascii_uppercase();
+                                }
+                                (label, option.to_string())
+                            })
+                            .collect();
+                        let current_label = mode_options
+                            .iter()
+                            .find(|(_, value)| value == current)
+                            .map(|(label, _)| label.clone())
+                            .unwrap_or_default();
+                        panel_row(
+                            ui,
+                            palette,
+                            locale,
+                            &gettext(locale, "Display Mode"),
+                            |ui| {
+                                if let Some(value) = panel_popup_dropdown(
+                                    ui,
+                                    palette,
+                                    "translation-display-mode",
+                                    &current_label,
+                                    &mode_options,
+                                    current,
+                                    ui.available_width(),
+                                ) {
+                                    new_mode = Some(value);
+                                }
+                            },
+                        );
+                    }
+                    panel_row(ui, palette, locale, &gettext(locale, "Convert"), |ui| {
+                        panel_toggle(ui, convert_on, &mut new_convert);
+                    });
+                    // Detection rates are not menu controls (the reference
+                    // exposes them only on the Settings page, Advanced);
+                    // they stay settings with the reference defaults.
                 });
-                // Detection rates are not menu controls (the reference
-                // exposes them only on the Settings page, Advanced);
-                // they stay settings with the reference defaults.
-            });
-        });
+            },
+        );
     if let Some(source) = new_source {
         app.actions.push(Action::SetLyricsTranslationSource(source));
     }
@@ -1728,47 +1739,51 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
         .id(egui::Id::unique("lyrics-adjustments-menu"))
         .close_on_click_outside(true)
         .placement(fastframe_ui::PopoverPlacement::TopEnd)
-        .show(&response, |menu| {
-            let ui = menu.ui();
-            titled_panel(ui, palette, &gettext(locale, "Adjustments"), 270.0, |ui| {
-                panel_row(ui, palette, locale, &gettext(locale, "Track delay"), |ui| {
-                    let (minus, plus) = panel_stepper(
-                        ui,
-                        palette,
-                        &format!("{track_delay}"),
-                        &gettext(locale, "Decrease"),
-                        &gettext(locale, "Increase"),
-                    );
-                    if minus || plus {
-                        new_track = Some(track_delay + step_delta(minus, plus, 250.0) as i32);
-                    }
-                });
-                panel_row(ui, palette, locale, &gettext(locale, "Track tempo"), |ui| {
-                    if tempo_on {
+        .show_beside(
+            &response,
+            response.rect.translate(egui::vec2(0.0, -5.0)),
+            |menu| {
+                let ui = menu.ui();
+                titled_panel(ui, palette, &gettext(locale, "Adjustments"), 270.0, |ui| {
+                    panel_row(ui, palette, locale, &gettext(locale, "Track delay"), |ui| {
                         let (minus, plus) = panel_stepper(
                             ui,
                             palette,
-                            &format!("{tempo_value:.2}s"),
+                            &format!("{track_delay}"),
                             &gettext(locale, "Decrease"),
                             &gettext(locale, "Increase"),
                         );
                         if minus || plus {
-                            new_tempo = Some(tempo_value + step_delta(minus, plus, 0.05));
+                            new_track = Some(track_delay + step_delta(minus, plus, 250.0) as i32);
                         }
-                    } else {
-                        // Locked while the override is off: no buttons
-                        // to click, and the denied cursor says so.
-                        panel_stepper_locked(ui, palette, &format!("{tempo_value:.2}s"));
-                    }
+                    });
+                    panel_row(ui, palette, locale, &gettext(locale, "Track tempo"), |ui| {
+                        if tempo_on {
+                            let (minus, plus) = panel_stepper(
+                                ui,
+                                palette,
+                                &format!("{tempo_value:.2}s"),
+                                &gettext(locale, "Decrease"),
+                                &gettext(locale, "Increase"),
+                            );
+                            if minus || plus {
+                                new_tempo = Some(tempo_value + step_delta(minus, plus, 0.05));
+                            }
+                        } else {
+                            // Locked while the override is off: no buttons
+                            // to click, and the denied cursor says so.
+                            panel_stepper_locked(ui, palette, &format!("{tempo_value:.2}s"));
+                        }
+                    });
+                    panel_row(ui, palette, locale, &gettext(locale, "Override"), |ui| {
+                        panel_toggle(ui, tempo_on, &mut new_tempo_on);
+                    });
+                    panel_row(ui, palette, locale, &gettext(locale, "Compact"), |ui| {
+                        panel_toggle(ui, centred, &mut new_centred);
+                    });
                 });
-                panel_row(ui, palette, locale, &gettext(locale, "Override"), |ui| {
-                    panel_toggle(ui, tempo_on, &mut new_tempo_on);
-                });
-                panel_row(ui, palette, locale, &gettext(locale, "Compact"), |ui| {
-                    panel_toggle(ui, centred, &mut new_centred);
-                });
-            });
-        });
+            },
+        );
     if let Some(on) = new_centred {
         app.actions.push(Action::SetLyricsCentredStack(on));
     }
@@ -2763,29 +2778,33 @@ fn debug_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
         .id(egui::Id::unique("lyrics-debug-menu"))
         .close_on_click_outside(true)
         .placement(fastframe_ui::PopoverPlacement::TopEnd)
-        .show(&response, |menu| {
-            let ui = menu.ui();
-            titled_panel(ui, palette, &gettext(locale, "Debug"), 240.0, |ui| {
-                panel_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Keep overlay blocks"),
-                    |ui| {
-                        panel_toggle(ui, no_remove, &mut new_no_remove);
-                    },
-                );
-                panel_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Debug button"),
-                    |ui| {
-                        panel_toggle(ui, debug_on, &mut new_debug);
-                    },
-                );
-            });
-        });
+        .show_beside(
+            &response,
+            response.rect.translate(egui::vec2(0.0, -5.0)),
+            |menu| {
+                let ui = menu.ui();
+                titled_panel(ui, palette, &gettext(locale, "Debug"), 240.0, |ui| {
+                    panel_row(
+                        ui,
+                        palette,
+                        locale,
+                        &gettext(locale, "Keep overlay blocks"),
+                        |ui| {
+                            panel_toggle(ui, no_remove, &mut new_no_remove);
+                        },
+                    );
+                    panel_row(
+                        ui,
+                        palette,
+                        locale,
+                        &gettext(locale, "Debug button"),
+                        |ui| {
+                            panel_toggle(ui, debug_on, &mut new_debug);
+                        },
+                    );
+                });
+            },
+        );
     if let Some(on) = new_no_remove {
         app.actions.push(Action::SetLyricsOverlayNoRemove(on));
     }
