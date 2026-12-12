@@ -688,6 +688,7 @@ fastframe_icons::icons! {
         directory: "../assets/icons/",
         ArrowLeft => lucide "arrow-left",
         ArrowRight => "arrow-right",
+        ArrowUpDown => "arrow-up-down",
         AudioLines => "audio-lines",
         BadgeCheck => "badge-check",
         Bookmark => "bookmark",
