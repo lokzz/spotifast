@@ -1424,10 +1424,7 @@ pub(crate) mod tests {
         let mut style = egui::Style::default();
         apply_to_style(&mut style, &Palette::dark());
         assert_eq!(style.spacing.scroll.bar_width, SCROLL_BAR_WIDTH);
-        assert_eq!(
-            style.spacing.scroll.floating_width,
-            SCROLL_BAR_WIDTH - 2.0
-        );
+        assert_eq!(style.spacing.scroll.floating_width, SCROLL_BAR_WIDTH - 2.0);
         assert!(SCROLL_BAR_WIDTH < 8.0, "thinner than the style it replaced");
     }
 

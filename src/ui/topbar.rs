@@ -579,7 +579,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 )
                 .clicked()
                 {
-                    app.actions.push(settings_gear_action(app.page(), app.can_go_back()));
+                    app.actions
+                        .push(settings_gear_action(app.page(), app.can_go_back()));
                 }
                 // A quiet spinner once the app has been at something in the
                 // background for a while, long enough that fast requests

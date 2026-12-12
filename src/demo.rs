@@ -11291,7 +11291,9 @@ mod tests {
                     *found += 1;
                 }
                 egui::epaint::Shape::Vec(shapes) => {
-                    shapes.iter().for_each(|shape| accent_borders(shape, accent, found));
+                    shapes
+                        .iter()
+                        .for_each(|shape| accent_borders(shape, accent, found));
                 }
                 _ => {}
             }
