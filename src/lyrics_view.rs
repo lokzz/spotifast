@@ -734,13 +734,24 @@ pub fn compose_lines(
 pub fn karaoke_below_text(
     material: &[ComposedLine],
     at_ms: u32,
-    index: usize,
+    _index: usize,
     karaoke_plain: &str,
 ) -> Option<String> {
     let line = material
         .iter()
         .find(|line| line.at_ms == Some(at_ms))
-        .or_else(|| material.get(index))?;
+        // No exact timestamp (a karaoke word grid rarely matches the
+        // synced grid): the prevailing line is the last one that started
+        // at or before this one. Using the array index picks the wrong
+        // line whenever the two slots differ in length or a pause row
+        // was inserted.
+        .or_else(|| {
+            material
+                .iter()
+                .rev()
+                .find(|line| line.at_ms.is_some_and(|start| start <= at_ms))
+        })
+        .or_else(|| material.first())?;
     let text = line
         .below
         .as_ref()
@@ -1819,7 +1830,7 @@ mod tests {
     }
 
     #[test]
-    fn karaoke_material_matches_by_time_then_index() {
+    fn karaoke_material_matches_by_time_then_the_prevailing_line() {
         let material = vec![
             ComposedLine {
                 main: RichText::plain("one"),
@@ -1840,8 +1851,34 @@ mod tests {
             karaoke_below_text(&material, 1000, 9, "one"),
             Some("uno".to_string())
         );
+        // No exact timestamp: the last line that started at or before it,
+        // whatever index the karaoke slot happens to carry.
+        assert_eq!(
+            karaoke_below_text(&material, 9999, 0, "uno"),
+            Some("two".to_string())
+        );
+        // Before the first line, the first line is the prevailing one.
+        assert_eq!(
+            karaoke_below_text(&material, 1, 1, "zero"),
+            Some("uno".to_string())
+        );
+        // A pause row inserted into the material does not shift the pick.
+        let with_pause = vec![
+            material[0].clone(),
+            ComposedLine {
+                main: RichText::plain("\u{266a}"),
+                stacked: None,
+                below: None,
+                at_ms: Some(4000),
+                end_at_ms: None,
+            },
+            material[1].clone(),
+        ];
+        assert_eq!(
+            karaoke_below_text(&with_pause, 7000, 1, "third"),
+            Some("two".to_string())
+        );
         assert_eq!(karaoke_below_text(&material, 9999, 1, "two"), None);
-        assert_eq!(karaoke_below_text(&material, 9999, 0, "uno"), None);
     }
 
     #[test]
