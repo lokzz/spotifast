@@ -5204,6 +5204,13 @@ impl App {
             .into_iter()
             .filter(|mode| result.fills(*mode))
             .collect();
+        // A fallback result answers the synthetic "fallback" row: clear any
+        // stamp left by older builds so it cannot haunt later cache blocks.
+        if result.fallback {
+            self.lyrics_track
+                .misses
+                .retain(|miss| miss.id != "fallback");
+        }
         if let Some(existing) = self
             .lyrics_track
             .results
@@ -5242,6 +5249,13 @@ impl App {
 
     /// Stamps one provider dispatch against the current request's slot.
     fn mark_lyrics_tried(&mut self, id: &str) {
+        // The fallback row is synthetic: its result carries the real
+        // provider's source id (local, spotify, lrclib), so a stamp under
+        // "fallback" would never be retired by a result and would show as
+        // a spurious miss in every later cache block for this track.
+        if id == "fallback" {
+            return;
+        }
         let slot = self
             .lyrics_track
             .last_slot
@@ -27382,6 +27396,43 @@ mod tests {
             .insert("source:synced:pinyin:zh:0".to_string(), Vec::new());
         app.apply(Action::SetLyricsHansThreshold(4), &ctx);
         assert!(app.lyrics_conversions.is_empty());
+    }
+
+    /// The synthetic fallback row never becomes a ledger miss (its result
+    /// carries the real provider's id), and a fallback result retires a
+    /// stamp older builds left behind.
+    #[test]
+    fn the_synthetic_fallback_row_is_not_a_ledger_miss() {
+        let mut app = test_app("fallback-miss");
+        app.mark_lyrics_tried("fallback");
+        assert!(
+            app.lyrics_track.misses.is_empty(),
+            "the fallback row stamped a miss"
+        );
+        app.mark_lyrics_tried("lrclib");
+        assert_eq!(app.lyrics_track.misses.len(), 1);
+        app.lyrics_track.misses.push(LyricsMiss {
+            id: "fallback".to_string(),
+            slot: crate::lyrics::LyricsMode::Synced,
+            at: Instant::now(),
+        });
+        app.store_lyrics_result(crate::lyrics::FetchedLyrics {
+            fallback: true,
+            source_id: Some("lrclib".to_string()),
+            synced: Some(vec![crate::lyrics::SlotLine {
+                at_ms: Some(0),
+                text: "words".to_string(),
+                ..crate::lyrics::SlotLine::default()
+            }]),
+            ..crate::lyrics::FetchedLyrics::default()
+        });
+        assert!(
+            !app.lyrics_track
+                .misses
+                .iter()
+                .any(|miss| miss.id == "fallback"),
+            "the fallback stamp survived a fallback result"
+        );
     }
 
     /// Neutral messages carry the info icon, not the green success check:
