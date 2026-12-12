@@ -1446,6 +1446,8 @@ pub enum Action {
     SetLyricsTempoOverride(bool),
     /// The pinned tempo period in seconds.
     SetLyricsTempoValue(f32),
+    /// Lyric word-spacing multiplier (1.0 = natural).
+    SetLyricsWordSpacing(f32),
     /// Whether lyrics come from the Provider Server first.
     SetLyricsServerEnabled(bool),
     /// The Provider Server base URL.

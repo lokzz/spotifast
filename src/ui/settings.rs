@@ -1294,6 +1294,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .to_owned(),
         ),
         RowText::new(
+            gettext(locale, "Lyrics word spacing"),
+            gettext(
+                locale,
+                "Space between words in lyric lines. 1.0 is the font's natural spacing.",
+            ),
+        ),
+        RowText::new(
             middle_click.clone(),
             gettext(
                 locale,
@@ -1330,7 +1337,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         pair_row(fastframe_theme::Base::Light),
         pair_row(fastframe_theme::Base::Dark),
     ];
-    for index in [9, 10, 11] {
+    for index in [10, 11, 12] {
         appearance_rows[index].available &= visualizers;
     }
     if section_matches(&needle, &appearance, &appearance_rows) {
@@ -1435,8 +1442,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 },
             );
             for (row, base) in [
-                (&appearance_rows[12], fastframe_theme::Base::Light),
-                (&appearance_rows[13], fastframe_theme::Base::Dark),
+                (&appearance_rows[13], fastframe_theme::Base::Light),
+                (&appearance_rows[14], fastframe_theme::Base::Dark),
             ] {
                 filtered_row(ui, &palette, &needle, &appearance, row, |ui| {
                     pair_picker(app, ui, base, &row.title);
@@ -1487,7 +1494,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     &palette,
                     &needle,
                     &appearance,
-                    &appearance_rows[9],
+                    &appearance_rows[10],
                     choices_width,
                     |ui| {
                         let mut choose = |ui: &mut egui::Ui, mode: PlayerBarVis, label: &str| {
@@ -1529,7 +1536,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 &palette,
                 &needle,
                 &appearance,
-                &appearance_rows[10],
+                &appearance_rows[11],
                 |ui| {
                     if widgets::switch(
                         ui,
@@ -1548,7 +1555,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 &palette,
                 &needle,
                 &appearance,
-                &appearance_rows[11],
+                &appearance_rows[12],
                 |ui| {
                     if let Some(rate) = frame_rate_dial(
                         ui,
@@ -1644,13 +1651,41 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     });
                 },
             );
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[7],
+                |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let mut spacing = app.settings.lyrics_word_spacing;
+                        if theme::soft_button(ui, &palette, None, "+", false).clicked() {
+                            spacing = crate::settings::clamp_lyrics_word_spacing(spacing + 0.1);
+                        }
+                        theme::text(
+                            ui,
+                            format!("{spacing:.1}x"),
+                            theme::medium(13.5),
+                            palette.text,
+                        );
+                        if theme::soft_button(ui, &palette, None, "-", false).clicked() {
+                            spacing = crate::settings::clamp_lyrics_word_spacing(spacing - 0.1);
+                        }
+                        if (spacing - app.settings.lyrics_word_spacing).abs() > 0.001 {
+                            app.actions.push(Action::SetLyricsWordSpacing(spacing));
+                        }
+                    });
+                },
+            );
             if cfg!(target_os = "linux") {
                 filtered_row(
                     ui,
                     &palette,
                     &needle,
                     &appearance,
-                    &appearance_rows[7],
+                    &appearance_rows[8],
                     |ui| {
                         if widgets::switch(
                             ui,
@@ -1671,7 +1706,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     &palette,
                     &needle,
                     &appearance,
-                    &appearance_rows[8],
+                    &appearance_rows[9],
                     |ui| {
                         let mut custom = app.settings.custom_titlebar;
                         if widgets::switch(ui, &palette, &custom_titlebar, &mut custom).changed() {

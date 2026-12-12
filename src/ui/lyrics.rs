@@ -3145,6 +3145,111 @@ fn converted_for(
 
 // ---- row layout -------------------------------------------------------------
 
+/// Words laid out as rows: per-word galleys with pitch widths (glyph
+/// width plus the scaled space after the word, except at row ends),
+/// the width of each wrapped sub-row, and the total height. All in
+/// scaled (growth-applied) coordinates.
+struct WordRows {
+    words: Vec<(std::sync::Arc<egui::Galley>, f32, usize)>,
+    row_widths: Vec<f32>,
+    height: f32,
+}
+
+/// The scaled space advance between words: the font's own space width
+/// times the (clamped) word-spacing multiplier. At 1.0 this is exactly
+/// the natural advance the single-galley layout produced.
+fn word_space_advance(space_width: f32, multiplier: f32) -> f32 {
+    space_width * crate::settings::clamp_lyrics_word_spacing(multiplier)
+}
+
+/// Lays out `text` word by word at `font` (unscaled size), wrapping at
+/// `wrap` (unscaled), then scales every galley by `scale`. Inter-word
+/// space advances scale by the word-spacing multiplier. Right-to-left
+/// text keeps the whole-line layout (per-word shaping would break
+/// joining), returned as a single-entry row.
+fn layout_word_rows(
+    painter: &egui::Painter,
+    text: &str,
+    font: egui::FontId,
+    color: Color32,
+    wrap: f32,
+    scale: f32,
+    word_spacing: f32,
+) -> WordRows {
+    if crate::bidi::is_rtl(text) {
+        let galley = scaled(
+            crate::bidi::layout(painter, text, font, color, wrap, usize::MAX, None),
+            scale,
+        );
+        let width = galley.size().x;
+        let height = galley.size().y;
+        return WordRows {
+            words: vec![(galley, width, 0)],
+            row_widths: vec![width],
+            height,
+        };
+    }
+    let space_unscaled = painter
+        .layout_no_wrap(" ".to_string(), font.clone(), color)
+        .size()
+        .x;
+    let advance = word_space_advance(space_unscaled * scale, word_spacing);
+    let wrap_scaled = wrap.max(1.0) * scale;
+    // First pass: scaled word widths and row breaks.
+    let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32)> = Vec::new();
+    for token in text.split_whitespace() {
+        let galley = scaled(
+            crate::bidi::layout_line(painter, token.to_string(), font.clone(), color),
+            scale,
+        );
+        laid.push((galley.clone(), galley.size().x));
+    }
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut current: Vec<usize> = Vec::new();
+    let mut current_width = 0.0f32;
+    for (index, (_, w)) in laid.iter().enumerate() {
+        if !current.is_empty() && current_width + advance + w > wrap_scaled {
+            rows.push(std::mem::take(&mut current));
+            current_width = 0.0;
+        }
+        if !current.is_empty() {
+            current_width += advance;
+        }
+        current_width += w;
+        current.push(index);
+    }
+    if !current.is_empty() || rows.is_empty() {
+        rows.push(current);
+    }
+    // Second pass: pitch widths (advance after every word but the
+    // row's last), row widths, heights.
+    let mut words: Vec<(std::sync::Arc<egui::Galley>, f32, usize)> = Vec::new();
+    let mut row_widths: Vec<f32> = Vec::new();
+    let mut height = 0.0f32;
+    for (row_index, row) in rows.iter().enumerate() {
+        let mut row_width = 0.0f32;
+        let mut row_height = 0.0f32;
+        for (position, index) in row.iter().enumerate() {
+            let (galley, w) = &laid[*index];
+            row_height = row_height.max(galley.size().y);
+            let pitch = if position + 1 < row.len() {
+                w + advance
+            } else {
+                *w
+            };
+            row_width += pitch;
+            words.push((galley.clone(), pitch, row_index));
+        }
+        row_widths.push(row_width);
+        height += row_height;
+    }
+    WordRows {
+        words,
+        row_widths,
+        height,
+    }
+}
+
 /// One laid-out row: galleys ready to paint, with heights accounted.
 struct RowVisual {
     /// The main text galley (text rows), already scaled for growth.
@@ -3153,14 +3258,19 @@ struct RowVisual {
     /// galley), all in scaled coordinates.
     ruby: Vec<(f32, f32, std::sync::Arc<egui::Galley>)>,
     ruby_height: f32,
-    /// Karaoke words: (galley, width, sub-row index).
+    /// Main/karaoke words: (galley, pitch width incl. the scaled space
+    /// after the word except at row ends, sub-row index).
     words: Vec<(std::sync::Arc<egui::Galley>, f32, usize)>,
-    /// Karaoke sub-row widths, for alignment.
+    /// Main sub-row widths, for alignment.
     word_row_widths: Vec<f32>,
-    /// Whether karaoke words run right to left.
+    /// Whether words run right to left.
     rtl: bool,
-    stacked: Option<std::sync::Arc<egui::Galley>>,
-    below: Option<std::sync::Arc<egui::Galley>>,
+    /// Karaoke words paint through the per-word colour callback (their
+    /// galleys bake a placeholder colour); plain text words paint with
+    /// their baked lit colours.
+    karaoke_words: bool,
+    stacked: Option<WordRows>,
+    below: Option<WordRows>,
     /// The main block's width (widest wrapped line), scaled.
     main_width: f32,
     /// Ruby strip + main block height.
@@ -3178,6 +3288,7 @@ impl RowVisual {
             words: Vec::new(),
             word_row_widths: Vec::new(),
             rtl: false,
+            karaoke_words: false,
             stacked: None,
             below: None,
             main_width: 0.0,
@@ -3199,6 +3310,7 @@ fn layout_text_row(
     main_color: Color32,
     stacked_color: Color32,
     below_color: Color32,
+    word_spacing: f32,
 ) -> RowVisual {
     // Fixed layout: drawn at the quiet size, wrapped at the full width,
     // scaled only at paint. Growing can then never rewrap the line.
@@ -3207,19 +3319,27 @@ fn layout_text_row(
     let font = theme::bold(font_size * drawn);
     let mut visual = RowVisual::empty();
     // Main text, with ruby readings measured segment by segment.
+    // Plain text lays out word by word so the word-spacing multiplier
+    // scales only the space advances; ruby keeps its single galley
+    // with a matching per-glyph letter-spacing delta (its offsets are
+    // measured to match).
+    if let RichText::Plain(text) = &line.main {
+        let rows = layout_word_rows(
+            painter,
+            text,
+            font.clone(),
+            main_color,
+            wrap,
+            scale,
+            word_spacing,
+        );
+        visual.main_width = rows.row_widths.iter().copied().fold(0.0f32, f32::max);
+        visual.main_height = rows.height;
+        visual.words = rows.words;
+        visual.word_row_widths = rows.row_widths;
+    }
     let (main_galley, ruby, ruby_reading_height) = match &line.main {
-        RichText::Plain(text) => {
-            let galley = crate::bidi::layout(
-                painter,
-                text,
-                font.clone(),
-                main_color,
-                wrap,
-                usize::MAX,
-                None,
-            );
-            (galley, Vec::new(), 0.0)
-        }
+        RichText::Plain(_) => (None, Vec::new(), 0.0),
         RichText::Ruby(segments) => {
             let joined: String = segments.iter().map(|seg| seg.text.as_str()).collect();
             let galley = crate::bidi::layout(
@@ -3231,6 +3351,23 @@ fn layout_text_row(
                 usize::MAX,
                 None,
             );
+            // Word spacing on the single ruby galley rides the
+            // per-glyph letter-spacing delta; segment widths below
+            // charge the same delta per glyph so readings stay put.
+            let space_unscaled = painter
+                .layout_no_wrap(" ".to_string(), font.clone(), main_color)
+                .size()
+                .x;
+            let delta = word_space_advance(space_unscaled, word_spacing) - space_unscaled;
+            let galley = if delta != 0.0 && !crate::bidi::is_rtl(&joined) {
+                let mut job = (*galley.job).clone();
+                for section in &mut job.sections {
+                    section.format.extra_letter_spacing = delta;
+                }
+                painter.layout_job(job)
+            } else {
+                galley
+            };
             let reading_font = theme::regular(font_size * 0.45 * drawn);
             let mut ruby = Vec::new();
             let mut x = 0.0;
@@ -3238,7 +3375,12 @@ fn layout_text_row(
             for segment in segments {
                 let seg_galley =
                     painter.layout_no_wrap(segment.text.clone(), font.clone(), main_color);
-                let seg_width = seg_galley.size().x * scale;
+                let glyph_count = seg_galley
+                    .rows
+                    .first()
+                    .map(|row| row.row.glyphs.len())
+                    .unwrap_or(0) as f32;
+                let seg_width = (seg_galley.size().x + delta * glyph_count) * scale;
                 if let Some(reading) = &segment.reading {
                     let reading_galley = scaled(
                         painter.layout_no_wrap(reading.clone(), reading_font.clone(), main_color),
@@ -3249,47 +3391,43 @@ fn layout_text_row(
                 }
                 x += seg_width;
             }
-            (galley, ruby, reading_height + 2.0)
+            (Some(galley), ruby, reading_height + 2.0)
         }
     };
-    let main_scaled = scaled(main_galley, scale);
-    visual.main_width = main_scaled.size().x;
-    visual.main_height = main_scaled.size().y;
+    if let Some(main_galley) = main_galley {
+        let main_scaled = scaled(main_galley, scale);
+        visual.main_width = main_scaled.size().x;
+        visual.main_height = main_scaled.size().y;
+        visual.main = Some(main_scaled);
+    }
     visual.ruby_height = ruby_reading_height;
     visual.ruby = ruby;
-    visual.main = Some(main_scaled);
     let mut height = ruby_reading_height + visual.main_height;
     if let Some(stacked) = &line.stacked {
-        let galley = scaled(
-            crate::bidi::layout(
-                painter,
-                &stacked.plain_text(),
-                theme::bold(font_size * 0.75 * drawn),
-                stacked_color,
-                wrap,
-                usize::MAX,
-                None,
-            ),
+        let rows = layout_word_rows(
+            painter,
+            &stacked.plain_text(),
+            theme::bold(font_size * 0.75 * drawn),
+            stacked_color,
+            wrap,
             scale,
+            word_spacing,
         );
-        height += 2.0 + galley.size().y;
-        visual.stacked = Some(galley);
+        height += 2.0 + rows.height;
+        visual.stacked = Some(rows);
     }
     if let Some(below) = &line.below {
-        let galley = scaled(
-            crate::bidi::layout(
-                painter,
-                &below.plain_text(),
-                theme::bold(font_size * drawn),
-                below_color,
-                wrap,
-                usize::MAX,
-                None,
-            ),
+        let rows = layout_word_rows(
+            painter,
+            &below.plain_text(),
+            theme::bold(font_size * drawn),
+            below_color,
+            wrap,
             scale,
+            word_spacing,
         );
-        height += 2.0 + galley.size().y;
-        visual.below = Some(galley);
+        height += 2.0 + rows.height;
+        visual.below = Some(rows);
     }
     visual.content_height = height;
     visual
@@ -3305,39 +3443,72 @@ fn layout_karaoke_row(
     font_size: f32,
     grown: f32,
     below_color: Color32,
+    word_spacing: f32,
 ) -> RowVisual {
     // Fixed layout as in layout_text_row: words laid out at the quiet
     // size and wrapped at the full width (compared in scaled coords),
-    // so sub-row breaks never move while the line grows.
+    // so sub-row breaks never move while the line grows. Word texts
+    // may or may not carry trailing spaces from the provider; the
+    // inter-word advance is layout-owned (trimmed, then scaled), so
+    // spacing never depends on the payload's convention.
     let (drawn, scale) = (1.0f32, grown);
     let font = theme::bold(font_size * drawn);
     let mut visual = RowVisual::empty();
     visual.rtl = crate::bidi::is_rtl(&line.plain_text());
+    visual.karaoke_words = true;
     let wrap = width.max(1.0) * scale;
-    let mut row_index = 0usize;
-    let mut row_width = 0.0f32;
-    let mut row_height = 0.0f32;
-    let mut heights: Vec<f32> = Vec::new();
+    let space_unscaled = painter
+        .layout_no_wrap(" ".to_string(), font.clone(), Color32::WHITE)
+        .size()
+        .x;
+    let advance = word_space_advance(space_unscaled * scale, word_spacing);
+    let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32)> = Vec::new();
     for word in &line.words {
+        let text = word.text.trim_end_matches(' ');
+        if text.is_empty() {
+            continue;
+        }
         let galley = scaled(
-            crate::bidi::layout_line(painter, word.text.clone(), font.clone(), Color32::WHITE),
+            crate::bidi::layout_line(painter, text.to_string(), font.clone(), Color32::WHITE),
             scale,
         );
-        let w = galley.size().x;
-        let h = galley.size().y;
-        if row_width > 0.0 && row_width + w > wrap {
-            heights.push(row_height);
-            visual.word_row_widths.push(row_width);
-            row_index += 1;
-            row_width = 0.0;
-            row_height = 0.0;
-        }
-        row_width += w;
-        row_height = row_height.max(h);
-        visual.words.push((galley, w, row_index));
+        laid.push((galley.clone(), galley.size().x));
     }
-    heights.push(row_height);
-    visual.word_row_widths.push(row_width);
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut current: Vec<usize> = Vec::new();
+    let mut current_width = 0.0f32;
+    for (index, (_, w)) in laid.iter().enumerate() {
+        if !current.is_empty() && current_width + advance + w > wrap {
+            rows.push(std::mem::take(&mut current));
+            current_width = 0.0;
+        }
+        if !current.is_empty() {
+            current_width += advance;
+        }
+        current_width += w;
+        current.push(index);
+    }
+    if !current.is_empty() || rows.is_empty() {
+        rows.push(current);
+    }
+    let mut heights: Vec<f32> = Vec::new();
+    for (row_index, row) in rows.iter().enumerate() {
+        let mut row_width = 0.0f32;
+        let mut row_height = 0.0f32;
+        for (position, index) in row.iter().enumerate() {
+            let (galley, w) = &laid[*index];
+            row_height = row_height.max(galley.size().y);
+            let pitch = if position + 1 < row.len() {
+                w + advance
+            } else {
+                *w
+            };
+            row_width += pitch;
+            visual.words.push((galley.clone(), pitch, row_index));
+        }
+        heights.push(row_height);
+        visual.word_row_widths.push(row_width);
+    }
     visual.main_width = visual
         .word_row_widths
         .iter()
@@ -3346,20 +3517,17 @@ fn layout_karaoke_row(
     visual.main_height = heights.iter().sum();
     let mut height = visual.main_height;
     if let Some(text) = below_text {
-        let galley = scaled(
-            crate::bidi::layout(
-                painter,
-                text,
-                theme::bold(font_size * drawn),
-                below_color,
-                wrap / scale.max(f32::MIN_POSITIVE),
-                usize::MAX,
-                None,
-            ),
+        let rows = layout_word_rows(
+            painter,
+            text,
+            theme::bold(font_size * drawn),
+            below_color,
+            width,
             scale,
+            word_spacing,
         );
-        height += 2.0 + galley.size().y;
-        visual.below = Some(galley);
+        height += 2.0 + rows.height;
+        visual.below = Some(rows);
     }
     visual.content_height = height;
     visual
@@ -3397,60 +3565,119 @@ fn paint_row(
         }
         cursor_y += visual.ruby_height;
     }
-    if let Some(main) = &visual.main {
+    if visual.words.is_empty()
+        && let Some(main) = &visual.main
+    {
         paint_aligned_galley(painter, main, content, cursor_y, alignment, fallback);
         cursor_y += main.size().y;
     }
     if !visual.words.is_empty() {
-        // Sub-row heights are the tallest word in each.
-        let mut subrow_heights: Vec<f32> = Vec::new();
-        for (galley, _, sub) in &visual.words {
-            if *sub >= subrow_heights.len() {
-                subrow_heights.resize(*sub + 1, 0.0);
-            }
-            subrow_heights[*sub] = subrow_heights[*sub].max(galley.size().y);
-        }
-        let mut y_off = cursor_y;
-        let mut current_row = 0usize;
-        let mut row_start_x = aligned_x(
+        // Karaoke words carry a per-word colour callback; plain text
+        // words paint with their baked colours.
+        let override_color: Option<&dyn Fn(usize) -> Color32> = if visual.karaoke_words {
+            word_color
+        } else {
+            None
+        };
+        cursor_y += paint_word_rows(
+            painter,
+            &visual.words,
+            &visual.word_row_widths,
             content,
-            visual.word_row_widths.first().copied().unwrap_or(0.0),
+            cursor_y,
             alignment,
+            visual.rtl,
+            override_color,
+            fallback,
         );
-        let mut row_cursor = 0.0f32;
-        for (index, (galley, w, sub)) in visual.words.iter().enumerate() {
-            if *sub != current_row {
-                y_off += subrow_heights.get(current_row).copied().unwrap_or(0.0);
-                current_row = *sub;
-                row_start_x = aligned_x(
-                    content,
-                    visual.word_row_widths.get(*sub).copied().unwrap_or(0.0),
-                    alignment,
-                );
-                row_cursor = 0.0;
-            }
-            let x = if visual.rtl {
-                row_start_x
-                    + (visual.word_row_widths.get(*sub).copied().unwrap_or(0.0) - row_cursor - w)
-            } else {
-                row_start_x + row_cursor
-            };
-            row_cursor += w;
-            let color = word_color.map(|f| f(index)).unwrap_or(fallback);
-            painter.galley_with_override_text_color(pos2(x, y_off), galley.clone(), color);
-        }
-        cursor_y += visual.main_height;
     }
     if let Some(stacked) = &visual.stacked {
         cursor_y += 2.0;
-        paint_aligned_galley(painter, stacked, content, cursor_y, alignment, fallback);
-        cursor_y += stacked.size().y;
+        cursor_y += paint_word_rows(
+            painter,
+            &stacked.words,
+            &stacked.row_widths,
+            content,
+            cursor_y,
+            alignment,
+            false,
+            None,
+            fallback,
+        );
     }
     if let Some(below) = &visual.below {
         cursor_y += 2.0;
-        paint_aligned_galley(painter, below, content, cursor_y, alignment, fallback);
-        let _ = cursor_y;
+        paint_word_rows(
+            painter,
+            &below.words,
+            &below.row_widths,
+            content,
+            cursor_y,
+            alignment,
+            false,
+            None,
+            fallback,
+        );
     }
+}
+
+/// Paints laid-out word rows at `y`: each sub-row aligned on its own,
+/// words at their pitch positions. Returns the total height painted.
+#[allow(clippy::too_many_arguments)]
+fn paint_word_rows(
+    painter: &egui::Painter,
+    words: &[(std::sync::Arc<egui::Galley>, f32, usize)],
+    row_widths: &[f32],
+    content: Rect,
+    y: f32,
+    alignment: Align,
+    rtl: bool,
+    override_color: Option<&dyn Fn(usize) -> Color32>,
+    fallback: Color32,
+) -> f32 {
+    // Sub-row heights are the tallest word in each.
+    let mut subrow_heights: Vec<f32> = Vec::new();
+    for (galley, _, sub) in words {
+        if *sub >= subrow_heights.len() {
+            subrow_heights.resize(*sub + 1, 0.0);
+        }
+        subrow_heights[*sub] = subrow_heights[*sub].max(galley.size().y);
+    }
+    let mut y_off = y;
+    let mut current_row = 0usize;
+    let mut row_start_x = aligned_x(
+        content,
+        row_widths.first().copied().unwrap_or(0.0),
+        alignment,
+    );
+    let mut row_cursor = 0.0f32;
+    for (index, (galley, w, sub)) in words.iter().enumerate() {
+        if *sub != current_row {
+            y_off += subrow_heights.get(current_row).copied().unwrap_or(0.0);
+            current_row = *sub;
+            row_start_x = aligned_x(
+                content,
+                row_widths.get(*sub).copied().unwrap_or(0.0),
+                alignment,
+            );
+            row_cursor = 0.0;
+        }
+        let x = if rtl {
+            row_start_x + (row_widths.get(*sub).copied().unwrap_or(0.0) - row_cursor - w)
+        } else {
+            row_start_x + row_cursor
+        };
+        row_cursor += w;
+        match override_color {
+            Some(color) => painter.galley_with_override_text_color(
+                pos2(x, y_off),
+                galley.clone(),
+                color(index),
+            ),
+            None => painter.galley(pos2(x, y_off), galley.clone(), fallback),
+        }
+    }
+    subrow_heights.iter().sum()
 }
 
 /// Paints a laid-out galley with every wrapped row aligned on its own:
@@ -3705,6 +3932,7 @@ fn centred_stack(
     // (the scrolling list's natural pitch), so both behaviours share
     // that spacing, direction included.
     let pitch_extra = ui.spacing().item_spacing.y;
+    let word_spacing = crate::settings::clamp_lyrics_word_spacing(app.settings.lyrics_word_spacing);
     // First pass: heights (padding rows take one nominal line; hidden
     // pauses take none; real rows account their sub-lines).
     struct Prepared {
@@ -3737,6 +3965,7 @@ fn centred_stack(
                         colours.quiet,
                         colours.quiet,
                         colours.quiet,
+                        word_spacing,
                     )
                     .content_height
                 }
@@ -3749,6 +3978,7 @@ fn centred_stack(
                         font_size,
                         1.0,
                         colours.quiet,
+                        word_spacing,
                     )
                     .content_height
                 }
@@ -3801,6 +4031,7 @@ fn centred_stack(
                 main_color,
                 main_color.gamma_multiply(0.85),
                 main_color_resolved(main_color, colours),
+                word_spacing,
             ),
             TimedRow::Kara(line, below) => layout_karaoke_row(
                 &painter,
@@ -3810,6 +4041,7 @@ fn centred_stack(
                 font_size,
                 grown,
                 colours.quiet.gamma_multiply(0.5),
+                word_spacing,
             ),
         };
         let content_height = if row.pause() {
@@ -4125,6 +4357,7 @@ fn scrolling_list(
     playing: bool,
 ) {
     let _ = palette;
+    let word_spacing = crate::settings::clamp_lyrics_word_spacing(app.settings.lyrics_word_spacing);
     let animation = crate::motion::scroll(ui.ctx(), 0.45);
     let was_unpositioned = app.lyrics_line_shown.is_none();
     let padding = (content.height() / 2.0 - 99.0 - font_size).max(24.0);
@@ -4166,6 +4399,7 @@ fn scrolling_list(
                         main_color,
                         main_color.gamma_multiply(0.85),
                         main_color_resolved(main_color, colours),
+                        word_spacing,
                     ),
                     TimedRow::Kara(line, below) => layout_karaoke_row(
                         &painter,
@@ -4175,6 +4409,7 @@ fn scrolling_list(
                         font_size,
                         1.0,
                         colours.quiet.gamma_multiply(0.5),
+                        word_spacing,
                     ),
                 };
                 let slot_height = if row.pause() {
@@ -4209,6 +4444,7 @@ fn scrolling_list(
                                 effective,
                                 effective.gamma_multiply(0.85),
                                 main_color_resolved(effective, colours),
+                                word_spacing,
                             ),
                             TimedRow::Kara(_, _) => visual,
                         }
@@ -4320,6 +4556,7 @@ fn unsynced_rows(
                     palette.text,
                     palette.text.gamma_multiply(0.85),
                     palette.text.gamma_multiply(0.5),
+                    crate::settings::clamp_lyrics_word_spacing(app.settings.lyrics_word_spacing),
                 );
                 let gap = font_size * 0.35;
                 let slot_height = line_slot_height(visual.content_height, font_size);
@@ -5037,9 +5274,10 @@ mod tests {
                     egui::Color32::WHITE,
                     egui::Color32::WHITE,
                     egui::Color32::WHITE,
+                    1.0,
                 );
                 assert!(
-                    visual.main.as_ref().is_some_and(|main| main.rows.len() > 1),
+                    visual.word_row_widths.len() > 1,
                     "the sample line must wrap at this width"
                 );
                 super::paint_row(
@@ -5055,14 +5293,18 @@ mod tests {
         );
         output.textures_delta.clear();
         // Every painted text row's right edge lands on the content's
-        // right edge (within glyph tolerance).
-        let mut row_rights: Vec<f32> = Vec::new();
-        fn collect(shape: &egui::epaint::Shape, rights: &mut Vec<f32>) {
+        // right edge (within glyph tolerance). Words paint as their
+        // own shapes, so group glyph-rights by their row's y.
+        let mut glyph_rights: Vec<(f32, f32)> = Vec::new();
+        fn collect(shape: &egui::epaint::Shape, rights: &mut Vec<(f32, f32)>) {
             match shape {
                 egui::Shape::Text(text) => {
                     for placed in &text.galley.rows {
                         if let Some(last) = placed.row.glyphs.last() {
-                            rights.push(text.pos.x + placed.pos.x + last.pos.x + last.size().x);
+                            rights.push((
+                                text.pos.y + placed.pos.y,
+                                text.pos.x + placed.pos.x + last.pos.x + last.size().x,
+                            ));
                         }
                     }
                 }
@@ -5075,8 +5317,19 @@ mod tests {
             }
         }
         for clipped in &output.shapes {
-            collect(&clipped.shape, &mut row_rights);
+            collect(&clipped.shape, &mut glyph_rights);
         }
+        glyph_rights.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut row_rights: Vec<(f32, f32)> = Vec::new();
+        for (y, right) in &glyph_rights {
+            match row_rights.last_mut() {
+                Some((last_y, max_right)) if (y - *last_y).abs() < 2.0 => {
+                    *max_right = max_right.max(*right);
+                }
+                _ => row_rights.push((*y, *right)),
+            }
+        }
+        let row_rights: Vec<f32> = row_rights.into_iter().map(|(_, right)| right).collect();
         assert!(row_rights.len() > 1, "wrapped rows painted: {row_rights:?}");
         for right in &row_rights {
             assert!(
@@ -5085,6 +5338,70 @@ mod tests {
                 content.right()
             );
         }
+    }
+
+    /// The word-spacing multiplier scales only the space advance:
+    /// 0.3/1.0/3.0 give 0.3x/1x/3x the natural advance, the clamp
+    /// bounds it, and a laid-out line's width grows with it while its
+    /// words keep their natural widths.
+    #[test]
+    fn word_spacing_scales_only_the_space_advance() {
+        assert_eq!(super::word_space_advance(10.0, 0.3), 3.0);
+        assert_eq!(super::word_space_advance(10.0, 1.0), 10.0);
+        assert_eq!(super::word_space_advance(10.0, 3.0), 30.0);
+        assert_eq!(super::word_space_advance(10.0, 99.0), 30.0);
+        use crate::lyrics_view::{ComposedLine, RichText};
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let line = ComposedLine {
+                main: RichText::plain("one two three four"),
+                stacked: None,
+                below: None,
+                at_ms: Some(0),
+                end_at_ms: None,
+            };
+            let width_at = |multiplier: f32| {
+                super::layout_text_row(
+                    ui.painter(),
+                    &line,
+                    900.0,
+                    32.0,
+                    1.0,
+                    egui::Color32::WHITE,
+                    egui::Color32::WHITE,
+                    egui::Color32::WHITE,
+                    multiplier,
+                )
+                .main_width
+            };
+            let narrow = width_at(0.3);
+            let natural = width_at(1.0);
+            let wide = width_at(3.0);
+            assert!(
+                narrow < natural && natural < wide,
+                "widths must grow with spacing: {narrow} {natural} {wide}"
+            );
+            // Three inter-word gaps: the 1.0→3.0 delta is two extra
+            // natural advances per gap.
+            let space = ui
+                .painter()
+                .layout_no_wrap(
+                    " ".to_string(),
+                    crate::theme::bold(32.0),
+                    egui::Color32::WHITE,
+                )
+                .size()
+                .x;
+            assert!(
+                (wide - natural - 3.0 * 2.0 * space).abs() < 2.0,
+                "wide-natural {} vs 6 spaces {}",
+                wide - natural,
+                6.0 * space
+            );
+        })
+        .textures_delta
+        .clear();
     }
 
     /// A line growing into the sung line keeps its layout at every growth
@@ -5117,12 +5434,9 @@ mod tests {
                     egui::Color32::WHITE,
                     egui::Color32::WHITE,
                     egui::Color32::WHITE,
+                    1.0,
                 );
-                let rows = visual
-                    .main
-                    .as_ref()
-                    .map(|galley| galley.rows.len())
-                    .unwrap_or(0);
+                let rows = visual.word_row_widths.len();
                 assert!(rows >= 2, "the sample line wraps at this width");
                 if let Some((prev_rows, prev_unit)) = previous {
                     assert_eq!(rows, prev_rows, "line count changed at grown {grown}");
