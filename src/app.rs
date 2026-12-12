@@ -48,6 +48,9 @@ const DEVICES_FRESH: Duration = Duration::from_secs(12);
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(280);
 /// Spotify's search answers offsets up to 1000 and no further.
 const MAX_SEARCH_OFFSET: u32 = 1000;
+/// The most per-track lyric delays kept; beyond this the map drops
+/// entries in uri order rather than growing for the life of the install.
+const MAX_TRACK_DELAYS: usize = 500;
 /// How long a suspend or the end of the session waits for pending file
 /// writes. fastframe-power holds the system back for 1.5 s before a
 /// suspend (3 s at the end of a session), so a longer wait would only
@@ -818,7 +821,9 @@ pub struct App {
     pub lyrics_conversions: HashMap<String, Vec<crate::lyrics_view::ConvertedLine>>,
     /// The detected language by `{uri}|{source}|{slot}`, cached.
     pub lyrics_language_cache: Option<(String, Option<String>)>,
-    /// Per-track delays in milliseconds, by track uri.
+    /// Per-track delays in milliseconds, by track uri. Capped at
+    /// [`MAX_TRACK_DELAYS`] entries (zero delays are dropped on save), so
+    /// a long session cannot grow it without bound.
     pub lyrics_track_delays: BTreeMap<String, i32>,
     /// Measured tempos by uri, oldest first, capped at 128 entries.
     pub lyrics_tempo_cache: Vec<(String, f64)>,
@@ -6883,12 +6888,25 @@ impl App {
         if self.offline {
             return;
         }
+        self.cap_lyrics_track_delays();
         if let Ok(text) = serde_json::to_string(&self.lyrics_track_delays) {
             self.files.write(
                 &self.dirs.lyrics_delays_file(),
                 text,
                 fastframe_file::Access::Default,
             );
+        }
+    }
+
+    /// Keeps the per-track delay map bounded. Entries are dropped in uri
+    /// order (not least-recently-used, which the map does not track); a
+    /// dropped track's delay is simply asked for again if it is adjusted.
+    fn cap_lyrics_track_delays(&mut self) {
+        while self.lyrics_track_delays.len() > MAX_TRACK_DELAYS {
+            let Some(first) = self.lyrics_track_delays.keys().next().cloned() else {
+                break;
+            };
+            self.lyrics_track_delays.remove(&first);
         }
     }
 
@@ -15300,6 +15318,7 @@ impl App {
                         self.lyrics_track_delays.remove(&uri);
                     } else {
                         self.lyrics_track_delays.insert(uri, delay);
+                        self.cap_lyrics_track_delays();
                     }
                     self.save_lyrics_delays();
                 }
@@ -27396,6 +27415,22 @@ mod tests {
             .insert("source:synced:pinyin:zh:0".to_string(), Vec::new());
         app.apply(Action::SetLyricsHansThreshold(4), &ctx);
         assert!(app.lyrics_conversions.is_empty());
+    }
+
+    /// The per-track delay map stays bounded.
+    #[test]
+    fn the_track_delay_map_is_capped() {
+        let mut app = test_app("delay-cap");
+        for index in 0..(MAX_TRACK_DELAYS + 3) {
+            app.lyrics_track_delays
+                .insert(format!("spotify:track:{index:05}"), 100);
+        }
+        app.cap_lyrics_track_delays();
+        assert_eq!(app.lyrics_track_delays.len(), MAX_TRACK_DELAYS);
+        assert!(
+            !app.lyrics_track_delays.contains_key("spotify:track:00000"),
+            "the first entries were not dropped"
+        );
     }
 
     /// The synthetic fallback row never becomes a ledger miss (its result

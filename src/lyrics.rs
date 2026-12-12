@@ -1301,6 +1301,59 @@ pub fn store_fetched(
     }
 }
 
+/// How many lyrics cache files are kept; older ones are pruned at start.
+pub const MAX_CACHE_FILES: usize = 2000;
+
+/// Removes expired cache files (older than [`CACHE_LIFETIME`]), leftovers
+/// from an interrupted write, and everything past `max_files` (oldest
+/// first), so the lyrics cache cannot grow for the life of the install.
+/// Returns how many files were removed.
+pub fn prune_cache(cache_dir: &Path, max_files: usize) -> usize {
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut kept: Vec<(std::time::SystemTime, std::path::PathBuf)> = Vec::new();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !name.ends_with(".json") && !name.contains(".tmp-") {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        let interrupted = name.contains(".tmp-");
+        let modified = metadata
+            .modified()
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        let expired = now
+            .duration_since(modified)
+            .map(|age| age > CACHE_LIFETIME)
+            .unwrap_or(false);
+        if interrupted || expired {
+            if std::fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+            continue;
+        }
+        kept.push((modified, path));
+    }
+    if kept.len() > max_files {
+        kept.sort_by_key(|(modified, _)| *modified);
+        let excess = kept.len() - max_files;
+        for (_, path) in kept.into_iter().take(excess) {
+            if std::fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
 /// Removes every cached server result produced by `provider`, wherever in
 /// the cache directory it sits. A provider's settings change makes its old
 /// answers stale, and the in-memory session only knows the tracks it saw;
@@ -1887,6 +1940,32 @@ mod tests {
         assert!(!first.exists(), "current-provider file survived");
         assert!(!legacy.exists(), "legacy envelope survived");
         assert!(second.exists(), "another provider's file was removed");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Pruning removes interrupted-write temp files and caps the number of
+    /// cache files, keeping fresh entries and unrelated files.
+    #[test]
+    fn the_lyrics_cache_is_pruned_and_capped() {
+        let root =
+            std::env::temp_dir().join(format!("spotifast-lyrics-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(".server-a.json.tmp-1-2"), "partial").unwrap();
+        std::fs::write(root.join("notes.txt"), "keep").unwrap();
+        for index in 0..6 {
+            std::fs::write(root.join(format!("server-{index}.json")), "{}").unwrap();
+        }
+        let removed = prune_cache(&root, 3);
+        assert!(removed >= 3, "removed only {removed}");
+        assert!(!root.join(".server-a.json.tmp-1-2").exists(), "temp kept");
+        assert!(root.join("notes.txt").exists(), "unrelated file removed");
+        let kept = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("server-"))
+            .count();
+        assert_eq!(kept, 3, "cap not enforced");
         let _ = std::fs::remove_dir_all(root);
     }
 

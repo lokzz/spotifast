@@ -1397,6 +1397,7 @@ impl Backend {
         waker: Waker,
         restore_sign_in: bool,
     ) -> Self {
+        let lyrics_cache = dirs.lyrics_cache_dir();
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let (event_tx, event_rx) = std::sync::mpsc::channel();
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -1427,6 +1428,12 @@ impl Backend {
             .name("spotifast-backend".to_string())
             .spawn(move || {
                 runtime.block_on(async move {
+                    // The lyric cache is bounded: expired files and any
+                    // interrupted write are removed on the blocking pool at
+                    // start, never on the UI thread.
+                    tokio::task::spawn_blocking(move || {
+                        crate::lyrics::prune_cache(&lyrics_cache, crate::lyrics::MAX_CACHE_FILES);
+                    });
                     let mut worker = Worker::new(
                         dirs,
                         engine_config,
@@ -5182,8 +5189,14 @@ impl Worker {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             live.start(&request.uri, session);
         }
+        let session_slot = SessionSlot {
+            sessions: sessions.clone(),
+            uri: request.uri.clone(),
+            session,
+        };
         let live_check = Some((sessions.clone(), request.uri.clone(), session));
         tokio::spawn(async move {
+            let _session_slot = session_slot;
             let pump = LyricsPump {
                 events: events.clone(),
                 uri: request.uri.clone(),
@@ -7028,6 +7041,23 @@ impl LiveLyricsSessions {
                 .map(|live| live.waiters)
                 .unwrap_or_default(),
             _ => Vec::new(),
+        }
+    }
+}
+
+/// Keeps a uri's session entry from outliving its sweep task, including a
+/// panic or an aborted task: dropping the slot evicts the entry, so the
+/// registry cannot grow with every track the session ever swept.
+struct SessionSlot {
+    sessions: Arc<std::sync::Mutex<LiveLyricsSessions>>,
+    uri: String,
+    session: u64,
+}
+
+impl Drop for SessionSlot {
+    fn drop(&mut self) {
+        if let Ok(mut live) = self.sessions.lock() {
+            let _ = live.take(&self.uri, self.session);
         }
     }
 }
