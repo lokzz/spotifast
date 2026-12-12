@@ -3543,11 +3543,20 @@ fn char_spaced(
     }
     let mut galley = (*galley).clone();
     for placed in &mut galley.rows {
+        // The row's placement and the tessellated ink both move: epaint
+        // paints from the mesh, so scaling only the layout would leave
+        // the letters where they were drawn and spread only the gaps.
+        placed.pos.x *= multiplier;
         let row = std::sync::Arc::make_mut(&mut placed.row);
         for glyph in &mut row.glyphs {
             glyph.pos.x *= multiplier;
             glyph.advance_width *= multiplier;
         }
+        for vertex in &mut row.visuals.mesh.vertices {
+            vertex.pos.x *= multiplier;
+        }
+        row.visuals.mesh_bounds.min.x *= multiplier;
+        row.visuals.mesh_bounds.max.x *= multiplier;
         row.size.x *= multiplier;
     }
     galley.rect.min.x *= multiplier;
@@ -6470,6 +6479,40 @@ mod tests {
                 content.right()
             );
         }
+    }
+
+    /// The painted glyph ink moves with the multiplier, not just the
+    /// layout: the tessellated mesh width scales by 0.3x/3x, so letters
+    /// spread or squeeze instead of the gaps alone changing.
+    #[test]
+    fn char_spacing_scales_the_painted_ink() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = crate::theme::bold(32.0);
+            let ink_width = |spacing: f32| {
+                let rows = super::layout_word_rows(
+                    ui.painter(),
+                    "tracking",
+                    font.clone(),
+                    egui::Color32::WHITE,
+                    4000.0,
+                    1.0,
+                    spacing,
+                );
+                rows.words[0].0.rows[0].visuals.mesh_bounds.width()
+            };
+            let natural = ink_width(1.0);
+            for (spacing, expected) in [(0.3f32, 0.3f32), (3.0, 3.0)] {
+                let ink = ink_width(spacing);
+                assert!(
+                    (ink / natural - expected).abs() < 0.05,
+                    "painted ink at {spacing} is {}x the natural width (expected {expected}x)",
+                    ink / natural
+                );
+            }
+        });
+        output.textures_delta.clear();
     }
 
     /// The character-spacing multiplier scales every glyph advance:
