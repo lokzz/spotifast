@@ -1752,8 +1752,21 @@ mod tests {
         let ctx = egui::Context::default();
         let holed = "https://i.scdn.co/image/holed";
         let whole = "https://i.scdn.co/image/whole";
-        // Nothing listens here, so this song's artwork never arrives.
-        let missing = "http://127.0.0.1:9/missing";
+        // A local server that hangs up at once: this song's artwork never
+        // arrives, and the failure is immediate. (Port 9 relies on the host
+        // refusing the connection, which some machines silently drop.)
+        let listener = runtime.block_on(async {
+            tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("a local listener")
+        });
+        let missing = format!("http://{}/missing", listener.local_addr().unwrap());
+        runtime.spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                drop(socket);
+            }
+        });
+        let missing = missing.as_str();
         let image = image::RgbaImage::from_fn(64, 64, |x, _| {
             if x < 32 {
                 image::Rgba([40, 40, 200, 255])
