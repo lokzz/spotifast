@@ -49,6 +49,13 @@ const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
 /// result must never wait on one of these.
 const LYRICS_SIDE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Whether a lyric request should measure the track's tempo: not for a
+/// warm-only prefetch, not when the override pins the animation, and not
+/// when the app already knows the track's tempo.
+fn needs_tempo(prefetch: bool, pinned: bool, known: Option<f64>) -> bool {
+    !prefetch && !pinned && known.is_none()
+}
+
 /// Runs `future` for at most `limit`, giving `None` when it does not
 /// finish in time. Side requests on the lyric path use it so a hung
 /// endpoint can never hold the answer.
@@ -1089,6 +1096,12 @@ pub struct LyricsRequest {
     /// stamps): a seeded cache block lists them as its red rows after the
     /// found ones, as the reference's cached payload rows do.
     pub known_misses: Vec<String>,
+    /// The animation tempo already known for this track (from the app's
+    /// persisted cache), so the fetch does not ask Spotify again.
+    pub known_tempo: Option<f64>,
+    /// The track-tempo override is on: the measured tempo would be ignored,
+    /// so the fetch never asks for it.
+    pub tempo_pinned: bool,
 }
 
 pub enum Event {
@@ -5219,6 +5232,28 @@ impl Worker {
                 }
                 _ => None,
             };
+            // The tempo rides along with the answer: start the measurement
+            // beside the sweep so it is ready when the sweep ends. Skip it
+            // when the app already knows the track's tempo or the override
+            // pins the animation; the 5s bound keeps it from delaying the
+            // paint even when the measurement itself is slow.
+            let tempo_task =
+                if needs_tempo(request.prefetch, request.tempo_pinned, request.known_tempo) {
+                    match engine.clone() {
+                        Some(engine) => {
+                            let tempo_uri = request.uri.clone();
+                            Some(tokio::spawn(async move {
+                                within(LYRICS_SIDE_TIMEOUT, engine.audio_tempo(&tempo_uri))
+                                    .await
+                                    .and_then(Result::ok)
+                                    .flatten()
+                            }))
+                        }
+                        None => None,
+                    }
+                } else {
+                    None
+                };
             let outcome = match (&http, request.server.enabled) {
                 (Ok(client), true) => {
                     run_server_sweep(
@@ -5274,14 +5309,12 @@ impl Worker {
             // prefetch nobody promoted was not painting anything.
             let tempo_bpm = if answers.is_empty() {
                 None
+            } else if let Some(known) = request.known_tempo {
+                Some(known)
+            } else if let Some(task) = tempo_task {
+                task.await.ok().flatten()
             } else {
-                match &engine {
-                    Some(engine) => within(LYRICS_SIDE_TIMEOUT, engine.audio_tempo(&request.uri))
-                        .await
-                        .and_then(Result::ok)
-                        .flatten(),
-                    None => None,
-                }
+                None
             };
             for (generation, result) in answers {
                 let _ = events.send(Event::Lyrics {
@@ -11393,6 +11426,16 @@ mod cover_routing_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tempo measurement is only worth starting when something paints,
+    /// the animation is not pinned and the tempo is not already known.
+    #[test]
+    fn a_tempo_measurement_is_only_started_when_needed() {
+        assert!(needs_tempo(false, false, None));
+        assert!(!needs_tempo(true, false, None), "prefetch measured it");
+        assert!(!needs_tempo(false, true, None), "override pinned it");
+        assert!(!needs_tempo(false, false, Some(120.0)), "known already");
+    }
 
     /// A hung side request on the lyric path is dropped at its limit
     /// instead of holding the answer forever; a ready one passes through.

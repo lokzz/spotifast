@@ -5415,6 +5415,13 @@ impl App {
             }
             ids
         };
+        let known_tempo = self
+            .lyrics_tempo_cache
+            .iter()
+            .rev()
+            .find(|(held, _)| held == &uri)
+            .map(|(_, bpm)| *bpm);
+        let tempo_pinned = self.settings.lyrics_tempo_override;
         self.backend.send(Command::Lyrics(Box::new(LyricsRequest {
             uri,
             query,
@@ -5427,6 +5434,8 @@ impl App {
             generation,
             promote_session,
             known_misses,
+            known_tempo,
+            tempo_pinned,
         })));
     }
 
