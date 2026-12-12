@@ -923,6 +923,9 @@ pub enum Command {
     Lyrics(Box<LyricsRequest>),
     /// Meta + roster only, for the settings Test button: no sweep runs.
     LyricsServerCheck(crate::lyrics_server::ServerConfig),
+    /// Mint a fresh Musixmatch user token (the reference's client-side
+    /// token.get flow), for the settings Refresh token button.
+    MintMusixmatchToken,
     /// The account's playlist tree, folders and all, from the session.
     Rootlist,
     /// Internal: a rootlist read completed for this signed-in session.
@@ -1202,6 +1205,11 @@ pub enum Event {
             ),
             (),
         >,
+    },
+    /// A freshly minted Musixmatch user token (or failure). The token
+    /// itself is never logged anywhere.
+    MusixmatchTokenMinted {
+        result: Result<String, ()>,
     },
     /// The account's playlist tree, folders and all, and which of its
     /// playlists take songs from this account.
@@ -2937,6 +2945,7 @@ impl Worker {
                 }
                 Command::Lyrics(request) => self.fetch_lyrics(*request),
                 Command::LyricsServerCheck(config) => self.check_lyrics_server(config),
+                Command::MintMusixmatchToken => self.mint_musixmatch_token(),
                 Command::Rootlist => self.fetch_rootlist(),
                 Command::RootlistFinished { generation, result } => {
                     self.on_rootlist_finished(generation, result);
@@ -5067,6 +5076,46 @@ impl Worker {
         });
     }
 
+    /// Mints a Musixmatch user token exactly as the reference client
+    /// does (its Settings "Refresh token" flow): an anonymous token.get
+    /// against the mobile API. The token is handed to the app as a
+    /// provider value and never logged.
+    fn mint_musixmatch_token(&self) {
+        let http = self.http.client();
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        tokio::spawn(async move {
+            let result = async {
+                let client = http.map_err(|_| ())?;
+                let request = client
+                    .get("https://apic-appmobile.musixmatch.com/ws/1.1/token.get?app_id=mac-ios-v2.0")
+                    .header("Host", "apic-appmobile.musixmatch.com")
+                    .header("authority", "apic-appmobile.musixmatch.com")
+                    .header("X-Cookie", "x-mxm-token-guid=")
+                    .header("x-mxm-app-version", "10.1.1")
+                    .header(
+                        "X-User-Agent",
+                        "Musixmatch/2025120901 CFNetwork/3860.300.31 Darwin/25.2.0",
+                    )
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .header("Connection", "keep-alive")
+                    .header("Accept", "application/json");
+                let response = tokio::time::timeout(std::time::Duration::from_secs(15), request.send())
+                    .await
+                    .map_err(|_| ())?
+                    .map_err(|_| ())?;
+                if !response.status().is_success() {
+                    return Err(());
+                }
+                let json: serde_json::Value = response.json().await.map_err(|_| ())?;
+                musixmatch_user_token(&json).ok_or(())
+            }
+            .await;
+            let _ = events.send(Event::MusixmatchTokenMinted { result });
+            waker.wake();
+        });
+    }
+
     fn fetch_lyrics(&self, request: LyricsRequest) {
         let http = self.http.client();
         let events = self.events.clone();
@@ -7074,6 +7123,17 @@ impl<'a> SweepTranslator<'a> {
     }
 }
 
+/// The `user_token` out of a Musixmatch token.get answer
+/// (`message.body.user_token`), nothing else about the answer is read.
+fn musixmatch_user_token(json: &serde_json::Value) -> Option<String> {
+    json.get("message")?
+        .get("body")?
+        .get("user_token")?
+        .as_str()
+        .filter(|token| !token.is_empty())
+        .map(str::to_string)
+}
+
 /// Runs the server fetch for one request: meta and roster, a disk-cache
 /// seed, then the SSE sweep over whatever is left. Transport failure is
 /// not an answer: with nothing stored it reports `Fallback` so the data
@@ -8048,6 +8108,27 @@ fn write_playlist_manifest(
             writer.flush()
         },
     )
+}
+
+#[cfg(test)]
+mod musixmatch_token_tests {
+    use super::musixmatch_user_token;
+
+    /// The token.get answer's user_token is read out of
+    /// message.body; anything else (error shapes, empty, missing)
+    /// mints nothing.
+    #[test]
+    fn the_user_token_comes_from_message_body() {
+        let ok = serde_json::json!({
+            "message": { "header": { "status_code": 200 }, "body": { "user_token": "tok-1" } }
+        });
+        assert_eq!(musixmatch_user_token(&ok).as_deref(), Some("tok-1"));
+        let err = serde_json::json!({ "message": { "body": {} } });
+        assert_eq!(musixmatch_user_token(&err), None);
+        let empty = serde_json::json!({ "message": { "body": { "user_token": "" } } });
+        assert_eq!(musixmatch_user_token(&empty), None);
+        assert_eq!(musixmatch_user_token(&serde_json::json!(null)), None);
+    }
 }
 
 #[cfg_attr(not(feature = "full-tests"), allow(dead_code, unused_imports))]

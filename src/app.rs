@@ -3511,6 +3511,20 @@ impl App {
                         self.lyrics_server_unreachable = true;
                     }
                 },
+                Event::MusixmatchTokenMinted { result } => match result {
+                    // Stored exactly like a typed token (which also
+                    // invalidates the provider on the server side).
+                    Ok(token) => {
+                        self.actions.push(Action::SetLyricsServerProviderValue(
+                            "musixmatch".to_string(),
+                            "token".to_string(),
+                            token,
+                        ));
+                    }
+                    Err(()) => {
+                        self.toast(gettext(self.locale, "Failed to refresh token"));
+                    }
+                },
                 Event::PlaylistCache {
                     account_id,
                     id,
@@ -15284,6 +15298,11 @@ impl App {
                 if !self.offline {
                     self.backend
                         .send(Command::LyricsServerCheck(self.lyrics_server_config()));
+                }
+            }
+            Action::RefreshMusixmatchToken => {
+                if !self.offline {
+                    self.backend.send(Command::MintMusixmatchToken);
                 }
             }
             Action::SetLyricsServerProviders(order) => {

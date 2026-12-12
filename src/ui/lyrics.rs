@@ -1862,6 +1862,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let mut new_proxy: Option<bool> = None;
     let mut new_url: Option<String> = None;
     let mut test_server = false;
+    let mut mint_musixmatch = false;
     let mut new_template: Option<String> = None;
     let mut new_flare: Option<String> = None;
     let mut reset_template = false;
@@ -2233,6 +2234,18 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                         );
                                     });
                                     for item in &provider.config {
+                                        // Generated items are client-supplied
+                                        // (the reference excludes them from
+                                        // its fields too): the Spotify token
+                                        // rides in sweep auth and is never
+                                        // typed here. The one exception is
+                                        // Musixmatch's token, which keeps its
+                                        // field plus a Refresh button below.
+                                        if item.generated
+                                            && !(provider.id == "musixmatch" && item.key == "token")
+                                        {
+                                            continue;
+                                        }
                                         let current = values
                                             .get(&provider.id)
                                             .and_then(|held| held.get(&item.key))
@@ -2287,6 +2300,41 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                                     }
                                                 },
                                             );
+                                        } else if provider.id == "musixmatch" && item.key == "token" {
+                                            // The one generated token the
+                                            // user may also paste by hand,
+                                            // with the reference's Refresh
+                                            // button beside it (minting runs
+                                            // in the backend; the token is
+                                            // never logged).
+                                            ui.horizontal(|ui| {
+                                                let field_width =
+                                                    (ui.available_width() - 118.0).max(160.0);
+                                                if let Some(value) = menu_text_field(
+                                                    ui,
+                                                    &format!("{}:{}", provider.id, item.key),
+                                                    &item.label,
+                                                    &current,
+                                                    &item.hint.clone().unwrap_or_default(),
+                                                    field_width,
+                                                ) {
+                                                    edited.push((
+                                                        provider.id.clone(),
+                                                        item.key.clone(),
+                                                        value,
+                                                    ));
+                                                }
+                                                if theme::pill_button(
+                                                    ui,
+                                                    palette,
+                                                    &gettext(locale, "Refresh token"),
+                                                    false,
+                                                )
+                                                .clicked()
+                                                {
+                                                    mint_musixmatch = true;
+                                                }
+                                            });
                                         } else if let Some(value) = menu_text_field(
                                             ui,
                                             &format!("{}:{}", provider.id, item.key),
@@ -2516,6 +2564,9 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     }
     if test_server {
         app.actions.push(Action::TestLyricsServer);
+    }
+    if mint_musixmatch {
+        app.actions.push(Action::RefreshMusixmatchToken);
     }
     if reset_template {
         app.actions.push(Action::SetLyricsServerProxyTemplate(

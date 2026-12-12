@@ -1463,6 +1463,8 @@ pub enum Action {
     /// Ask the lyric server for a sweep of the current track (its meta
     /// and roster answers refresh the settings panel's status).
     TestLyricsServer,
+    /// Mint a fresh Musixmatch user token in the backend.
+    RefreshMusixmatchToken,
     /// Replace the preferred lyric-server provider queue order.
     SetLyricsServerProviders(Vec<String>),
     /// Show the lyrics debug button.

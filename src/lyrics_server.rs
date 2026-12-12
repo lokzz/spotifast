@@ -264,6 +264,15 @@ impl SweepBody {
             Some(token) if !token.is_empty() => serde_json::json!({ "spotifyToken": token }),
             _ => serde_json::json!({}),
         };
+        // The session token always wins for spotify: a stored values
+        // token (typed before this wiring existed) never competes with
+        // it, matching the server's own auth-over-values mapping.
+        let mut values = config.values.clone();
+        if spotify_token.is_some_and(|token| !token.is_empty())
+            && let Some(spotify) = values.get_mut("spotify")
+        {
+            spotify.remove("token");
+        }
         serde_json::json!({
             "clientId": CLIENT_ID,
             "sweepId": self.sweep_id,
@@ -275,7 +284,7 @@ impl SweepBody {
             "prefetch": self.prefetch,
             "budgetMs": self.budget_ms,
             "parkMs": self.park_ms,
-            "values": config.values,
+            "values": values,
             "auth": auth,
             "transport": config.transport(),
         })
@@ -623,6 +632,21 @@ mod tests {
             body.request_json(&config, Some(""))["auth"],
             serde_json::json!({})
         );
+        // A stored spotify values token is stripped when the session
+        // token rides along (session always wins), kept without one.
+        let mut config = ServerConfig::default();
+        config
+            .values
+            .entry("spotify".to_string())
+            .or_default()
+            .insert("token".to_string(), "stored".to_string());
+        let with = body.request_json(&config, Some("session"));
+        assert!(
+            with["values"]["spotify"].get("token").is_none(),
+            "stored token must not ride beside auth: {with}"
+        );
+        let without = body.request_json(&config, None);
+        assert_eq!(without["values"]["spotify"]["token"], "stored");
     }
 
     #[test]
