@@ -198,6 +198,21 @@ fn nav_button(
     }
 }
 
+/// What the Settings gear does from `page`: while already in Settings it
+/// closes Settings by going back a page (Home when there is nowhere to go
+/// back to); anywhere else it opens Settings as before.
+fn settings_gear_action(page: &Page, can_go_back: bool) -> Action {
+    if *page == Page::Settings {
+        if can_go_back {
+            Action::Back
+        } else {
+            Action::Open(Page::Home)
+        }
+    } else {
+        Action::Open(Page::Settings)
+    }
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
@@ -560,7 +575,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 )
                 .clicked()
                 {
-                    app.actions.push(Action::Open(Page::Settings));
+                    app.actions.push(settings_gear_action(app.page(), app.can_go_back()));
                 }
                 // A quiet spinner once the app has been at something in the
                 // background for a while, long enough that fast requests
@@ -648,6 +663,28 @@ mod topbar_fit_tests {
         let fit = topbar_fit(room, RIGHT_CONTROLS_WIDTH, labelled, icons);
         let badges = if fit.labels { labelled } else { icons };
         RIGHT_CONTROLS_WIDTH + badges - (room - fit.search)
+    }
+
+    /// The gear opens Settings from anywhere else, goes back from Settings
+    /// itself, and falls back to Home when Settings is the first page.
+    #[test]
+    fn the_settings_gear_toggles_the_settings_page() {
+        assert!(matches!(
+            settings_gear_action(&Page::Home, true),
+            Action::Open(Page::Settings)
+        ));
+        assert!(matches!(
+            settings_gear_action(&Page::Playlist("pl1".into()), false),
+            Action::Open(Page::Settings)
+        ));
+        assert!(matches!(
+            settings_gear_action(&Page::Settings, true),
+            Action::Back
+        ));
+        assert!(matches!(
+            settings_gear_action(&Page::Settings, false),
+            Action::Open(Page::Home)
+        ));
     }
 
     /// The right end counts the one icon button it draws, Settings, and no
