@@ -930,6 +930,9 @@ fn panel_row(
 ) {
     let _ = locale;
     ui.horizontal(|ui| {
+        // The row spans the panel's inner width edge to edge: label
+        // flush left, control flush right, whatever either contains.
+        ui.set_width(ui.available_width());
         let (rect, _) = ui.allocate_exact_size(egui::vec2(148.0, 22.0), egui::Sense::hover());
         ui.painter().text(
             rect.left_center(),
@@ -943,7 +946,12 @@ fn panel_row(
     ui.add_space(6.0);
 }
 
-/// A spinner stepper without a label cell: minus, readout, plus.
+/// A spinner stepper without a label cell: minus, readout, plus, in
+/// FIXED columns (14px cells, a 52px value slot with the text centred
+/// in it, 84px in all) painted into one allocated rect. The columns
+/// land at identical x in every row regardless of readout length —
+/// the previous nested-layout slot shrank to its text, so the plus
+/// button drifted row by row.
 fn panel_stepper(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
@@ -951,39 +959,44 @@ fn panel_stepper(
     minus_tip: &str,
     plus_tip: &str,
 ) -> (bool, bool) {
-    let mut minus = false;
-    let mut plus = false;
-    // Panel rows lay their control out right-to-left, so the plus button
-    // is added first to land on the right: read as minus, value, plus.
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        plus = theme::icon_button(
-            ui,
-            Icon::Plus,
-            14.0,
-            palette.secondary,
-            palette.text,
-            plus_tip,
-        )
-        .clicked();
-        ui.allocate_ui_with_layout(
-            egui::vec2(52.0, 18.0),
-            Layout::centered_and_justified(egui::Direction::LeftToRight),
-            |ui| {
-                theme::text(ui, readout, theme::regular(13.0), palette.secondary);
-            },
-        );
-        minus = theme::icon_button(
-            ui,
-            Icon::Minus,
-            14.0,
-            palette.secondary,
-            palette.text,
-            minus_tip,
-        )
-        .clicked();
-    });
-    (minus, plus)
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(84.0, 18.0), egui::Sense::hover());
+    let minus_rect = Rect::from_min_size(rect.min, egui::vec2(14.0, 18.0));
+    let plus_rect = Rect::from_min_size(
+        pos2(rect.right() - 14.0, rect.min.y),
+        egui::vec2(14.0, 18.0),
+    );
+    let minus_r = ui.interact(minus_rect, response.id.with("minus"), Sense::click());
+    let plus_r = ui.interact(plus_rect, response.id.with("plus"), Sense::click());
+    let minus_color = if minus_r.hovered() {
+        palette.text
+    } else {
+        palette.secondary
+    };
+    let plus_color = if plus_r.hovered() {
+        palette.text
+    } else {
+        palette.secondary
+    };
+    theme::paint_icon(ui, Icon::Minus, minus_rect, 14.0, minus_color);
+    theme::paint_icon(ui, Icon::Plus, plus_rect, 14.0, plus_color);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        readout,
+        theme::regular(13.0),
+        palette.secondary,
+    );
+    let minus_clicked = minus_r.clicked();
+    let plus_clicked = plus_r.clicked();
+    minus_r
+        .clone()
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    plus_r
+        .clone()
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    minus_r.on_hover_text(minus_tip.to_string());
+    plus_r.on_hover_text(plus_tip.to_string());
+    (minus_clicked, plus_clicked)
 }
 
 /// The locked form of `panel_stepper`: the same minus/readout/plus
