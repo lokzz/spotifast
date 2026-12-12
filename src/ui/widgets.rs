@@ -1954,17 +1954,17 @@ pub(crate) fn row_look(
     rect: Rect,
     response: &egui::Response,
 ) -> RowLook {
-    // A queue row is a position, not the song itself: the same song can
-    // sit in the queue while it plays (a repeat wrapping around, a song
-    // queued twice), and only the Now playing row is the playing one.
-    // A song started from one of its copies in this list marks that copy
-    // alone: the others are other places in the list.
-    let played_copy = app.row_is_played_copy(row.context, row.index, row.item.uri());
+    // A row shows the playing song whenever its song is the one playing:
+    // any copy of it in a track table is marked, not only the copy it was
+    // started from. The queue is positional (its own "Now playing" row),
+    // so it keeps its own rule.
     let is_current = !matches!(row.context, RowContext::Queue)
-        && played_copy
         && app
             .current_track_uri()
             .is_some_and(|uri| uri == row.item.uri());
+    // A queue row is a position, not the song itself: only the row a play
+    // came from shows the pending spinner.
+    let played_copy = app.row_is_played_copy(row.context, row.index, row.item.uri());
     RowLook {
         unavailable: !app.row_playable(row.item),
         is_current,
@@ -5270,6 +5270,134 @@ mod tests {
             uri: uri.to_string(),
             ..Default::default()
         })
+    }
+
+    /// The row whose song is the one playing takes the accent on its
+    /// title; every other row keeps the ordinary text colour, in both
+    /// palettes, and a row started elsewhere still marks the song.
+    #[test]
+    fn a_track_table_marks_only_the_playing_rows_title() {
+        for palette in [Palette::dark(), Palette::light()] {
+            let mut app = test_app();
+            app.palette = palette;
+            // The song plays from another playlist: the row still marks it
+            // (the client no longer decides the playing row belongs to the
+            // list the song was started from).
+            app.remote = Some(crate::app::RemoteSnapshot {
+                state: crate::api::models::PlaybackState {
+                    item: Some(PlayableItem::Track(Track {
+                        uri: "spotify:track:playing".to_string(),
+                        name: "Playing song".to_string(),
+                        ..Default::default()
+                    })),
+                    is_playing: true,
+                    context: Some(crate::api::models::Context {
+                        uri: "spotify:playlist:elsewhere".to_string(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                received_at: std::time::Instant::now(),
+            });
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            theme::apply(&ctx, &palette);
+            let songs: Vec<PlayableItem> = ["First song", "Playing song", "Third song"]
+                .iter()
+                .enumerate()
+                .map(|(index, title)| {
+                    PlayableItem::Track(Track {
+                        uri: if index == 1 {
+                            "spotify:track:playing".to_string()
+                        } else {
+                            format!("spotify:track:{index}")
+                        },
+                        name: (*title).to_string(),
+                        ..Default::default()
+                    })
+                })
+                .collect();
+            let context = RowContext::Context {
+                uri: "spotify:playlist:test".to_string(),
+                editable_playlist: None,
+            };
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(760.0, 520.0))),
+                    events: vec![egui::Event::PointerGone],
+                    ..Default::default()
+                },
+                |ui| {
+                    for (index, item) in songs.iter().enumerate() {
+                        let _ = track_row_response(
+                            ui,
+                            &mut app,
+                            TrackRow {
+                                index,
+                                number: Some(index + 1),
+                                item,
+                                context: &context,
+                                show_cover: false,
+                                show_album: false,
+                                added_at: None,
+                                added_by: None,
+                                show_added_by: false,
+                                show_plays: false,
+                                compact: false,
+                                scale: 1.0,
+                                thin: false,
+                                shift: 0.0,
+                                picked: false,
+                                picked_songs: &[],
+                                picked_positions: &[],
+                                position: None,
+                            },
+                        );
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            fn walk(
+                shape: &egui::epaint::Shape,
+                colours: &mut std::collections::HashMap<String, Color32>,
+            ) {
+                match shape {
+                    egui::epaint::Shape::Text(text) => {
+                        if let Some(section) = text.galley.job.sections.first() {
+                            colours
+                                .entry(text.galley.job.text.clone())
+                                .or_insert(section.format.color);
+                        }
+                    }
+                    egui::epaint::Shape::Vec(inner) => {
+                        for shape in inner {
+                            walk(shape, colours);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut colours = std::collections::HashMap::new();
+            for clipped in &output.shapes {
+                walk(&clipped.shape, &mut colours);
+            }
+            assert_eq!(
+                colours.get("Playing song"),
+                Some(&palette.accent),
+                "the playing row's title takes the accent: {colours:?}"
+            );
+            assert_eq!(
+                colours.get("First song"),
+                Some(&palette.text),
+                "{colours:?}"
+            );
+            assert_eq!(
+                colours.get("Third song"),
+                Some(&palette.text),
+                "{colours:?}"
+            );
+            app.backend.shutdown();
+        }
     }
 
     #[test]

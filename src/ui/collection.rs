@@ -1492,12 +1492,10 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
             return false;
         };
         let uri = view.table.items[index].0.uri();
+        // The playing song is the row's song, wherever it was started from.
         self.app
             .current_track_uri()
             .is_some_and(|current| current == uri)
-            && self
-                .app
-                .row_is_played_copy(view.context, view.track_index(row, index), uri)
     }
 
     fn prefetch(&mut self, rows: &fastframe_ui::TablePrefetch) {
