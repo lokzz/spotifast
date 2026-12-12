@@ -81,10 +81,20 @@ fn scaled(galley: std::sync::Arc<egui::Galley>, scale: f32) -> std::sync::Arc<eg
     shape.transform(egui::emath::TSTransform::from_scaling(scale));
     // That scales the rows and their letters, and leaves each glyph where
     // and as large as it was laid out. The emoji plugin paints its pictures
-    // from the glyphs, so they go along.
+    // from the glyphs, so they go along. Y is anchored at each row's
+    // topmost glyph: scaling grows the ink downward from the line's
+    // top instead of drifting the glyph tops down inside their slot
+    // (which read as neighbours shifting whenever a line grew).
     for placed in &mut std::sync::Arc::make_mut(&mut shape.galley).rows {
+        let row_top = placed
+            .row
+            .glyphs
+            .iter()
+            .map(|glyph| glyph.pos.y)
+            .fold(f32::INFINITY, f32::min);
         for glyph in &mut std::sync::Arc::make_mut(&mut placed.row).glyphs {
-            glyph.pos *= scale;
+            glyph.pos.y = row_top + (glyph.pos.y - row_top) * scale;
+            glyph.pos.x *= scale;
             glyph.advance_width *= scale;
             glyph.line_height *= scale;
             glyph.font_ascent *= scale;
@@ -151,13 +161,8 @@ fn line_pitch(slot_height: f32, item_spacing_y: f32, line_spacing: f32) -> f32 {
     slot_height + item_spacing_y + line_spacing_delta(line_spacing)
 }
 
-/// A grown row's slot height. Growth scales the fixed layout linearly
-/// at paint time, so dividing it back out freezes the slot (and with
-/// it every row top and the stack's offset target) while a row grows
-/// or shrinks: layout never moves mid-transition, only paint does.
-fn grown_slot_height(content_height: f32, grown: f32, font_size: f32) -> f32 {
-    line_slot_height(content_height / grown.max(0.01), font_size)
-}
+/// (Slot heights come from `RowVisual::ungrown_height`, measured
+/// before growth scaling, so scaling can never move a slot.)
 
 /// How far one karaoke word has wiped at `position`: 0 before its start,
 /// 1 by its end, blended between. A past line reads quiet unless it is
@@ -3330,6 +3335,9 @@ struct WordRows {
     words: Vec<(std::sync::Arc<egui::Galley>, f32, usize)>,
     row_widths: Vec<f32>,
     height: f32,
+    /// Height before growth scaling (slot heights come from this, so
+    /// scaling can never move neighbouring rows).
+    ungrown_height: f32,
 }
 
 /// The scaled space advance between words: the font's own space width
@@ -3382,19 +3390,16 @@ fn layout_word_rows(
     char_spacing: f32,
 ) -> WordRows {
     if crate::bidi::is_rtl(text) {
-        let galley = scaled(
-            char_spaced(
-                crate::bidi::layout(painter, text, font, color, wrap, usize::MAX, None),
-                char_spacing,
-            ),
-            scale,
-        );
+        let laid = crate::bidi::layout(painter, text, font, color, wrap, usize::MAX, None);
+        let ungrown_height = laid.size().y;
+        let galley = scaled(char_spaced(laid, char_spacing), scale);
         let width = galley.size().x;
         let height = galley.size().y;
         return WordRows {
             words: vec![(galley, width, 0)],
             row_widths: vec![width],
             height,
+            ungrown_height,
         };
     }
     let space_unscaled = painter
@@ -3404,21 +3409,20 @@ fn layout_word_rows(
     let advance = char_space_advance(space_unscaled * scale, char_spacing);
     let wrap_scaled = wrap.max(1.0) * scale;
     // First pass: scaled word widths and row breaks.
-    let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32)> = Vec::new();
+    let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32, f32)> = Vec::new();
     for token in text.split_whitespace() {
-        let galley = scaled(
-            char_spaced(
-                crate::bidi::layout_line(painter, token.to_string(), font.clone(), color),
-                char_spacing,
-            ),
-            scale,
+        let unscaled = char_spaced(
+            crate::bidi::layout_line(painter, token.to_string(), font.clone(), color),
+            char_spacing,
         );
-        laid.push((galley.clone(), galley.size().x));
+        let ungrown_height = unscaled.size().y;
+        let galley = scaled(unscaled, scale);
+        laid.push((galley.clone(), galley.size().x, ungrown_height));
     }
     let mut rows: Vec<Vec<usize>> = Vec::new();
     let mut current: Vec<usize> = Vec::new();
     let mut current_width = 0.0f32;
-    for (index, (_, w)) in laid.iter().enumerate() {
+    for (index, (_, w, _)) in laid.iter().enumerate() {
         if !current.is_empty() && current_width + advance + w > wrap_scaled {
             rows.push(std::mem::take(&mut current));
             current_width = 0.0;
@@ -3437,12 +3441,15 @@ fn layout_word_rows(
     let mut words: Vec<(std::sync::Arc<egui::Galley>, f32, usize)> = Vec::new();
     let mut row_widths: Vec<f32> = Vec::new();
     let mut height = 0.0f32;
+    let mut ungrown_height = 0.0f32;
     for (row_index, row) in rows.iter().enumerate() {
         let mut row_width = 0.0f32;
         let mut row_height = 0.0f32;
+        let mut row_ungrown = 0.0f32;
         for (position, index) in row.iter().enumerate() {
-            let (galley, w) = &laid[*index];
+            let (galley, w, ungrown) = &laid[*index];
             row_height = row_height.max(galley.size().y);
+            row_ungrown = row_ungrown.max(*ungrown);
             let pitch = if position + 1 < row.len() {
                 w + advance
             } else {
@@ -3453,11 +3460,13 @@ fn layout_word_rows(
         }
         row_widths.push(row_width);
         height += row_height;
+        ungrown_height += row_ungrown;
     }
     WordRows {
         words,
         row_widths,
         height,
+        ungrown_height,
     }
 }
 
@@ -3488,6 +3497,9 @@ struct RowVisual {
     main_height: f32,
     /// Everything stacked: ruby + main + sub-rows below it.
     content_height: f32,
+    /// The same height before growth scaling: slot heights come from
+    /// this, so scaling a line can never move its neighbours.
+    ungrown_height: f32,
 }
 
 impl RowVisual {
@@ -3505,6 +3517,7 @@ impl RowVisual {
             main_width: 0.0,
             main_height: 0.0,
             content_height: 0.0,
+            ungrown_height: 0.0,
         }
     }
 }
@@ -3534,6 +3547,7 @@ fn layout_text_row(
     // scales only the space advances; ruby keeps its single galley
     // with a matching per-glyph letter-spacing delta (its offsets are
     // measured to match).
+    let mut ungrown = 0.0f32;
     if let RichText::Plain(text) = &line.main {
         let rows = layout_word_rows(
             painter,
@@ -3544,6 +3558,7 @@ fn layout_text_row(
             scale,
             char_spacing,
         );
+        ungrown += rows.ungrown_height;
         visual.main_width = rows.row_widths.iter().copied().fold(0.0f32, f32::max);
         visual.main_height = rows.height;
         visual.words = rows.words;
@@ -3562,6 +3577,7 @@ fn layout_text_row(
                 usize::MAX,
                 None,
             );
+            let main_unscaled = galley.size().y;
             // Character spacing on the single ruby galley scales every
             // glyph advance; segment widths below charge the same
             // multiplier so readings stay put.
@@ -3570,6 +3586,7 @@ fn layout_text_row(
             let mut ruby = Vec::new();
             let mut x = 0.0;
             let mut reading_height = 0.0f32;
+            let mut reading_unscaled = 0.0f32;
             for segment in segments {
                 let seg_galley =
                     painter.layout_no_wrap(segment.text.clone(), font.clone(), main_color);
@@ -3577,15 +3594,16 @@ fn layout_text_row(
                     * crate::settings::clamp_lyrics_char_spacing(char_spacing)
                     * scale;
                 if let Some(reading) = &segment.reading {
-                    let reading_galley = scaled(
-                        painter.layout_no_wrap(reading.clone(), reading_font.clone(), main_color),
-                        scale,
-                    );
+                    let raw_reading =
+                        painter.layout_no_wrap(reading.clone(), reading_font.clone(), main_color);
+                    reading_unscaled = reading_unscaled.max(raw_reading.size().y);
+                    let reading_galley = scaled(raw_reading, scale);
                     reading_height = reading_height.max(reading_galley.size().y);
                     ruby.push((x, seg_width, reading_galley));
                 }
                 x += seg_width;
             }
+            ungrown = reading_unscaled + 2.0 + main_unscaled;
             (Some(galley), ruby, reading_height + 2.0)
         }
     };
@@ -3608,6 +3626,7 @@ fn layout_text_row(
             scale,
             char_spacing,
         );
+        ungrown += 2.0 + rows.ungrown_height;
         height += 2.0 + rows.height;
         visual.stacked = Some(rows);
     }
@@ -3621,10 +3640,12 @@ fn layout_text_row(
             scale,
             char_spacing,
         );
+        ungrown += 2.0 + rows.ungrown_height;
         height += 2.0 + rows.height;
         visual.below = Some(rows);
     }
     visual.content_height = height;
+    visual.ungrown_height = ungrown;
     visual
 }
 
@@ -3657,25 +3678,24 @@ fn layout_karaoke_row(
         .size()
         .x;
     let advance = char_space_advance(space_unscaled * scale, char_spacing);
-    let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32)> = Vec::new();
+    let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32, f32)> = Vec::new();
     for word in &line.words {
         let text = word.text.trim_end_matches(' ');
         if text.is_empty() {
             continue;
         }
-        let galley = scaled(
-            char_spaced(
-                crate::bidi::layout_line(painter, text.to_string(), font.clone(), Color32::WHITE),
-                char_spacing,
-            ),
-            scale,
+        let unscaled = char_spaced(
+            crate::bidi::layout_line(painter, text.to_string(), font.clone(), Color32::WHITE),
+            char_spacing,
         );
-        laid.push((galley.clone(), galley.size().x));
+        let ungrown_height = unscaled.size().y;
+        let galley = scaled(unscaled, scale);
+        laid.push((galley.clone(), galley.size().x, ungrown_height));
     }
     let mut rows: Vec<Vec<usize>> = Vec::new();
     let mut current: Vec<usize> = Vec::new();
     let mut current_width = 0.0f32;
-    for (index, (_, w)) in laid.iter().enumerate() {
+    for (index, (_, w, _)) in laid.iter().enumerate() {
         if !current.is_empty() && current_width + advance + w > wrap {
             rows.push(std::mem::take(&mut current));
             current_width = 0.0;
@@ -3690,12 +3710,15 @@ fn layout_karaoke_row(
         rows.push(current);
     }
     let mut heights: Vec<f32> = Vec::new();
+    let mut ungrown = 0.0f32;
     for (row_index, row) in rows.iter().enumerate() {
         let mut row_width = 0.0f32;
         let mut row_height = 0.0f32;
+        let mut row_ungrown = 0.0f32;
         for (position, index) in row.iter().enumerate() {
-            let (galley, w) = &laid[*index];
+            let (galley, w, word_ungrown) = &laid[*index];
             row_height = row_height.max(galley.size().y);
+            row_ungrown = row_ungrown.max(*word_ungrown);
             let pitch = if position + 1 < row.len() {
                 w + advance
             } else {
@@ -3705,6 +3728,7 @@ fn layout_karaoke_row(
             visual.words.push((galley.clone(), pitch, row_index));
         }
         heights.push(row_height);
+        ungrown += row_ungrown;
         visual.word_row_widths.push(row_width);
     }
     visual.main_width = visual
@@ -3724,10 +3748,12 @@ fn layout_karaoke_row(
             scale,
             char_spacing,
         );
+        ungrown += 2.0 + rows.ungrown_height;
         height += 2.0 + rows.height;
         visual.below = Some(rows);
     }
     visual.content_height = height;
+    visual.ungrown_height = ungrown;
     visual
 }
 
@@ -4171,7 +4197,7 @@ fn centred_stack(
                         colours.quiet,
                         char_spacing,
                     )
-                    .content_height
+                    .ungrown_height
                 }
                 TimedRow::Kara(line, below) => {
                     layout_karaoke_row(
@@ -4184,7 +4210,7 @@ fn centred_stack(
                         colours.quiet,
                         char_spacing,
                     )
-                    .content_height
+                    .ungrown_height
                 }
             };
             prepared.push(Prepared {
@@ -4251,15 +4277,11 @@ fn centred_stack(
         let content_height = if row.pause() {
             font_size
         } else {
-            visual.content_height
+            visual.ungrown_height
         };
         prepared.push(Prepared {
             visual,
-            slot_height: grown_slot_height(
-                content_height,
-                if row.pause() { 1.0 } else { grown },
-                font_size,
-            ) + pitch_extra,
+            slot_height: line_slot_height(content_height, font_size) + pitch_extra,
             focused,
             pause: row.pause(),
             main_color,
@@ -4616,7 +4638,7 @@ fn scrolling_list(
                 let slot_height = (if row.pause() {
                     line_slot_height(font_size, font_size)
                 } else {
-                    line_slot_height(visual.content_height, font_size)
+                    line_slot_height(visual.ungrown_height, font_size)
                 }) + spacing_delta;
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(content.width(), slot_height), Sense::click());
@@ -5170,9 +5192,9 @@ fn overlay_row_parts(
 mod tests {
     use super::{
         ACTIVE_GROWTH, OVERLAY_MARKER_SIZE, centred_block, content_left_margin, content_margin,
-        content_right_margin, grown_slot_height, karaoke_word_blend, line_pitch, line_slot_height,
-        line_spacing_delta, overlay_marker, overlay_row_parts, preferred_backdrop_art, seek_target,
-        shaded_image, transport_tags,
+        content_right_margin, karaoke_word_blend, line_pitch, line_slot_height, line_spacing_delta,
+        overlay_marker, overlay_row_parts, preferred_backdrop_art, seek_target, shaded_image,
+        transport_tags,
     };
     use crate::lyrics_view::{OverlayRow, OverlayRowStatus, accounted_row_tops};
 
@@ -5781,6 +5803,219 @@ mod tests {
         .clear();
     }
 
+    /// Frame-stepping harness for the centred stack swap: drives
+    /// `centred_stack` across the line1 swap (1000ms) at 50ms steps
+    /// and records per-line glyph tops and heights. Scaling must be
+    /// paint-only: neighbour pitch identical at every frame, stack
+    /// offset monotonic upward (never a downward frame).
+    #[test]
+    fn centred_swap_moves_up_once_with_frozen_neighbour_pitch() {
+        use super::{RowColours, TimedRow};
+        use crate::app::{App, AppOptions};
+        use crate::lyrics_view::{ComposedLine, RichText};
+        use crate::paths::AppDirs;
+        let root =
+            std::env::temp_dir().join(format!("spotifast-swap-harness-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let waker = crate::backend::Waker::default();
+        let mut app = App::new(
+            &waker,
+            AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            crate::settings::Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        app.reveal_theme_changes = false;
+        let rows: Vec<TimedRow> = ["zero alpha", "one beta", "two gamma", "three delta"]
+            .iter()
+            .enumerate()
+            .map(|(index, text)| {
+                TimedRow::Text(ComposedLine {
+                    main: RichText::plain(text.to_string()),
+                    stacked: None,
+                    below: None,
+                    at_ms: Some(index as u32 * 3000),
+                    end_at_ms: None,
+                })
+            })
+            .collect();
+        let colours = RowColours {
+            active: egui::Color32::WHITE,
+            quiet: egui::Color32::GRAY,
+            next_up: egui::Color32::LIGHT_GRAY,
+        };
+        let font_size = 32.0f32;
+        let content = egui::Rect::from_min_size(egui::pos2(100.0, 0.0), egui::vec2(900.0, 600.0));
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        // (position_ms, [(line_index, glyph_top, glyph_height); visible])
+        let mut frames: Vec<(u32, Vec<(usize, f32, f32)>)> = Vec::new();
+        for position in (1500u32..=3600).step_by(50) {
+            let active = crate::lyrics_view::active_line_index(&rows, position).unwrap_or(0);
+            let lead_ms = crate::lyrics_view::next_up_lead_ms(1.0);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    time: Some(f64::from(position) / 1000.0),
+                    ..Default::default()
+                },
+                |ui| {
+                    let is_next_up = |index: usize| {
+                        crate::lyrics_view::next_up_armed(&rows, active, position, lead_ms, false)
+                            == Some(index)
+                    };
+                    super::centred_stack(
+                        &mut app,
+                        ui,
+                        &crate::theme::Palette::dark(),
+                        content,
+                        "harness",
+                        "spotify:track:harness",
+                        &rows,
+                        active,
+                        position,
+                        font_size,
+                        &colours,
+                        egui::Align::Center,
+                        false,
+                        &is_next_up,
+                        0.25,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            // Per line: min glyph top and glyph-cell height range.
+            let names = ["zero", "one", "two", "three"];
+            fn collect(
+                shape: &egui::epaint::Shape,
+                names: &[&str],
+                per_line: &mut Vec<(usize, f32, f32)>,
+            ) {
+                match shape {
+                    egui::Shape::Text(text) => {
+                        let Some(index) = names
+                            .iter()
+                            .position(|name| text.galley.job.text.contains(name))
+                        else {
+                            return;
+                        };
+                        for placed in &text.galley.rows {
+                            for glyph in &placed.row.glyphs {
+                                let top = text.pos.y + placed.pos.y + glyph.pos.y;
+                                let bottom = top + glyph.size().y;
+                                match per_line.iter_mut().find(|(i, _, _)| *i == index) {
+                                    Some((_, lo, hi)) => {
+                                        *lo = lo.min(top);
+                                        *hi = hi.max(bottom);
+                                    }
+                                    None => per_line.push((index, top, bottom)),
+                                }
+                            }
+                        }
+                    }
+                    egui::Shape::Vec(inner) => {
+                        for shape in inner {
+                            collect(shape, names, per_line);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut bounds: Vec<(usize, f32, f32)> = Vec::new();
+            for clipped in &output.shapes {
+                collect(&clipped.shape, &names, &mut bounds);
+            }
+            let summary: Vec<(usize, f32, f32)> = bounds
+                .into_iter()
+                .map(|(index, lo, hi)| (index, lo, hi - lo))
+                .collect();
+            frames.push((position, summary));
+        }
+        // Report the table for the record, then assert the invariants.
+        for (position, lines) in &frames {
+            eprintln!("pos {position}: {lines:?}");
+        }
+        let top_at = |frames: &[(u32, Vec<(usize, f32, f32)>)], position: u32, line: usize| {
+            frames
+                .iter()
+                .find(|(pos, _)| *pos == position)
+                .and_then(|(_, lines)| lines.iter().find(|(i, _, _)| *i == line))
+                .map(|(_, top, _)| *top)
+        };
+        // Neighbour pitch (line0->line1 and line1->line2 tops) must be
+        // constant at every frame: scaling never moves neighbours.
+        // (Glyph tops are pixel-rounded by egui layout, hence the
+        // sub-pixel tolerance.)
+        let mut pitch01: Vec<f32> = Vec::new();
+        let mut pitch12: Vec<f32> = Vec::new();
+        for (_, lines) in &frames {
+            let top = |line: usize| {
+                lines
+                    .iter()
+                    .find(|(i, _, _)| *i == line)
+                    .map(|(_, top, _)| *top)
+            };
+            if let (Some(t0), Some(t1)) = (top(0), top(1)) {
+                pitch01.push(t1 - t0);
+            }
+            if let (Some(t1), Some(t2)) = (top(1), top(2)) {
+                pitch12.push(t2 - t1);
+            }
+        }
+        for (name, pitches) in [("L0->L1", &pitch01), ("L1->L2", &pitch12)] {
+            let lo = pitches.iter().copied().fold(f32::INFINITY, f32::min);
+            let hi = pitches.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            assert!(
+                hi - lo < 1.0,
+                "pitch {name} drifted {}px across the swap (min {lo}, max {hi})",
+                hi - lo
+            );
+            assert!(
+                (40.0..=50.0).contains(&lo),
+                "pitch {name} sanity range: min {lo}"
+            );
+        }
+        // Stack offset (line1 top, visible throughout) never moves
+        // down: successive frames are monotonic upward.
+        let mut previous_top: Option<f32> = None;
+        for (position, lines) in &frames {
+            if let Some((_, top, _)) = lines.iter().find(|(i, _, _)| *i == 1) {
+                if let Some(previous) = previous_top {
+                    assert!(
+                        *top <= previous + 0.01,
+                        "stack moved DOWN at {position}ms: {previous} -> {top}"
+                    );
+                }
+                previous_top = Some(*top);
+            }
+        }
+        // The next line really does pre-scale (paint-only): its glyph
+        // height at 950ms exceeds its height at 600ms.
+        let height_at = |position: u32, line: usize| {
+            frames
+                .iter()
+                .find(|(pos, _)| *pos == position)
+                .and_then(|(_, lines)| lines.iter().find(|(i, _, _)| *i == line))
+                .map(|(_, _, height)| *height)
+        };
+        let _ = top_at;
+        assert!(
+            height_at(2900, 1).unwrap_or(0.0) > height_at(1500, 1).unwrap_or(0.0),
+            "next line did not pre-scale before the swap"
+        );
+    }
+
     /// Regression: a ComboBox dropdown inside a fastframe popover menu
     /// must not close the popover. The popover's outside-click check
     /// only sees its own overlay registry, so the egui popup layer
@@ -5911,6 +6146,7 @@ mod tests {
                 end_at_ms: None,
             };
             let mut previous: Option<(usize, f32)> = None;
+            let mut ungrown_first: Option<f32> = None;
             for grown in [1.0f32, 1.03, 1.05, 1.07, ACTIVE_GROWTH] {
                 let visual = super::layout_text_row(
                     ui.painter(),
@@ -5925,6 +6161,16 @@ mod tests {
                 );
                 let rows = visual.word_row_widths.len();
                 assert!(rows >= 2, "the sample line wraps at this width");
+                // Ungrown height (the slot source) is identical at
+                // every growth step: scaling cannot move neighbours.
+                match ungrown_first {
+                    None => ungrown_first = Some(visual.ungrown_height),
+                    Some(first) => assert!(
+                        (visual.ungrown_height - first).abs() < 0.01,
+                        "ungrown height moved at grown {grown}: {} vs {first}",
+                        visual.ungrown_height
+                    ),
+                }
                 if let Some((prev_rows, prev_unit)) = previous {
                     assert_eq!(rows, prev_rows, "line count changed at grown {grown}");
                     let unit = visual.main_height / grown;
@@ -6114,17 +6360,10 @@ mod tests {
                 47.0 + line_spacing_delta(spacing)
             );
         }
-        // Growth is paint-only: a row's slot is identical at every
-        // growth step, so neighbours never move while a line grows
-        // into the active size (the layout-jump source).
-        for grown in [1.0f32, 1.03, 1.05, 1.07, ACTIVE_GROWTH] {
-            assert_eq!(
-                grown_slot_height(80.0 * grown, grown, font),
-                84.0,
-                "slot moved at grown {grown}"
-            );
-            assert_eq!(grown_slot_height(10.0 * grown, grown, font), font + 4.0);
-        }
+        // (Growth-frozen slots are proven against real layouts in
+        // `a_growing_line_never_rewraps` and the swap harness: slot
+        // heights come from ungrown_height, identical at every grown
+        // step by construction.)
     }
 
     /// Side margins follow the reference breakpoints and never eat the
