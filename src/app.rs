@@ -1365,6 +1365,34 @@ fn link_recording(
     recording_uris.entry(key).or_default().insert(uri);
 }
 
+/// How many measured tempos are kept, in memory and in their file. The
+/// list is oldest first, so pruning drops the oldest.
+const LYRICS_TEMPO_CACHE_CAP: usize = 128;
+
+/// The persisted measured tempos: oldest first, one entry per uri, capped
+/// like the live list. A missing or unreadable file is an empty cache.
+fn read_lyrics_tempos(path: &std::path::Path) -> Vec<(String, f64)> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(entries) = serde_json::from_str::<Vec<(String, f64)>>(&text) else {
+        return Vec::new();
+    };
+    let mut cache: Vec<(String, f64)> = Vec::new();
+    for (uri, bpm) in entries {
+        if !bpm.is_finite() || bpm <= 0.0 {
+            continue;
+        }
+        cache.retain(|(held, _)| held != &uri);
+        cache.push((uri, bpm));
+    }
+    if cache.len() > LYRICS_TEMPO_CACHE_CAP {
+        let excess = cache.len() - LYRICS_TEMPO_CACHE_CAP;
+        cache.drain(..excess);
+    }
+    cache
+}
+
 impl App {
     pub fn new(waker: &Waker, dirs: AppDirs, mut settings: Settings, options: AppOptions) -> Self {
         // MilkDrop is opt-in and nothing opens it: a settings file that still
@@ -1387,6 +1415,7 @@ impl App {
                         .collect()
                 })
                 .unwrap_or_default();
+        let lyrics_tempos = read_lyrics_tempos(&dirs.lyrics_tempos_file());
         let tap = crate::vis::AudioTap::new();
         let eq = crate::eq::shared();
         if let Ok(mut shared) = eq.lock() {
@@ -1687,7 +1716,7 @@ impl App {
             lyrics_conversions: HashMap::new(),
             lyrics_language_cache: None,
             lyrics_track_delays: lyrics_delays,
-            lyrics_tempo_cache: Vec::new(),
+            lyrics_tempo_cache: lyrics_tempos,
             lyrics_handoff: None,
             lyrics_final_generation: 0,
             lyrics_prefetch_session: None,
@@ -3422,10 +3451,11 @@ impl App {
                         if let Some(bpm) = tempo_bpm {
                             self.lyrics_tempo_cache.retain(|(held, _)| held != &uri);
                             self.lyrics_tempo_cache.push((uri.clone(), bpm));
-                            if self.lyrics_tempo_cache.len() > 128 {
-                                let excess = self.lyrics_tempo_cache.len() - 128;
+                            if self.lyrics_tempo_cache.len() > LYRICS_TEMPO_CACHE_CAP {
+                                let excess = self.lyrics_tempo_cache.len() - LYRICS_TEMPO_CACHE_CAP;
                                 self.lyrics_tempo_cache.drain(..excess);
                             }
+                            self.save_lyrics_tempos();
                         }
                         self.lyrics = match result {
                             Ok(Some(found)) => {
@@ -6844,6 +6874,22 @@ impl App {
         if let Ok(text) = serde_json::to_string(&self.lyrics_track_delays) {
             self.files.write(
                 &self.dirs.lyrics_delays_file(),
+                text,
+                fastframe_file::Access::Default,
+            );
+        }
+    }
+
+    /// Persists the measured tempos to their own file, through the file
+    /// writer (never on the UI thread). Demo data never overwrites the
+    /// real file, as with settings.
+    fn save_lyrics_tempos(&mut self) {
+        if self.offline {
+            return;
+        }
+        if let Ok(text) = serde_json::to_string(&self.lyrics_tempo_cache) {
+            self.files.write(
+                &self.dirs.lyrics_tempos_file(),
                 text,
                 fastframe_file::Access::Default,
             );
@@ -19022,6 +19068,64 @@ mod tests {
             "the old text does not linger"
         );
         app.backend.shutdown();
+    }
+
+    /// Measured tempos are read back on startup, oldest first, with a
+    /// broken value dropped and the in-memory cap applied.
+    #[test]
+    fn a_restart_reads_the_measured_tempos() {
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-lyrics-tempos-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let dirs = AppDirs {
+            config: root.join("config"),
+            state: root.join("state"),
+            cache: root.join("cache"),
+        };
+        std::fs::create_dir_all(&dirs.state).unwrap();
+        let path = dirs.lyrics_tempos_file();
+        // A missing file is an empty cache.
+        assert!(read_lyrics_tempos(&path).is_empty());
+        std::fs::write(
+            &path,
+            r#"[["spotify:track:a",128.5],["spotify:track:b",0],["spotify:track:c",90]]"#,
+        )
+        .unwrap();
+        let mut app = App::new(
+            &Waker::default(),
+            dirs.clone(),
+            Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        assert_eq!(
+            app.lyrics_tempo_cache,
+            vec![
+                ("spotify:track:a".to_string(), 128.5),
+                ("spotify:track:c".to_string(), 90.0),
+            ]
+        );
+        app.backend.shutdown();
+        // The file reader dedupes (newest wins) and keeps the newest 128.
+        let mut many: Vec<(String, f64)> = (0..200)
+            .map(|i| (format!("spotify:track:{i}"), 100.0 + i as f64))
+            .collect();
+        many.push(("spotify:track:10".to_string(), 999.0));
+        std::fs::write(&path, serde_json::to_string(&many).unwrap()).unwrap();
+        let cache = read_lyrics_tempos(&path);
+        assert_eq!(cache.len(), LYRICS_TEMPO_CACHE_CAP);
+        assert_eq!(
+            cache.last().map(|(uri, _)| uri.as_str()),
+            Some("spotify:track:10")
+        );
+        assert!(!cache.iter().any(|(uri, _)| uri == "spotify:track:0"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The late-adoption matrix over the live screen: adopt into an

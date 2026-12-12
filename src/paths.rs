@@ -167,6 +167,12 @@ impl AppDirs {
         self.state.join("lyrics-delays.json")
     }
 
+    /// Measured track tempos as `[[uri, bpm], ...]`, oldest first, so a
+    /// restart keeps the animation tempo the player measured.
+    pub fn lyrics_tempos_file(&self) -> PathBuf {
+        self.state.join("lyrics-tempos.json")
+    }
+
     pub fn shared_web_token_file(&self) -> PathBuf {
         self.state.join("shared_web_api_token.json")
     }
