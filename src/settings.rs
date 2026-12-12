@@ -215,24 +215,24 @@ pub fn clamp_lyrics_detect_threshold(value: u32) -> u32 {
 pub const LYRICS_TEMPO_VALUE_MAX: f32 = 0.4;
 pub const LYRICS_TEMPO_VALUE_DEFAULT: f32 = 0.25;
 
-/// The lyric word-spacing multiplier's range (step 0.1 in the control);
-/// 1.0 is the font's natural space advance.
-pub const LYRICS_WORD_SPACING_MIN: f32 = 0.3;
-pub const LYRICS_WORD_SPACING_MAX: f32 = 3.0;
-pub const LYRICS_WORD_SPACING_DEFAULT: f32 = 1.0;
+/// The lyric character-spacing multiplier's range (step 0.1 in the
+/// control); 1.0 is the font's natural glyph advances.
+pub const LYRICS_CHAR_SPACING_MIN: f32 = 0.3;
+pub const LYRICS_CHAR_SPACING_MAX: f32 = 3.0;
+pub const LYRICS_CHAR_SPACING_DEFAULT: f32 = 1.0;
 
-/// Keeps a lyric word-spacing multiplier inside its range; a broken
+/// Keeps a lyric character-spacing multiplier inside its range; a broken
 /// value reads as the natural default.
-pub fn clamp_lyrics_word_spacing(multiplier: f32) -> f32 {
+pub fn clamp_lyrics_char_spacing(multiplier: f32) -> f32 {
     if multiplier.is_finite() {
-        multiplier.clamp(LYRICS_WORD_SPACING_MIN, LYRICS_WORD_SPACING_MAX)
+        multiplier.clamp(LYRICS_CHAR_SPACING_MIN, LYRICS_CHAR_SPACING_MAX)
     } else {
-        LYRICS_WORD_SPACING_DEFAULT
+        LYRICS_CHAR_SPACING_DEFAULT
     }
 }
 
-fn is_default_lyrics_word_spacing(value: &f32) -> bool {
-    *value == LYRICS_WORD_SPACING_DEFAULT
+fn is_default_lyrics_char_spacing(value: &f32) -> bool {
+    *value == LYRICS_CHAR_SPACING_DEFAULT
 }
 
 /// Keeps a tempo-override pin inside its range; a broken value reads as
@@ -688,13 +688,14 @@ pub struct Settings {
     /// The pinned tempo period in seconds.
     #[serde(default = "default_lyrics_tempo_value")]
     pub lyrics_tempo_value: f32,
-    /// Lyric word-spacing multiplier (1.0 = the font's natural space
-    /// advance between words on every lyric line).
+    /// Lyric character-spacing multiplier (1.0 = the font's natural
+    /// glyph advances on every lyric line).
     #[serde(
-        default = "default_lyrics_word_spacing",
-        skip_serializing_if = "is_default_lyrics_word_spacing"
+        default = "default_lyrics_char_spacing",
+        alias = "lyrics_word_spacing",
+        skip_serializing_if = "is_default_lyrics_char_spacing"
     )]
-    pub lyrics_word_spacing: f32,
+    pub lyrics_char_spacing: f32,
     /// Show the debug (bug) button in the lyrics config cluster.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lyrics_debug_button: bool,
@@ -975,7 +976,7 @@ impl Default for Settings {
             lyrics_hans_threshold: 40,
             lyrics_tempo_override: false,
             lyrics_tempo_value: LYRICS_TEMPO_VALUE_DEFAULT,
-            lyrics_word_spacing: LYRICS_WORD_SPACING_DEFAULT,
+            lyrics_char_spacing: LYRICS_CHAR_SPACING_DEFAULT,
             lyrics_debug_button: false,
             lyrics_overlay_no_remove: false,
             lyrics_server_enabled: true,
@@ -1127,8 +1128,8 @@ fn default_lyrics_tempo_value() -> f32 {
     LYRICS_TEMPO_VALUE_DEFAULT
 }
 
-fn default_lyrics_word_spacing() -> f32 {
-    LYRICS_WORD_SPACING_DEFAULT
+fn default_lyrics_char_spacing() -> f32 {
+    LYRICS_CHAR_SPACING_DEFAULT
 }
 
 /// The server base URL to actually call: trimmed, no trailing slash, and
@@ -1571,10 +1572,10 @@ impl ManualProxy {
 mod tests {
     use super::{
         HomeSection, LYRICS_TEXT_SCALE_MAX, LYRICS_TEXT_SCALE_MIN, QUEUE_ROW_SCALE_MAX,
-        QUEUE_ROW_SCALE_MIN, Settings, clamp_lyrics_anchor, clamp_lyrics_delay_ms,
-        clamp_lyrics_detect_threshold, clamp_lyrics_font_size, clamp_lyrics_line_spacing,
-        clamp_lyrics_lines, clamp_lyrics_nextup_time, clamp_lyrics_tempo_value,
-        clamp_lyrics_text_scale, clamp_lyrics_word_spacing, clamp_queue_scale,
+        QUEUE_ROW_SCALE_MIN, Settings, clamp_lyrics_anchor, clamp_lyrics_char_spacing,
+        clamp_lyrics_delay_ms, clamp_lyrics_detect_threshold, clamp_lyrics_font_size,
+        clamp_lyrics_line_spacing, clamp_lyrics_lines, clamp_lyrics_nextup_time,
+        clamp_lyrics_tempo_value, clamp_lyrics_text_scale, clamp_queue_scale,
         lyrics_anchor_fraction, lyrics_server_base_url,
     };
 
@@ -2015,7 +2016,7 @@ mod tests {
         assert_eq!(old.lyrics_hans_threshold, 40);
         assert!(!old.lyrics_tempo_override);
         assert_eq!(old.lyrics_tempo_value, super::LYRICS_TEMPO_VALUE_DEFAULT);
-        assert_eq!(old.lyrics_word_spacing, super::LYRICS_WORD_SPACING_DEFAULT);
+        assert_eq!(old.lyrics_char_spacing, super::LYRICS_CHAR_SPACING_DEFAULT);
         assert!(old.lyrics_server_enabled, "the server is on by default");
         assert_eq!(old.lyrics_server_url, super::DEFAULT_LYRICS_SERVER_URL);
 
@@ -2039,12 +2040,12 @@ mod tests {
             clamp_lyrics_tempo_value(f32::NAN),
             super::LYRICS_TEMPO_VALUE_DEFAULT
         );
-        assert_eq!(clamp_lyrics_word_spacing(9.0), 3.0);
-        assert_eq!(clamp_lyrics_word_spacing(0.0), 0.3);
-        assert_eq!(clamp_lyrics_word_spacing(1.0), 1.0);
+        assert_eq!(clamp_lyrics_char_spacing(9.0), 3.0);
+        assert_eq!(clamp_lyrics_char_spacing(0.0), 0.3);
+        assert_eq!(clamp_lyrics_char_spacing(1.0), 1.0);
         assert_eq!(
-            clamp_lyrics_word_spacing(f32::NAN),
-            super::LYRICS_WORD_SPACING_DEFAULT
+            clamp_lyrics_char_spacing(f32::NAN),
+            super::LYRICS_CHAR_SPACING_DEFAULT
         );
 
         let mut settings = Settings::default();

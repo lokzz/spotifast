@@ -15224,9 +15224,9 @@ impl App {
                     crate::settings::clamp_lyrics_tempo_value(seconds);
                 self.mark_settings_dirty();
             }
-            Action::SetLyricsWordSpacing(multiplier) => {
-                self.settings.lyrics_word_spacing =
-                    crate::settings::clamp_lyrics_word_spacing(multiplier);
+            Action::SetLyricsCharSpacing(multiplier) => {
+                self.settings.lyrics_char_spacing =
+                    crate::settings::clamp_lyrics_char_spacing(multiplier);
                 self.mark_settings_dirty();
             }
             Action::SetLyricsServerEnabled(on) => {

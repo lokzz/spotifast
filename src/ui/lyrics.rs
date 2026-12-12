@@ -3327,15 +3327,43 @@ struct WordRows {
 }
 
 /// The scaled space advance between words: the font's own space width
-/// times the (clamped) word-spacing multiplier. At 1.0 this is exactly
-/// the natural advance the single-galley layout produced.
-fn word_space_advance(space_width: f32, multiplier: f32) -> f32 {
-    space_width * crate::settings::clamp_lyrics_word_spacing(multiplier)
+/// times the (clamped) character-spacing multiplier — the space glyph
+/// scales with every other glyph. At 1.0 this is exactly the natural
+/// advance the single-galley layout produced.
+fn char_space_advance(space_width: f32, multiplier: f32) -> f32 {
+    space_width * crate::settings::clamp_lyrics_char_spacing(multiplier)
+}
+
+/// Scales every glyph's advance (its position and advance width) by
+/// the character-spacing multiplier, leaving glyph ink sizes alone:
+/// tracking without resizing the letters. At 1.0 the galley is
+/// returned untouched, so the default rendering is byte-identical to
+/// the natural layout.
+fn char_spaced(
+    galley: std::sync::Arc<egui::Galley>,
+    multiplier: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let multiplier = crate::settings::clamp_lyrics_char_spacing(multiplier);
+    if multiplier == 1.0 {
+        return galley;
+    }
+    let mut galley = (*galley).clone();
+    for placed in &mut galley.rows {
+        let row = std::sync::Arc::make_mut(&mut placed.row);
+        for glyph in &mut row.glyphs {
+            glyph.pos.x *= multiplier;
+            glyph.advance_width *= multiplier;
+        }
+        row.size.x *= multiplier;
+    }
+    galley.rect.min.x *= multiplier;
+    galley.rect.max.x *= multiplier;
+    std::sync::Arc::new(galley)
 }
 
 /// Lays out `text` word by word at `font` (unscaled size), wrapping at
 /// `wrap` (unscaled), then scales every galley by `scale`. Inter-word
-/// space advances scale by the word-spacing multiplier. Right-to-left
+/// glyph advances scale by the character-spacing multiplier. Right-to-left
 /// text keeps the whole-line layout (per-word shaping would break
 /// joining), returned as a single-entry row.
 fn layout_word_rows(
@@ -3345,11 +3373,14 @@ fn layout_word_rows(
     color: Color32,
     wrap: f32,
     scale: f32,
-    word_spacing: f32,
+    char_spacing: f32,
 ) -> WordRows {
     if crate::bidi::is_rtl(text) {
         let galley = scaled(
-            crate::bidi::layout(painter, text, font, color, wrap, usize::MAX, None),
+            char_spaced(
+                crate::bidi::layout(painter, text, font, color, wrap, usize::MAX, None),
+                char_spacing,
+            ),
             scale,
         );
         let width = galley.size().x;
@@ -3364,13 +3395,16 @@ fn layout_word_rows(
         .layout_no_wrap(" ".to_string(), font.clone(), color)
         .size()
         .x;
-    let advance = word_space_advance(space_unscaled * scale, word_spacing);
+    let advance = char_space_advance(space_unscaled * scale, char_spacing);
     let wrap_scaled = wrap.max(1.0) * scale;
     // First pass: scaled word widths and row breaks.
     let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32)> = Vec::new();
     for token in text.split_whitespace() {
         let galley = scaled(
-            crate::bidi::layout_line(painter, token.to_string(), font.clone(), color),
+            char_spaced(
+                crate::bidi::layout_line(painter, token.to_string(), font.clone(), color),
+                char_spacing,
+            ),
             scale,
         );
         laid.push((galley.clone(), galley.size().x));
@@ -3481,7 +3515,7 @@ fn layout_text_row(
     main_color: Color32,
     stacked_color: Color32,
     below_color: Color32,
-    word_spacing: f32,
+    char_spacing: f32,
 ) -> RowVisual {
     // Fixed layout: drawn at the quiet size, wrapped at the full width,
     // scaled only at paint. Growing can then never rewrap the line.
@@ -3490,7 +3524,7 @@ fn layout_text_row(
     let font = theme::bold(font_size * drawn);
     let mut visual = RowVisual::empty();
     // Main text, with ruby readings measured segment by segment.
-    // Plain text lays out word by word so the word-spacing multiplier
+    // Plain text lays out word by word so character spacing can scale
     // scales only the space advances; ruby keeps its single galley
     // with a matching per-glyph letter-spacing delta (its offsets are
     // measured to match).
@@ -3502,7 +3536,7 @@ fn layout_text_row(
             main_color,
             wrap,
             scale,
-            word_spacing,
+            char_spacing,
         );
         visual.main_width = rows.row_widths.iter().copied().fold(0.0f32, f32::max);
         visual.main_height = rows.height;
@@ -3522,23 +3556,10 @@ fn layout_text_row(
                 usize::MAX,
                 None,
             );
-            // Word spacing on the single ruby galley rides the
-            // per-glyph letter-spacing delta; segment widths below
-            // charge the same delta per glyph so readings stay put.
-            let space_unscaled = painter
-                .layout_no_wrap(" ".to_string(), font.clone(), main_color)
-                .size()
-                .x;
-            let delta = word_space_advance(space_unscaled, word_spacing) - space_unscaled;
-            let galley = if delta != 0.0 && !crate::bidi::is_rtl(&joined) {
-                let mut job = (*galley.job).clone();
-                for section in &mut job.sections {
-                    section.format.extra_letter_spacing = delta;
-                }
-                painter.layout_job(job)
-            } else {
-                galley
-            };
+            // Character spacing on the single ruby galley scales every
+            // glyph advance; segment widths below charge the same
+            // multiplier so readings stay put.
+            let galley = char_spaced(galley, char_spacing);
             let reading_font = theme::regular(font_size * 0.45 * drawn);
             let mut ruby = Vec::new();
             let mut x = 0.0;
@@ -3546,12 +3567,9 @@ fn layout_text_row(
             for segment in segments {
                 let seg_galley =
                     painter.layout_no_wrap(segment.text.clone(), font.clone(), main_color);
-                let glyph_count = seg_galley
-                    .rows
-                    .first()
-                    .map(|row| row.row.glyphs.len())
-                    .unwrap_or(0) as f32;
-                let seg_width = (seg_galley.size().x + delta * glyph_count) * scale;
+                let seg_width = seg_galley.size().x
+                    * crate::settings::clamp_lyrics_char_spacing(char_spacing)
+                    * scale;
                 if let Some(reading) = &segment.reading {
                     let reading_galley = scaled(
                         painter.layout_no_wrap(reading.clone(), reading_font.clone(), main_color),
@@ -3582,7 +3600,7 @@ fn layout_text_row(
             stacked_color,
             wrap,
             scale,
-            word_spacing,
+            char_spacing,
         );
         height += 2.0 + rows.height;
         visual.stacked = Some(rows);
@@ -3595,7 +3613,7 @@ fn layout_text_row(
             below_color,
             wrap,
             scale,
-            word_spacing,
+            char_spacing,
         );
         height += 2.0 + rows.height;
         visual.below = Some(rows);
@@ -3614,7 +3632,7 @@ fn layout_karaoke_row(
     font_size: f32,
     grown: f32,
     below_color: Color32,
-    word_spacing: f32,
+    char_spacing: f32,
 ) -> RowVisual {
     // Fixed layout as in layout_text_row: words laid out at the quiet
     // size and wrapped at the full width (compared in scaled coords),
@@ -3632,7 +3650,7 @@ fn layout_karaoke_row(
         .layout_no_wrap(" ".to_string(), font.clone(), Color32::WHITE)
         .size()
         .x;
-    let advance = word_space_advance(space_unscaled * scale, word_spacing);
+    let advance = char_space_advance(space_unscaled * scale, char_spacing);
     let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32)> = Vec::new();
     for word in &line.words {
         let text = word.text.trim_end_matches(' ');
@@ -3640,7 +3658,10 @@ fn layout_karaoke_row(
             continue;
         }
         let galley = scaled(
-            crate::bidi::layout_line(painter, text.to_string(), font.clone(), Color32::WHITE),
+            char_spaced(
+                crate::bidi::layout_line(painter, text.to_string(), font.clone(), Color32::WHITE),
+                char_spacing,
+            ),
             scale,
         );
         laid.push((galley.clone(), galley.size().x));
@@ -3695,7 +3716,7 @@ fn layout_karaoke_row(
             below_color,
             width,
             scale,
-            word_spacing,
+            char_spacing,
         );
         height += 2.0 + rows.height;
         visual.below = Some(rows);
@@ -4107,7 +4128,7 @@ fn centred_stack(
         ui.spacing().item_spacing.y,
         app.settings.lyrics_line_spacing,
     );
-    let word_spacing = crate::settings::clamp_lyrics_word_spacing(app.settings.lyrics_word_spacing);
+    let char_spacing = crate::settings::clamp_lyrics_char_spacing(app.settings.lyrics_char_spacing);
     // First pass: heights (padding rows take one nominal line; hidden
     // pauses take none; real rows account their sub-lines).
     struct Prepared {
@@ -4140,7 +4161,7 @@ fn centred_stack(
                         colours.quiet,
                         colours.quiet,
                         colours.quiet,
-                        word_spacing,
+                        char_spacing,
                     )
                     .content_height
                 }
@@ -4153,7 +4174,7 @@ fn centred_stack(
                         font_size,
                         1.0,
                         colours.quiet,
-                        word_spacing,
+                        char_spacing,
                     )
                     .content_height
                 }
@@ -4206,7 +4227,7 @@ fn centred_stack(
                 main_color,
                 main_color.gamma_multiply(0.85),
                 main_color_resolved(main_color, colours),
-                word_spacing,
+                char_spacing,
             ),
             TimedRow::Kara(line, below) => layout_karaoke_row(
                 &painter,
@@ -4216,7 +4237,7 @@ fn centred_stack(
                 font_size,
                 grown,
                 colours.quiet.gamma_multiply(0.5),
-                word_spacing,
+                char_spacing,
             ),
         };
         let content_height = if row.pause() {
@@ -4528,7 +4549,7 @@ fn scrolling_list(
     playing: bool,
 ) {
     let _ = palette;
-    let word_spacing = crate::settings::clamp_lyrics_word_spacing(app.settings.lyrics_word_spacing);
+    let char_spacing = crate::settings::clamp_lyrics_char_spacing(app.settings.lyrics_char_spacing);
     let spacing_delta = line_spacing_delta(app.settings.lyrics_line_spacing);
     let animation = crate::motion::scroll(ui.ctx(), 0.45);
     let was_unpositioned = app.lyrics_line_shown.is_none();
@@ -4571,7 +4592,7 @@ fn scrolling_list(
                         main_color,
                         main_color.gamma_multiply(0.85),
                         main_color_resolved(main_color, colours),
-                        word_spacing,
+                        char_spacing,
                     ),
                     TimedRow::Kara(line, below) => layout_karaoke_row(
                         &painter,
@@ -4581,7 +4602,7 @@ fn scrolling_list(
                         font_size,
                         1.0,
                         colours.quiet.gamma_multiply(0.5),
-                        word_spacing,
+                        char_spacing,
                     ),
                 };
                 let slot_height = (if row.pause() {
@@ -4616,7 +4637,7 @@ fn scrolling_list(
                                 effective,
                                 effective.gamma_multiply(0.85),
                                 main_color_resolved(effective, colours),
-                                word_spacing,
+                                char_spacing,
                             ),
                             TimedRow::Kara(_, _) => visual,
                         }
@@ -4728,7 +4749,7 @@ fn unsynced_rows(
                     palette.text,
                     palette.text.gamma_multiply(0.85),
                     palette.text.gamma_multiply(0.5),
-                    crate::settings::clamp_lyrics_word_spacing(app.settings.lyrics_word_spacing),
+                    crate::settings::clamp_lyrics_char_spacing(app.settings.lyrics_char_spacing),
                 );
                 let gap = font_size * 0.35;
                 let slot_height = line_slot_height(visual.content_height, font_size)
@@ -5514,16 +5535,16 @@ mod tests {
         }
     }
 
-    /// The word-spacing multiplier scales only the space advance:
-    /// 0.3/1.0/3.0 give 0.3x/1x/3x the natural advance, the clamp
-    /// bounds it, and a laid-out line's width grows with it while its
-    /// words keep their natural widths.
+    /// The character-spacing multiplier scales every glyph advance:
+    /// 0.3/1.0/3.0 give 0.3x/1x/3x the natural advance (space included,
+    /// glyph ink unchanged), the clamp bounds it, and a laid-out
+    /// line's width scales by the same factor.
     #[test]
-    fn word_spacing_scales_only_the_space_advance() {
-        assert_eq!(super::word_space_advance(10.0, 0.3), 3.0);
-        assert_eq!(super::word_space_advance(10.0, 1.0), 10.0);
-        assert_eq!(super::word_space_advance(10.0, 3.0), 30.0);
-        assert_eq!(super::word_space_advance(10.0, 99.0), 30.0);
+    fn char_spacing_scales_every_glyph_advance() {
+        assert_eq!(super::char_space_advance(10.0, 0.3), 3.0);
+        assert_eq!(super::char_space_advance(10.0, 1.0), 10.0);
+        assert_eq!(super::char_space_advance(10.0, 3.0), 30.0);
+        assert_eq!(super::char_space_advance(10.0, 99.0), 30.0);
         use crate::lyrics_view::{ComposedLine, RichText};
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
@@ -5539,7 +5560,7 @@ mod tests {
                 super::layout_text_row(
                     ui.painter(),
                     &line,
-                    900.0,
+                    3000.0,
                     32.0,
                     1.0,
                     egui::Color32::WHITE,
@@ -5556,22 +5577,17 @@ mod tests {
                 narrow < natural && natural < wide,
                 "widths must grow with spacing: {narrow} {natural} {wide}"
             );
-            // Three inter-word gaps: the 1.0→3.0 delta is two extra
-            // natural advances per gap.
-            let space = ui
-                .painter()
-                .layout_no_wrap(
-                    " ".to_string(),
-                    crate::theme::bold(32.0),
-                    egui::Color32::WHITE,
-                )
-                .size()
-                .x;
+            // Every glyph advance scales, so the whole line width
+            // scales by the multiplier (within rounding).
             assert!(
-                (wide - natural - 3.0 * 2.0 * space).abs() < 2.0,
-                "wide-natural {} vs 6 spaces {}",
-                wide - natural,
-                6.0 * space
+                (wide / natural - 3.0).abs() < 0.02,
+                "3.0 width ratio {} (wide {wide}, natural {natural})",
+                wide / natural
+            );
+            assert!(
+                (narrow / natural - 0.3).abs() < 0.02,
+                "0.3 width ratio {} (narrow {narrow}, natural {natural})",
+                narrow / natural
             );
         })
         .textures_delta

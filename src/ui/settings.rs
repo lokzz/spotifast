@@ -1294,10 +1294,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .to_owned(),
         ),
         RowText::new(
-            gettext(locale, "Lyrics word spacing"),
+            gettext(locale, "Lyrics character spacing"),
             gettext(
                 locale,
-                "Space between words in lyric lines. 1.0 is the font's natural spacing.",
+                "Character spacing in lyric lines. 1.0 is the font's natural spacing.",
             ),
         ),
         RowText::new(
@@ -1660,9 +1660,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        let mut spacing = app.settings.lyrics_word_spacing;
+                        let mut spacing = app.settings.lyrics_char_spacing;
                         if theme::soft_button(ui, &palette, None, "+", false).clicked() {
-                            spacing = crate::settings::clamp_lyrics_word_spacing(spacing + 0.1);
+                            spacing = crate::settings::clamp_lyrics_char_spacing(spacing + 0.1);
                         }
                         theme::text(
                             ui,
@@ -1671,10 +1671,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             palette.text,
                         );
                         if theme::soft_button(ui, &palette, None, "-", false).clicked() {
-                            spacing = crate::settings::clamp_lyrics_word_spacing(spacing - 0.1);
+                            spacing = crate::settings::clamp_lyrics_char_spacing(spacing - 0.1);
                         }
-                        if (spacing - app.settings.lyrics_word_spacing).abs() > 0.001 {
-                            app.actions.push(Action::SetLyricsWordSpacing(spacing));
+                        if (spacing - app.settings.lyrics_char_spacing).abs() > 0.001 {
+                            app.actions.push(Action::SetLyricsCharSpacing(spacing));
                         }
                     });
                 },
