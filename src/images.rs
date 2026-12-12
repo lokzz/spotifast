@@ -1669,9 +1669,23 @@ mod tests {
         let loader = artwork_test_loader(&runtime, dir.clone());
         let ctx = egui::Context::default();
         let first = "https://i.scdn.co/image/first";
-        // Nothing listens here, so the first attempt at this song fails.
-        let second = "http://127.0.0.1:9/second";
+        // A server that hangs up as soon as it accepts: the download fails
+        // immediately. (Port 9 relies on the host refusing the connection,
+        // which some machines silently drop, so the failure could take the
+        // whole test's timeout.)
+        let listener = runtime.block_on(async {
+            tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("a local listener")
+        });
+        let second = format!("http://{}/second", listener.local_addr().unwrap());
+        runtime.spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                drop(socket);
+            }
+        });
         cached_png(&loader, first, [200, 40, 40]);
+        let second = second.as_str();
         let mut backdrop = LyricsBackdrop::default();
         backdrop_frames(
             &runtime,
