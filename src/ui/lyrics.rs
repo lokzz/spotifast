@@ -1052,11 +1052,43 @@ fn panel_stepper_locked(ui: &mut egui::Ui, palette: &theme::Palette, readout: &s
     );
 }
 
+/// Whether a `panel_popup_dropdown` popup was open as of the previous
+/// pass. The fastframe popover's outside-click check only knows its
+/// own overlay registry — an egui ComboBox popup lives in egui's popup
+/// memory, so clicking its options reads as "outside" and used to
+/// close the whole panel menu. Menus hosting a popup dropdown feed
+/// this into `close_on_click_outside` so the popover stays open while
+/// its dropdown popup is up.
+fn dropdown_popup_was_open(ctx: &egui::Context) -> bool {
+    let id = egui::Id::unique("lyrics-dropdown-popup-open");
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|data| data.get_temp::<(u64, bool)>(id))
+        .is_some_and(|(seen_pass, open)| open && seen_pass + 1 >= pass)
+}
+
+/// Records this pass's dropdown-popup open state (accumulated across
+/// calls within the pass, so several dropdowns in one panel share it).
+fn note_dropdown_popup_open(ctx: &egui::Context, open: bool) {
+    let id = egui::Id::unique("lyrics-dropdown-popup-open");
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| {
+        let was = data
+            .get_temp::<(u64, bool)>(id)
+            .is_some_and(|(seen_pass, was_open)| seen_pass == pass && was_open);
+        data.insert_temp(id, (pass, was || open));
+    });
+}
+
 /// A dropdown anywhere (settings modal, panel menus): a button at the
-/// given width opening a normal overlay popup selector. No inline
+/// given width opening a normal overlay popup selector anchored
+/// directly under the button (its top-left at the button's
+/// bottom-left), the popup as wide as the button. No inline
 /// expansion, so opening or choosing never shifts the surrounding
-/// layout; the popup closes on selection or click-outside by itself.
-/// Returns the chosen value.
+/// layout. The popup is a plain `Area`, not an egui `Popup`: egui
+/// allows only one popup per viewport, so a ComboBox popup inside a
+/// fastframe popover menu replaced the menu's own popup registration
+/// and the popover closed itself (`follow_popup_memory`). Returns
+/// the chosen value.
 fn panel_popup_dropdown(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
@@ -1066,25 +1098,96 @@ fn panel_popup_dropdown(
     selected_value: &str,
     width: f32,
 ) -> Option<String> {
-    let mut selected = selected_value.to_string();
+    let state_id = ui.make_persistent_id(("lyrics-popup-dropdown", id.to_string()));
+    let mut open = ui
+        .ctx()
+        .data_mut(|data| data.get_temp::<bool>(state_id))
+        .unwrap_or(false);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
+    response
+        .clone()
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.clicked() {
+        open = !open;
+    }
+    let painter = ui.painter();
+    painter.rect_filled(rect, 4.0, palette.surface);
+    if response.hovered() {
+        painter.rect_filled(rect, 4.0, palette.text.gamma_multiply(0.08));
+    }
+    painter.rect_stroke(
+        rect,
+        4.0,
+        egui::Stroke::new(1.0, palette.outline),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        pos2(rect.left() + 8.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        current_label,
+        theme::regular(13.0),
+        palette.text,
+    );
+    painter.text(
+        pos2(rect.right() - 8.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        if open { "▴" } else { "▾" },
+        theme::regular(13.0),
+        palette.secondary,
+    );
     let mut picked = None;
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(current_label.to_string())
-        .width(width)
-        .show_ui(ui, |ui| {
-            for (label, value) in options {
-                if value.starts_with('\0') {
-                    theme::text(ui, label.as_str(), theme::regular(12.0), palette.dim);
-                    continue;
-                }
-                if ui
-                    .selectable_value(&mut selected, value.clone(), label.as_str())
-                    .changed()
-                {
-                    picked = Some(selected.clone());
-                }
-            }
+    if open {
+        let area = egui::Area::new(state_id.with("popup"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos2(rect.left(), rect.bottom() + 2.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::new()
+                    .fill(palette.panel)
+                    .stroke(egui::Stroke::new(1.0, palette.outline))
+                    .corner_radius(6.0)
+                    .inner_margin(egui::Margin::same(4))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 4],
+                        blur: 12,
+                        spread: 0,
+                        color: palette.shadow,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width((width - 8.0).max(40.0));
+                        for (label, value) in options {
+                            if value.starts_with('\0') {
+                                theme::text(ui, label.as_str(), theme::regular(12.0), palette.dim);
+                                continue;
+                            }
+                            if ui
+                                .selectable_label(selected_value == value.as_str(), label.as_str())
+                                .clicked()
+                            {
+                                picked = Some(value.clone());
+                                open = false;
+                            }
+                        }
+                    });
+            });
+        // Clicking outside the button and popup, or Escape, closes
+        // just the dropdown (the host panel/modal stays).
+        let escaped = ui
+            .ctx()
+            .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let area_rect = area.response.rect;
+        let pressed_outside = ui.ctx().input(|input| {
+            input.events.iter().any(|event| {
+                matches!(event, egui::Event::PointerButton { pos, pressed: true, .. }
+                    if !rect.contains(*pos)
+                        && !area_rect.contains(*pos))
+            })
         });
+        if escaped || pressed_outside {
+            open = false;
+        }
+    }
+    note_dropdown_popup_open(ui.ctx(), open);
+    ui.ctx().data_mut(|data| data.insert_temp(state_id, open));
     picked
 }
 
@@ -1126,7 +1229,7 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let mut find_all = false;
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-providers-menu"))
-        .close_on_click_outside(true)
+        .close_on_click_outside(!dropdown_popup_was_open(ui.ctx()))
         .placement(fastframe_ui::PopoverPlacement::TopEnd)
         .show(&response, |menu| {
             let ui = menu.ui();
@@ -1388,7 +1491,7 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
     let mut new_convert: Option<bool> = None;
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-translation-menu"))
-        .close_on_click_outside(true)
+        .close_on_click_outside(!dropdown_popup_was_open(ui.ctx()))
         .placement(fastframe_ui::PopoverPlacement::TopEnd)
         .show(&response, |menu| {
             let ui = menu.ui();
@@ -2555,7 +2658,9 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     if let Some(height) = measured_now {
         ctx.data_mut(|data| data.insert_temp(measured_id, height));
     }
-    if modal.should_close() {
+    // A dropdown popup dismissal (backdrop click / Esc) closes only
+    // the dropdown, not the modal under it.
+    if modal.should_close() && !dropdown_popup_was_open(&ctx) {
         close = true;
     }
     ctx.data_mut(|data| data.insert_temp(id, open && !close));
@@ -5452,6 +5557,116 @@ mod tests {
         })
         .textures_delta
         .clear();
+    }
+
+    /// Regression: a ComboBox dropdown inside a fastframe popover menu
+    /// must not close the popover. The popover's outside-click check
+    /// only sees its own overlay registry, so the egui popup layer
+    /// read as outside; the menu now stays open while its dropdown
+    /// popup is up (open, pick and afterwards).
+    #[test]
+    fn a_dropdown_inside_a_popover_menu_does_not_close_it() {
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let palette = crate::theme::Palette::dark();
+        let options: Vec<(String, String)> = vec![
+            ("Alpha".to_string(), "a".to_string()),
+            ("Beta".to_string(), "b".to_string()),
+        ];
+        let picked: RefCell<Option<String>> = RefCell::new(None);
+        let mut pass = 0u64;
+        let mut frame = |events: Vec<egui::Event>| {
+            pass += 1;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    time: Some(pass as f64 * 0.1),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let trigger = ui.button("Open menu");
+                    let got = fastframe_ui::Menu::new()
+                        .id(egui::Id::unique("test-popover-menu"))
+                        .close_on_click_outside(!super::dropdown_popup_was_open(ui.ctx()))
+                        .placement(fastframe_ui::PopoverPlacement::TopEnd)
+                        .show(&trigger, |menu| {
+                            let menu_ui = menu.ui();
+                            menu_ui.set_width(240.0);
+                            super::panel_popup_dropdown(
+                                menu_ui,
+                                &palette,
+                                "test-popover-dropdown",
+                                "Current",
+                                &options,
+                                "a",
+                                150.0,
+                            )
+                        });
+                    *picked.borrow_mut() = got.flatten();
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        fn text_centre(output: &egui::FullOutput, wanted: &str) -> Option<egui::Pos2> {
+            fn find(shape: &egui::epaint::Shape, wanted: &str) -> Option<egui::Pos2> {
+                match shape {
+                    egui::Shape::Text(text) if text.galley.job.text.contains(wanted) => {
+                        Some(text.galley.rect.translate(text.pos.to_vec2()).center())
+                    }
+                    egui::Shape::Vec(inner) => inner.iter().find_map(|shape| find(shape, wanted)),
+                    _ => None,
+                }
+            }
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| find(&clipped.shape, wanted))
+        }
+        let click = |pos: egui::Pos2| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        // Open the popover menu.
+        let layout = frame(vec![]);
+        let trigger = text_centre(&layout, "Open menu").expect("menu trigger painted");
+        let _ = frame(click(trigger));
+        let opened = frame(vec![]);
+        let button = text_centre(&opened, "Current").expect("popover open with dropdown button");
+        // Open the dropdown popup: the popover must stay open.
+        let _ = frame(click(button));
+        let popup = frame(vec![]);
+        assert!(
+            text_centre(&popup, "Current").is_some(),
+            "popover closed when its dropdown opened"
+        );
+        let beta = text_centre(&popup, "Beta").expect("dropdown option painted");
+        // Pick the option: selection applies and the popover stays open.
+        let _ = frame(click(beta));
+        assert_eq!(picked.borrow().as_deref(), Some("b"));
+        let after = frame(vec![]);
+        assert!(
+            text_centre(&after, "Current").is_some(),
+            "popover closed after picking a dropdown option"
+        );
     }
 
     /// A line growing into the sung line keeps its layout at every growth
