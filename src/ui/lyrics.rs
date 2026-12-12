@@ -4863,8 +4863,11 @@ fn overlay_blocks_at(
         return;
     }
     let painter = ui.painter().clone();
+    // The reference overlay's text metrics (OverlayManager.js wrapper):
+    // monospace 14px at line-height 1.5 (21px), independent of the
+    // lyric font size/settings (app zoom still applies through egui).
     let font = egui::FontId::monospace(14.0);
-    let line_height = 18.0;
+    let line_height = 21.0;
     let mut y = viewport.top() + 12.0;
     let x = viewport.left() + 20.0;
     for block in &app.lyrics_overlay.blocks {
@@ -4914,7 +4917,7 @@ fn overlay_blocks_at(
                     egui::Align2::LEFT_TOP,
                     format!("> Query: {} | {}", block.title, block.artist),
                     font.clone(),
-                    header_col.gamma_multiply(0.85 * (1.0 - progress)),
+                    header_col.gamma_multiply(1.0 - progress),
                 );
                 block_height += (line_height + 2.0) * (1.0 - progress);
             }
@@ -4939,10 +4942,31 @@ fn overlay_blocks_at(
             let row_y = y + block_height - removal * line_height;
             let alpha = spawn * (1.0 - removal);
             let (prefix, slots) = overlay_row_parts(row, now_ms, app.locale);
+            // Row name shades are the reference's fixed greys on dark
+            // (found #ccc, miss #888, searching #aaa); light palettes
+            // keep the theme tones.
             let color = match row.status {
-                crate::lyrics_view::OverlayRowStatus::Found => palette.text,
-                crate::lyrics_view::OverlayRowStatus::Miss => palette.secondary,
-                crate::lyrics_view::OverlayRowStatus::Searching => palette.secondary,
+                crate::lyrics_view::OverlayRowStatus::Found => {
+                    if palette.dark {
+                        Color32::from_rgb(0xcc, 0xcc, 0xcc)
+                    } else {
+                        palette.text
+                    }
+                }
+                crate::lyrics_view::OverlayRowStatus::Miss => {
+                    if palette.dark {
+                        Color32::from_rgb(0x88, 0x88, 0x88)
+                    } else {
+                        palette.secondary
+                    }
+                }
+                crate::lyrics_view::OverlayRowStatus::Searching => {
+                    if palette.dark {
+                        Color32::from_rgb(0xaa, 0xaa, 0xaa)
+                    } else {
+                        palette.secondary
+                    }
+                }
             };
             let faded = color.gamma_multiply(alpha);
             // The status mark is drawn as vector strokes in a fixed 12px
@@ -4972,11 +4996,18 @@ fn overlay_blocks_at(
                         LyricsMode::Synced => "S",
                         LyricsMode::Unsynced => "U",
                     };
-                    let piece = if slot_index == 0 {
-                        letter.to_string()
-                    } else {
-                        format!(" {letter}")
-                    };
+                    if slot_index > 0 {
+                        // The reference joins slot letters with ", "
+                        // in the row colour; letters carry slot colours.
+                        let comma = painter.text(
+                            pos2(cursor_x, row_y),
+                            egui::Align2::LEFT_TOP,
+                            ", ",
+                            font.clone(),
+                            faded,
+                        );
+                        cursor_x = comma.right();
+                    }
                     let slot_color = if yellow.contains(mode) {
                         Color32::from_rgb(0xff, 0xcc, 0x00)
                     } else {
@@ -4985,7 +5016,7 @@ fn overlay_blocks_at(
                     let drawn = painter.text(
                         pos2(cursor_x, row_y),
                         egui::Align2::LEFT_TOP,
-                        &piece,
+                        letter,
                         font.clone(),
                         slot_color.gamma_multiply(alpha),
                     );
@@ -5012,7 +5043,7 @@ fn overlay_blocks_at(
                         pos2(rect.left() + name_w, rect.bottom()),
                     ),
                     0.0,
-                    Color32::from_rgba_unmultiplied(hc.r(), hc.g(), hc.b(), (102.0 * alpha) as u8),
+                    Color32::from_rgba_unmultiplied(hc.r(), hc.g(), hc.b(), (178.0 * alpha) as u8),
                 );
             }
             block_height += shown_height;
@@ -5027,7 +5058,7 @@ fn overlay_blocks_at(
             if progress < 1.0 {
                 let footer = if block.cancelled {
                     format!(
-                        "{} [{}/{}]",
+                        "> {} [{}/{}]",
                         gettext(app.locale, "Cancelled!"),
                         block.found_count,
                         block.rows.len()
@@ -5067,7 +5098,11 @@ fn overlay_blocks_at(
 
 fn header_color(block: &crate::lyrics_view::OverlayBlock, palette: &theme::Palette) -> Color32 {
     if block.cancelled {
+        // The reference's crimson for cancelled blocks (#e55).
         Color32::from_rgb(0xee, 0x55, 0x55)
+    } else if palette.dark {
+        // DONE_COLOR in the reference.
+        Color32::from_rgb(0xdd, 0xdd, 0xdd)
     } else {
         palette.text
     }
@@ -5113,7 +5148,7 @@ fn overlay_header_galley(
     let history = &block.reason_history;
     for (index, reason) in history.iter().enumerate() {
         if index > 0 {
-            append(" -> ", false);
+            append(" ", false);
         }
         append(reason, index + 1 < history.len());
     }
@@ -5193,22 +5228,31 @@ fn overlay_row_parts(
     match row.status {
         OverlayRowStatus::Found => {
             if !row.slots.is_empty() {
-                text.push_str(" [");
+                text.push_str(" / [");
                 return (text, row.slots.clone());
             }
         }
         OverlayRowStatus::Searching => {
-            let stage = if row.stage_name.is_empty() {
-                gettext(locale, "Searching").into_owned()
+            // The reference shows only its two verbs here (grab maps to
+            // "Grabbing", everything else "Searching"), with the stage
+            // counter before the verb when there is more than one stage.
+            let verb = if row.stage_name == "grab" {
+                gettext(locale, "Grabbing").into_owned()
             } else {
-                row.stage_name.clone()
+                gettext(locale, "Searching").into_owned()
             };
             let dots = ".".repeat(((now_ms / 500) % 3 + 1) as usize);
-            text.push_str(&format!(" {stage}{dots}"));
             if row.stage_total > 1 {
-                text.push_str(&format!(" [{}/{}]", row.stage_n, row.stage_total));
+                text.push_str(&format!(
+                    " / [{}/{}] {verb}{dots}",
+                    row.stage_n, row.stage_total
+                ));
+            } else {
+                text.push_str(&format!(" / {verb}{dots}"));
             }
         }
+        // Misses show no reason on the row in the reference either;
+        // reasons live in the header line only.
         OverlayRowStatus::Miss => {}
     }
     (text, Vec::new())
@@ -5436,6 +5480,13 @@ mod tests {
             },
             0,
         );
+        app.lyrics_overlay.apply(
+            &LyricsSweepEvent::Try {
+                session: 7,
+                id: "slow".to_string(),
+            },
+            0,
+        );
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let viewport = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 600.0));
@@ -5494,6 +5545,62 @@ mod tests {
                 !texts.iter().any(|text| text.contains(glyph)),
                 "glyph mark {glyph:?} painted as text: {texts:?}"
             );
+        }
+        // Element-by-element text audit against the reference: every
+        // overlay text section is monospace 14, header in #ddd, found
+        // row in #ccc with the " / [" slot suffix, miss in #888 with
+        // no reason on the row, searching in #aaa with the verb suffix.
+        let mut sections: Vec<(String, egui::Color32, f32, egui::FontFamily)> = Vec::new();
+        fn collect_sections(
+            shape: &egui::epaint::Shape,
+            sections: &mut Vec<(String, egui::Color32, f32, egui::FontFamily)>,
+        ) {
+            match shape {
+                egui::Shape::Text(text) => {
+                    for section in &text.galley.job.sections {
+                        let slice = &text.galley.job.text
+                            [section.byte_range.start.0..section.byte_range.end.0];
+                        sections.push((
+                            slice.to_string(),
+                            section.format.color,
+                            section.format.font_id.size,
+                            section.format.font_id.family.clone(),
+                        ));
+                    }
+                }
+                egui::Shape::Vec(inner) => {
+                    for shape in inner {
+                        collect_sections(shape, sections);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for clipped in &output.shapes {
+            collect_sections(&clipped.shape, &mut sections);
+        }
+        let section = |contains: &str, color: egui::Color32| {
+            sections
+                .iter()
+                .find(|(text, c, _, _)| *c == color && text.contains(contains))
+                .unwrap_or_else(|| panic!("no section {contains:?} in {color:?}: {sections:?}"))
+        };
+        let found = section("lrclib", egui::Color32::from_rgb(0xcc, 0xcc, 0xcc));
+        assert!(found.0.contains(" / ["), "found suffix: {:?}", found.0);
+        section("netease", egui::Color32::from_rgb(0x88, 0x88, 0x88));
+        let searching = section("slow", egui::Color32::from_rgb(0xaa, 0xaa, 0xaa));
+        assert!(
+            searching.0.contains("Searching.."),
+            "searching suffix: {:?}",
+            searching.0
+        );
+        section(
+            "Fetching providers",
+            egui::Color32::from_rgb(0xdd, 0xdd, 0xdd),
+        );
+        for (_, _, size, family) in &sections {
+            assert_eq!(*size, 14.0, "overlay text size drifted from 14px");
+            assert_eq!(*family, egui::FontFamily::Monospace);
         }
     }
 
