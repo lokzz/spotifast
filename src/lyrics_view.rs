@@ -1292,6 +1292,9 @@ fn tick_block(block: &mut OverlayBlock, now_ms: u64, frozen: bool) -> bool {
             false
         }
         OverlayPhase::CachedWait => {
+            if frozen {
+                return false;
+            }
             if now_ms >= block.phase_at_ms + 3000 {
                 let has_reds = block
                     .rows
@@ -1306,6 +1309,9 @@ fn tick_block(block: &mut OverlayBlock, now_ms: u64, frozen: bool) -> bool {
             false
         }
         OverlayPhase::CachedDespawn => {
+            if frozen {
+                return false;
+            }
             let drained = block.tick_removals(now_ms) && now_ms >= block.next_remove_at_ms;
             if drained {
                 block.phase = OverlayPhase::CachedHeaderHold;
@@ -1314,6 +1320,9 @@ fn tick_block(block: &mut OverlayBlock, now_ms: u64, frozen: bool) -> bool {
             false
         }
         OverlayPhase::CachedHeaderHold => {
+            if frozen {
+                return false;
+            }
             if now_ms >= block.phase_at_ms + 750 {
                 block.phase = OverlayPhase::Gone;
                 block.gone_at_ms = Some(now_ms);
@@ -1417,6 +1426,9 @@ fn tick_block(block: &mut OverlayBlock, now_ms: u64, frozen: bool) -> bool {
             false
         }
         OverlayPhase::Gone => {
+            if frozen {
+                return false;
+            }
             let Some(gone_at) = block.gone_at_ms else {
                 return true;
             };
@@ -1985,6 +1997,43 @@ mod tests {
         // The block drops one deletion curve after the header left.
         manager.tick(6951);
         assert!(manager.blocks.is_empty());
+    }
+
+    /// The debug freeze holds a cache-hit block too: its wait, despawn,
+    /// header hold and gone phases never advance while frozen.
+    #[test]
+    fn a_frozen_cache_block_never_removes_itself() {
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(7, OverlaySessionKind::CacheHit, 1), 1000);
+        manager.apply(
+            &LyricsSweepEvent::StoredRow {
+                session: 7,
+                id: "a".to_string(),
+                slots: vec![LyricsMode::Synced],
+            },
+            1001,
+        );
+        manager.tick(1600);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedWait);
+        manager.no_remove = true;
+        manager.tick(5000);
+        assert_eq!(
+            manager.blocks[0].phase,
+            OverlayPhase::CachedWait,
+            "a frozen cache block entered despawn"
+        );
+        manager.tick(30_000);
+        assert_eq!(manager.blocks.len(), 1, "a frozen cache block was removed");
+        manager.no_remove = false;
+        manager.tick(30_100);
+        assert_ne!(manager.blocks[0].phase, OverlayPhase::CachedWait);
+        for step in 0..80 {
+            if manager.blocks.is_empty() {
+                break;
+            }
+            manager.tick(30_200 + step * 250);
+        }
+        assert!(manager.blocks.is_empty(), "the unfrozen block never left");
     }
 
     #[test]
