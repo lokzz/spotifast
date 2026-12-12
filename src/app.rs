@@ -8970,24 +8970,6 @@ impl App {
         self.toast(gettext(self.locale, "Queue cleared"));
     }
 
-    /// Current and upcoming track URIs, deduplicated in playback order.
-    pub fn queue_playlist_uris(&self) -> Vec<String> {
-        let mut seen = std::collections::HashSet::new();
-        let mut uris = Vec::new();
-        let queued = self.queue.get();
-        let rows = self.now_playing().map(|now| now.uri).into_iter().chain(
-            queued
-                .iter()
-                .flat_map(|queue| queue.queue.iter().map(|item| item.uri().to_string())),
-        );
-        for uri in rows {
-            if seen.insert(uri.clone()) {
-                uris.push(uri);
-            }
-        }
-        uris
-    }
-
     /// Name for a playlist created from the queue.
     pub fn queue_playlist_name(&self) -> String {
         if let Some(context) = self.playing_context_uri()
@@ -8998,20 +8980,6 @@ impl App {
         let today = jiff::Zoned::now().strftime("%Y-%m-%d").to_string();
         // Translators: Keep {date} unchanged. It is a date in YYYY-MM-DD form.
         gettext(self.locale, "Queue {date}").replace("{date}", &today)
-    }
-
-    /// Saves the queue as a new playlist.
-    fn save_queue_as_playlist(&mut self) {
-        let uris = self.queue_playlist_uris();
-        if uris.is_empty() {
-            return;
-        }
-        let name = self.queue_playlist_name();
-        self.actions.push(Action::CreatePlaylist {
-            name,
-            public: false,
-            add_uris: uris,
-        });
     }
 
     /// Shows the head of Next up as playing before the engine confirms it.
@@ -14978,7 +14946,6 @@ impl App {
                 self.backend.send(Command::DiscoverReceivers);
             }
             Action::ClearQueue => self.clear_queue(),
-            Action::SaveQueueAsPlaylist => self.save_queue_as_playlist(),
             Action::SaveRadio(seed) => self.save_radio(&seed),
             Action::SetHiddenInPlaylist {
                 playlist_uri,
@@ -29768,32 +29735,6 @@ mod tests {
             app.queued_rows_len(),
             1,
             "the remembered hand-queued song keeps its own section"
-        );
-    }
-
-    /// Saving the queue writes the playing song and every row after it,
-    /// each song once, in playing order.
-    #[test]
-    fn saving_the_queue_writes_each_song_once_in_order() {
-        let mut app = headless_app();
-        app.local.track = Some(crate::player::LocalTrack {
-            uri: "spotify:track:a".into(),
-            ..Default::default()
-        });
-        app.local.playback = Playback::Playing;
-        app.queue = loaded_queue(
-            "spotify:track:a",
-            &[
-                "spotify:track:b",
-                "spotify:track:a",
-                "spotify:track:b",
-                "spotify:track:c",
-            ],
-        );
-        assert_eq!(
-            app.queue_playlist_uris(),
-            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
-            "the playing song leads and a repeat wrap adds nothing"
         );
     }
 

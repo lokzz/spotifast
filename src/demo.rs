@@ -3002,27 +3002,7 @@ mod tests {
                 .iter()
                 .map(|item| item.uri().to_string())
                 .collect();
-            let saved_uris = app.queue_playlist_uris();
             accessible_frame(&ctx, &mut app, vec![]);
-            let tree = accessible_frame(&ctx, &mut app, vec![]);
-            let save = accessible_node(&tree, &gettext(locale, "Save as a playlist"), Role::Button);
-            accessible_frame(
-                &ctx,
-                &mut app,
-                vec![accessible_action(save, AccessibleAction::Click, None)],
-            );
-            let Some(Dialog::CreatePlaylist {
-                name,
-                public,
-                add_uris,
-            }) = &app.dialog
-            else {
-                panic!("saving the translated queue must open the existing playlist dialog");
-            };
-            assert_eq!(name, &app.queue_playlist_name());
-            assert!(!public);
-            assert_eq!(add_uris, &saved_uris);
-            app.dialog = None;
             let tree = accessible_frame(&ctx, &mut app, vec![]);
             let clear = accessible_node(&tree, &gettext(locale, "Clear queue"), Role::Button);
             accessible_frame(

@@ -16,20 +16,12 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     ui.add_space(8.0);
     // The queue refreshes on track changes, additions, and while visible.
-    let offer_save = !app.queue_playlist_uris().is_empty();
-    ui.horizontal(|ui| {
-        theme::text(
-            ui,
-            gettext(app.locale, "Queue"),
-            theme::bold(28.0),
-            palette.text,
-        );
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if save_button(ui, &palette, offer_save, app.locale) {
-                app.actions.push(Action::SaveQueueAsPlaylist);
-            }
-        });
-    });
+    theme::text(
+        ui,
+        gettext(app.locale, "Queue"),
+        theme::bold(28.0),
+        palette.text,
+    );
     ui.add_space(12.0);
     contents(app, ui, false);
 }
@@ -63,7 +55,6 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         // Measure buttons first and give the remaining width to the chips.
         // Without `shrink_left`, wrapped chips can overlap the close button.
         let tab = app.queue_tab;
-        let offer_save = tab == QueueTab::Queue && !app.queue_playlist_uris().is_empty();
         let queue_label = gettext(app.locale, "Queue");
         let recents_label = gettext(app.locale, "Recent");
         let close_label = gettext(app.locale, "Close");
@@ -71,7 +62,6 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         let playing = crate::settings::clamp_queue_scale(app.settings.queue_playing_scale);
         let mut picked = None;
         let mut close = false;
-        let mut save = false;
         let mut sizes = [None, None];
         egui::Sides::new().shrink_left().show(
             ui,
@@ -97,7 +87,6 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
                     &close_label,
                 )
                 .clicked();
-                save = save_button(ui, &palette, offer_save, app.locale);
                 sizes = size_control(ui, &palette, app.locale, rows, playing);
             },
         );
@@ -112,9 +101,6 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         }
         if close {
             app.actions.push(Action::ToggleQueuePanel);
-        }
-        if save {
-            app.actions.push(Action::SaveQueueAsPlaylist);
         }
         ui.add_space(8.0);
         // Lazy load recents when tab becomes visible.
@@ -223,10 +209,8 @@ pub fn fullscreen_column(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     let tab = app.queue_tab;
-    let offer_save = tab == QueueTab::Queue && !app.queue_playlist_uris().is_empty();
     let mut picked = None;
     let mut close = false;
-    let mut save = false;
     egui::Sides::new().shrink_left().show(
         ui,
         |ui| {
@@ -251,7 +235,6 @@ pub fn fullscreen_column(app: &mut App, ui: &mut egui::Ui) {
                 &gettext(app.locale, "Close"),
             )
             .clicked();
-            save = save_button(ui, &palette, offer_save, app.locale);
         },
     );
     if let Some(tab) = picked {
@@ -259,9 +242,6 @@ pub fn fullscreen_column(app: &mut App, ui: &mut egui::Ui) {
     }
     if close {
         app.actions.push(Action::ToggleQueuePanel);
-    }
-    if save {
-        app.actions.push(Action::SaveQueueAsPlaylist);
     }
     ui.add_space(8.0);
     // Lazy load recents when tab becomes visible.
@@ -291,25 +271,6 @@ pub fn fullscreen_column(app: &mut App, ui: &mut egui::Ui) {
             QueueTab::Recents => recents_contents(app, ui),
         },
     );
-}
-
-/// Saves the current and upcoming queue as a playlist.
-fn save_button(
-    ui: &mut egui::Ui,
-    palette: &crate::theme::Palette,
-    offer: bool,
-    locale: Locale,
-) -> bool {
-    offer
-        && theme::icon_button(
-            ui,
-            Icon::ListPlus,
-            18.0,
-            palette.secondary,
-            palette.text,
-            &gettext(locale, "Save as a playlist"),
-        )
-        .clicked()
 }
 
 /// Clears manual rows from the active local queue.

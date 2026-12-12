@@ -1329,8 +1329,6 @@ pub enum Action {
     SetAudioDevice(Option<String>),
     /// Empty Next up of its queued songs, keeping the context's own.
     ClearQueue,
-    /// Save the current and upcoming queue as a playlist.
-    SaveQueueAsPlaylist,
     /// Save a radio page's songs to a new playlist, by the seed's URI.
     SaveRadio(String),
     /// Hide a song in one of Spotify's playlists, or show it again (#779).
