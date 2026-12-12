@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-11-29 16:57+0100\n"
+"POT-Creation-Date: 2026-12-12 00:00+0000\n"
 "PO-Revision-Date: 2026-09-09 13:30+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Spanish\n"
@@ -4376,6 +4376,375 @@ msgstr "Muy alta"
 msgid "Lossless"
 msgstr "Sin pérdida"
 
+#: src/ui/sidebar.rs:373
+msgid "Your order"
+msgstr ""
+
+#: src/ui/sidebar.rs:374
+msgid "Custom"
+msgstr ""
+
+#: src/ui/queue.rs:323
+msgid "Queue size"
+msgstr ""
+
+#: src/ui/queue.rs:332
+msgid "Rows"
+msgstr ""
+
+#: src/ui/queue.rs:358
+msgid "Smaller"
+msgstr ""
+
+#: src/ui/queue.rs:359
+msgid "Larger"
+msgstr ""
+
+#: src/ui/lyrics.rs:682
+msgid "Karaoke"
+msgstr ""
+
+#: src/ui/lyrics.rs:683
+msgid "Synced"
+msgstr ""
+
+#: src/ui/lyrics.rs:684
+msgid "Unsynced"
+msgstr ""
+
+#: src/ui/lyrics.rs:1222
+msgid "Providers"
+msgstr ""
+
+#: src/ui/lyrics.rs:1254
+msgid "Lyrics providers"
+msgstr ""
+
+#: src/ui/lyrics.rs:1263
+msgid "Looking in"
+msgstr ""
+
+#: src/ui/lyrics.rs:1293
+msgid "No lyrics stored for this track yet"
+msgstr ""
+
+#: src/ui/lyrics.rs:1340
+msgid "provider"
+msgstr ""
+
+#: src/ui/lyrics.rs:1342
+msgid "providers"
+msgstr ""
+
+#: src/ui/lyrics.rs:1367
+msgid "Find one more"
+msgstr ""
+
+#: src/ui/lyrics.rs:1381
+msgid "Find all"
+msgstr ""
+
+#: src/ui/lyrics.rs:1477
+msgid "Translation"
+msgstr ""
+
+#: src/ui/lyrics.rs:1519
+msgid "Conversions"
+msgstr ""
+
+#: src/ui/lyrics.rs:1546
+msgid "Translation Provider"
+msgstr ""
+
+#: src/ui/lyrics.rs:1564
+msgid "Replace"
+msgstr ""
+
+#: src/ui/lyrics.rs:1568
+msgid "Below original"
+msgstr ""
+
+#: src/ui/lyrics.rs:1585
+msgid "Translation Display"
+msgstr ""
+
+#: src/ui/lyrics.rs:1608
+msgid "Chinese (Simplified)"
+msgstr ""
+
+#: src/ui/lyrics.rs:1612
+msgid "Chinese (Traditional)"
+msgstr ""
+
+#: src/ui/lyrics.rs:1615
+msgid "Japanese"
+msgstr ""
+
+#: src/ui/lyrics.rs:1616
+msgid "Korean"
+msgstr ""
+
+#: src/ui/lyrics.rs:1627
+msgid "Language Override"
+msgstr ""
+
+#: src/ui/lyrics.rs:1663
+msgid "Display Mode"
+msgstr ""
+
+#: src/ui/lyrics.rs:1679
+msgid "Convert"
+msgstr ""
+
+#: src/ui/lyrics.rs:1734
+msgid "Adjustments"
+msgstr ""
+
+#: src/ui/lyrics.rs:1759
+msgid "Track delay"
+msgstr ""
+
+#: src/ui/lyrics.rs:1764
+msgid "Decrease"
+msgstr ""
+
+#: src/ui/lyrics.rs:1765
+msgid "Increase"
+msgstr ""
+
+#: src/ui/lyrics.rs:1771
+msgid "Track tempo"
+msgstr ""
+
+#: src/ui/lyrics.rs:1789
+msgid "Override"
+msgstr ""
+
+#: src/ui/lyrics.rs:1792
+msgid "Compact"
+msgstr ""
+
+#: src/ui/lyrics.rs:1928
+msgid "Lyric server"
+msgstr ""
+
+#: src/ui/lyrics.rs:1960
+msgid "unreachable"
+msgstr ""
+
+#: src/ui/lyrics.rs:1967
+msgid "not checked yet"
+msgstr ""
+
+#: src/ui/lyrics.rs:2044
+msgid "Lyrics settings"
+msgstr ""
+
+#: src/ui/lyrics.rs:2073
+msgid "Options"
+msgstr ""
+
+#: src/ui/lyrics.rs:2077
+msgid "Global delay"
+msgstr ""
+
+#: src/ui/lyrics.rs:2097
+msgid "Font size"
+msgstr ""
+
+#: src/ui/lyrics.rs:2104
+msgid "Smaller text"
+msgstr ""
+
+#: src/ui/lyrics.rs:2105
+msgid "Larger text"
+msgstr ""
+
+#: src/ui/lyrics.rs:2116
+msgid "Line spacing"
+msgstr ""
+
+#: src/ui/lyrics.rs:2123
+msgid "Less space"
+msgstr ""
+
+#: src/ui/lyrics.rs:2124
+msgid "More space"
+msgstr ""
+
+#: src/ui/lyrics.rs:2138
+msgid "Next-up time"
+msgstr ""
+
+#: src/ui/lyrics.rs:2155
+msgid "Left"
+msgstr ""
+
+#: src/ui/lyrics.rs:2156
+msgid "Centre"
+msgstr ""
+
+#: src/ui/lyrics.rs:2157
+msgid "Right"
+msgstr ""
+
+#: src/ui/lyrics.rs:2172
+msgid "Alignment"
+msgstr ""
+
+#: src/ui/lyrics.rs:2194
+msgid "Compact synced: Lines to show before"
+msgstr ""
+
+#: src/ui/lyrics.rs:2199
+msgid "Compact synced: Lines to show after"
+msgstr ""
+
+#: src/ui/lyrics.rs:2227
+msgid "Compact Synced: Next-up scroll"
+msgstr ""
+
+#: src/ui/lyrics.rs:2238
+msgid "Compact Synced: Next-line timer"
+msgstr ""
+
+#: src/ui/lyrics.rs:2249
+msgid "Text convertion: Japanese Detection threshold (Advanced)"
+msgstr ""
+
+#: src/ui/lyrics.rs:2271
+msgid "Text convertion: Traditional-Simplified Detection threshold (Advanced)"
+msgstr ""
+
+#: src/ui/lyrics.rs:2296
+msgid "No roster yet. Run a fetch first."
+msgstr ""
+
+#: src/ui/lyrics.rs:2495
+msgid "Refresh token"
+msgstr ""
+
+#: src/ui/lyrics.rs:2523
+msgid "Provider Server"
+msgstr ""
+
+#: src/ui/lyrics.rs:2526
+msgid "Runs the provider fetch layer in a standalone server (server_v1/). Off = the local fallback chain answers."
+msgstr ""
+
+#: src/ui/lyrics.rs:2537
+msgid "Use provider server"
+msgstr ""
+
+#: src/ui/lyrics.rs:2548
+msgid "Route provider server through the CORS proxy"
+msgstr ""
+
+#: src/ui/lyrics.rs:2558
+msgid "Server URL"
+msgstr ""
+
+#: src/ui/lyrics.rs:2577
+msgid "Test"
+msgstr ""
+
+#: src/ui/lyrics.rs:2588
+msgid "Server status"
+msgstr ""
+
+#: src/ui/lyrics.rs:2601
+msgid "Proxy Services"
+msgstr ""
+
+#: src/ui/lyrics.rs:2604
+#, rust-format
+msgid "Changes apply to the next fetch. {url} in the CORS proxy template is replaced with the request URL."
+msgstr ""
+
+#: src/ui/lyrics.rs:2614
+msgid "CORS Proxy"
+msgstr ""
+
+#: src/ui/lyrics.rs:2633
+msgid "Reset"
+msgstr ""
+
+#: src/ui/lyrics.rs:2644
+msgid "FlareSolverr"
+msgstr ""
+
+#: src/ui/lyrics.rs:2673
+msgid "Debug"
+msgstr ""
+
+#: src/ui/lyrics.rs:2677
+msgid "Show debug button"
+msgstr ""
+
+#: src/ui/lyrics.rs:2802
+msgid "Keep overlay blocks"
+msgstr ""
+
+#: src/ui/lyrics.rs:2811
+msgid "Debug button"
+msgstr ""
+
+#: src/ui/lyrics.rs:2952
+#, rust-format
+msgid "Lyrics provided by {name}"
+msgstr ""
+
+#: src/ui/lyrics.rs:5062
+msgid "Cancelled!"
+msgstr ""
+
+#: src/ui/lyrics.rs:5069
+msgid "Finished!"
+msgstr ""
+
+#: src/ui/lyrics.rs:5240
+msgid "Grabbing"
+msgstr ""
+
+#: src/ui/lyrics.rs:5242
+msgid "Searching"
+msgstr ""
+
+#: src/app.rs:3523
+msgid "Token refreshed"
+msgstr ""
+
+#: src/app.rs:3526
+msgid "Failed to refresh token"
+msgstr ""
+
+#: src/app.rs:5465
+msgid "No more providers to try"
+msgstr ""
+
+#: src/ui/settings.rs:1203
+msgid "Library as grid"
+msgstr ""
+
+#: src/ui/settings.rs:1273
+msgid "Show the library's playlists, albums, artists and podcasts as cover cards."
+msgstr ""
+
+#: src/ui/settings.rs:1297
+msgid "Lyrics character spacing"
+msgstr ""
+
+#: src/ui/settings.rs:1298
+msgid "Character spacing in lyric lines. 1.0 is the font's natural spacing."
+msgstr ""
+
+#: src/ui/home.rs:129
+msgid "Reorder shelf"
+msgstr ""
+
+#: src/ui/keys.rs:346
+msgid "Quick search"
+msgstr ""
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Si no, se instalará la próxima vez que se inicie Spotifast."
 
