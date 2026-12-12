@@ -110,6 +110,15 @@ fn content_margin(width: f32) -> f32 {
     margin.min((width / 2.0 - 40.0).max(16.0))
 }
 
+/// The left-hand margin: narrower than the right, so lyrics expand a
+/// bit more leftwards than the reference's HTML-scaling-constrained
+/// box (a limit native layout does not have). The right margin —
+/// timer side — is unchanged.
+fn content_left_margin(width: f32) -> f32 {
+    let margin = content_margin(width);
+    (margin * 0.62).clamp(20.0, margin)
+}
+
 /// One row's slot height in every lyrics list (centred stack, scrolling
 /// list, unsynced): its content (sub-lines included, rows grow with
 /// them and never overlap) over at least one nominal `font + 4` line,
@@ -3569,7 +3578,10 @@ fn timed_rows(
     };
     let margin = content_margin(viewport.width());
     let content = Rect::from_min_max(
-        pos2(viewport.left() + margin, viewport.top()),
+        pos2(
+            viewport.left() + content_left_margin(viewport.width()),
+            viewport.top(),
+        ),
         pos2(viewport.right() - margin, viewport.bottom()),
     );
     let lead_ms = next_up_lead_ms(f64::from(settings.lyrics_nextup_time));
@@ -4206,7 +4218,10 @@ fn unsynced_rows(
 ) {
     let margin = content_margin(viewport.width());
     let content = Rect::from_min_max(
-        pos2(viewport.left() + margin, viewport.top()),
+        pos2(
+            viewport.left() + content_left_margin(viewport.width()),
+            viewport.top(),
+        ),
         pos2(viewport.right() - margin, viewport.bottom()),
     );
     let alignment = match app.settings.lyrics_alignment {
@@ -4608,9 +4623,9 @@ fn overlay_row_parts(
 #[cfg(test)]
 mod tests {
     use super::{
-        ACTIVE_GROWTH, OVERLAY_MARKER_SIZE, centred_block, content_margin, karaoke_word_blend,
-        line_slot_height, overlay_marker, overlay_row_parts, preferred_backdrop_art, seek_target,
-        shaded_image, transport_tags,
+        ACTIVE_GROWTH, OVERLAY_MARKER_SIZE, centred_block, content_left_margin, content_margin,
+        karaoke_word_blend, line_slot_height, overlay_marker, overlay_row_parts,
+        preferred_backdrop_art, seek_target, shaded_image, transport_tags,
     };
     use crate::lyrics_view::{OverlayRow, OverlayRowStatus, accounted_row_tops};
 
@@ -5319,6 +5334,13 @@ mod tests {
         assert_eq!(content_margin(1100.0), 150.0);
         assert_eq!(content_margin(1400.0), 200.0);
         assert!(content_margin(120.0) < 60.0);
+        // Left side expands modestly past the reference box; the right
+        // (timer) side keeps the reference margin at every width.
+        for (width, left) in [(900.0, 62.0), (1100.0, 93.0), (1400.0, 124.0)] {
+            let got = content_left_margin(width);
+            assert!((got - left).abs() < 0.01, "left margin at {width}: {got}");
+            assert!(got < content_margin(width));
+        }
     }
 
     /// Pause dots anchor to the lyric line's own alignment geometry over
