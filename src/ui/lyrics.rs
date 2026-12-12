@@ -129,6 +129,14 @@ fn line_slot_height(content_height: f32, font_size: f32) -> f32 {
     (content_height + 4.0).max(font_size + 4.0)
 }
 
+/// A grown row's slot height. Growth scales the fixed layout linearly
+/// at paint time, so dividing it back out freezes the slot (and with
+/// it every row top and the stack's offset target) while a row grows
+/// or shrinks: layout never moves mid-transition, only paint does.
+fn grown_slot_height(content_height: f32, grown: f32, font_size: f32) -> f32 {
+    line_slot_height(content_height / grown.max(0.01), font_size)
+}
+
 /// How far one karaoke word has wiped at `position`: 0 before its start,
 /// 1 by its end, blended between. A past line reads quiet unless it is
 /// still the focused line past its end, which stays lit.
@@ -3644,6 +3652,16 @@ fn timed_rows(
 /// rows positioned by accounted tops with the active centred, padding
 /// rows invisible, and the 25% next-up glide while armed.
 #[allow(clippy::too_many_arguments)]
+/// The centred stack's own swap animation state (see
+/// `crate::lyrics_view::swap_offset`): from the displayed offset at
+/// retarget time to the new target, over the transition duration.
+#[derive(Clone)]
+struct SwapAnim {
+    from: f32,
+    to: f32,
+    started_s: f64,
+}
+
 fn centred_stack(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -3720,9 +3738,43 @@ fn centred_stack(
             row.start_ms() <= position && row.end_ms().is_some_and(|end| position <= end);
         let active_look = focused || playing_row;
         if is_padding(index) {
+            // Padding rows reserve their real (ungrown) height, so a
+            // row crossing from padding to real at a swap never changes
+            // the layout around it; only its paint appears.
+            let measured = match row {
+                TimedRow::Text(line) => {
+                    layout_text_row(
+                        &painter,
+                        line,
+                        content.width(),
+                        font_size,
+                        1.0,
+                        colours.quiet,
+                        colours.quiet,
+                        colours.quiet,
+                    )
+                    .content_height
+                }
+                TimedRow::Kara(line, below) => {
+                    layout_karaoke_row(
+                        &painter,
+                        line,
+                        below.as_deref(),
+                        content.width(),
+                        font_size,
+                        1.0,
+                        colours.quiet,
+                    )
+                    .content_height
+                }
+            };
             prepared.push(Prepared {
                 visual: RowVisual::empty(),
-                slot_height: line_slot_height(font_size, font_size),
+                slot_height: if row.pause() {
+                    line_slot_height(font_size, font_size)
+                } else {
+                    line_slot_height(measured, font_size)
+                },
                 focused,
                 pause: row.pause(),
                 main_color: colours.quiet,
@@ -3782,7 +3834,11 @@ fn centred_stack(
         };
         prepared.push(Prepared {
             visual,
-            slot_height: line_slot_height(content_height, font_size),
+            slot_height: grown_slot_height(
+                content_height,
+                if row.pause() { 1.0 } else { grown },
+                font_size,
+            ),
             focused,
             pause: row.pause(),
             main_color,
@@ -3800,15 +3856,44 @@ fn centred_stack(
         gap,
         glide,
     );
-    let offset_duration = crate::motion::seconds(
-        &ctx,
-        row_transition_seconds(anim_index(active), tempo_period) as f32,
+    // Our own swap animation: fixed-duration smoothstep from the
+    // displayed offset to the target, restarted from the displayed
+    // value whenever the target moves (swap, glide arm/disarm), so
+    // the stack glides with no step at any phase. Repaints at frame
+    // rate only while it runs.
+    let offset_duration_ms = row_transition_seconds(anim_index(active), tempo_period) * 1000.0;
+    let now_s = ctx.input(|input| input.time);
+    let swap_id = ui.make_persistent_id(("lyrics-swap", salt, uri));
+    let mut anim = ctx
+        .data_mut(|data| data.get_temp::<SwapAnim>(swap_id))
+        .unwrap_or(SwapAnim {
+            from: target_offset,
+            to: target_offset,
+            started_s: now_s,
+        });
+    let displayed = crate::lyrics_view::swap_offset(
+        anim.from,
+        anim.to,
+        (now_s - anim.started_s) * 1000.0,
+        offset_duration_ms,
     );
-    let offset = ctx.animate_value_with_time(
-        ui.make_persistent_id(("lyrics-centred-offset", salt, uri)),
-        target_offset,
-        offset_duration,
+    if (anim.to - target_offset).abs() > 0.01 {
+        anim = SwapAnim {
+            from: displayed,
+            to: target_offset,
+            started_s: now_s,
+        };
+    }
+    ctx.data_mut(|data| data.insert_temp(swap_id, anim.clone()));
+    let offset = crate::lyrics_view::swap_offset(
+        anim.from,
+        anim.to,
+        (now_s - anim.started_s) * 1000.0,
+        offset_duration_ms,
     );
+    if (now_s - anim.started_s) * 1000.0 < offset_duration_ms {
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+    }
     // Timers.
     let timer_on = app.settings.lyrics_nextline_timer;
     let next_index = next_line_index(rows, active);
@@ -4624,7 +4709,7 @@ fn overlay_row_parts(
 mod tests {
     use super::{
         ACTIVE_GROWTH, OVERLAY_MARKER_SIZE, centred_block, content_left_margin, content_margin,
-        karaoke_word_blend, line_slot_height, overlay_marker, overlay_row_parts,
+        grown_slot_height, karaoke_word_blend, line_slot_height, overlay_marker, overlay_row_parts,
         preferred_backdrop_art, seek_target, shaded_image, transport_tags,
     };
     use crate::lyrics_view::{OverlayRow, OverlayRowStatus, accounted_row_tops};
@@ -5324,6 +5409,17 @@ mod tests {
         // scrolling list.
         assert_eq!(line_slot_height(10.0, font), font + 4.0);
         assert_eq!(line_slot_height(80.0, font), 84.0);
+        // Growth is paint-only: a row's slot is identical at every
+        // growth step, so neighbours never move while a line grows
+        // into the active size (the layout-jump source).
+        for grown in [1.0f32, 1.03, 1.05, 1.07, ACTIVE_GROWTH] {
+            assert_eq!(
+                grown_slot_height(80.0 * grown, grown, font),
+                84.0,
+                "slot moved at grown {grown}"
+            );
+            assert_eq!(grown_slot_height(10.0 * grown, grown, font), font + 4.0);
+        }
     }
 
     /// Side margins follow the reference breakpoints and never eat the

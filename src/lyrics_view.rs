@@ -259,6 +259,24 @@ pub fn next_up_glide(gap: f32, armed: bool, glide_on: bool) -> f32 {
     if armed && glide_on { gap * 0.25 } else { 0.0 }
 }
 
+/// Our own swap interpolation for the centred stack (not the
+/// reference's CSS transform): a fixed-duration smoothstep from the
+/// currently displayed offset to the new target. Endpoints are exact
+/// and the curve starts and lands with zero velocity, so a target
+/// change (line swap, glide arming) never steps the layout; the
+/// caller restarts it from the displayed value whenever the target
+/// moves, keeping the motion continuous.
+pub fn swap_offset(from: f32, to: f32, elapsed_ms: f64, duration_ms: f64) -> f32 {
+    if duration_ms <= 0.0 {
+        return to;
+    }
+    let t = (elapsed_ms / duration_ms).clamp(0.0, 1.0);
+    let eased = t * t * (3.0 - 2.0 * t);
+    #[allow(clippy::cast_possible_truncation)]
+    let eased = eased as f32;
+    from + (to - from) * eased
+}
+
 /// The centred stack's offset: the active row's centre lands in the middle
 /// of the viewport, less the next-up glide toward the incoming line.
 pub fn centred_stack_offset(
@@ -1539,6 +1557,30 @@ mod tests {
         assert_eq!(next_up_glide(70.0, true, true), 17.5);
         assert_eq!(next_up_glide(70.0, false, true), 0.0);
         assert_eq!(next_up_glide(70.0, true, false), 0.0);
+    }
+
+    #[test]
+    fn swap_offset_eases_without_stepping() {
+        // Endpoints exact, midpoint halfway, no overshoot, monotone.
+        assert_eq!(swap_offset(100.0, 40.0, 0.0, 300.0), 100.0);
+        assert_eq!(swap_offset(100.0, 40.0, 300.0, 300.0), 40.0);
+        assert_eq!(swap_offset(100.0, 40.0, 9_999.0, 300.0), 40.0);
+        assert_eq!(swap_offset(100.0, 40.0, -50.0, 300.0), 100.0);
+        assert!((swap_offset(100.0, 40.0, 150.0, 300.0) - 70.0).abs() < 0.01);
+        let mut previous = f32::INFINITY;
+        for step in 0..=30 {
+            let value = swap_offset(100.0, 40.0, step as f64 * 10.0, 300.0);
+            assert!(value <= previous + 1e-4, "not monotone at {step}: {value}");
+            assert!(
+                (40.0..=100.0).contains(&value),
+                "overshoot at {step}: {value}"
+            );
+            previous = value;
+        }
+        // Gentle ends: the first tenth moves less than a linear ramp
+        // would, so a swap never starts with a jump.
+        assert!(swap_offset(0.0, 100.0, 30.0, 300.0) < 10.0);
+        assert_eq!(swap_offset(0.0, 100.0, 30.0, 0.0), 100.0);
     }
 
     #[test]
