@@ -1148,7 +1148,14 @@ fn leading_stamp(text: &str) -> Option<(u32, usize)> {
         Some(_) => return None,
         None => 0,
     };
-    Some((minutes * 60_000 + seconds * 1_000 + fraction_ms, close + 2))
+    // Remote LRC text can carry absurd stamps (a wrapped 32-bit minute
+    // field): checked arithmetic rejects them instead of panicking in
+    // debug or wrapping in release.
+    let total = minutes
+        .checked_mul(60_000)?
+        .checked_add(seconds.checked_mul(1_000)?)?
+        .checked_add(fraction_ms)?;
+    Some((total, close + 2))
 }
 
 // ---- cache ------------------------------------------------------------------
@@ -1535,6 +1542,23 @@ mod tests {
         .unwrap();
         assert_eq!(picked.duration, Some(202.0));
         assert!(pick(vec![record("Song", "Artist", 400.0, true)], &query).is_none());
+    }
+
+    /// An absurd timestamp from remote LRC text must not panic (debug) or
+    /// wrap (release); the stamp is rejected and the text is left plain.
+    #[test]
+    fn an_overflowing_timestamp_is_rejected() {
+        assert_eq!(super::leading_stamp("[4294967295:00] x"), None);
+        assert_eq!(super::leading_stamp("[0:4294967295] x"), None);
+        assert_eq!(super::leading_stamp("[999999999999:00] x"), None);
+        assert_eq!(super::leading_stamp("[1:02.5] x"), Some((62_500, 8)));
+        let lines = parse_lrc("[4294967295:00] Oversized\n[00:05]Fine");
+        let times: Vec<u32> = lines.iter().filter_map(|line| line.at_ms).collect();
+        assert_eq!(times, vec![5_000]);
+        assert!(
+            !lines.iter().any(|line| line.text.contains("Oversized")),
+            "the rejected-stamp line became a timed line: {lines:?}"
+        );
     }
 
     #[test]

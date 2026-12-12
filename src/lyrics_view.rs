@@ -177,7 +177,8 @@ pub fn next_up_armed<T: TimedLine>(
 /// zero so a late frame cannot render a negative countdown.
 pub fn timer_text(target_ms: u32, position_ms: u32) -> String {
     let remaining = target_ms.saturating_sub(position_ms);
-    let rounded = remaining.div_ceil(100) * 100;
+    // Saturating: a near-u32::MAX remainder must not wrap the rounding.
+    let rounded = remaining.div_ceil(100).saturating_mul(100);
     format!("{}.{}s", rounded / 1000, (rounded % 1000) / 100)
 }
 
@@ -1528,6 +1529,8 @@ mod tests {
         assert_eq!(timer_text(12_500, 10_000), "2.5s");
         assert_eq!(timer_text(500, 5000), "0.0s");
         assert_eq!(pause_before_timer_text(3400, 1000), "(2.4s)");
+        // A near-u32::MAX remainder saturates instead of wrapping.
+        assert_eq!(timer_text(u32::MAX, 0), "4294967.2s");
     }
 
     #[test]
