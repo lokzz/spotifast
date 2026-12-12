@@ -3,12 +3,6 @@
 # background and the desktop responsive; `cargo -j N` overrides it.
 [build]
 jobs = 8
-# Reuse compiled dependency crates across the main checkout and every worktree
-# (each has its own target/, so without this a new worktree rebuilds ~800
-# crates from scratch). The cache lives outside every target/ so `pet.ps1
-# prune` never touches it; sccache only caches non-incremental builds, which
-# is exactly how cargo builds registry dependencies.
-rustc-wrapper = "sccache"
 
 # Windows downloads are standalone. Keep the MSVC runtime in the executable
 # so both the portable zip and the installer work on a clean machine.
@@ -22,5 +16,3 @@ rustflags = ["-C", "target-feature=+crt-static"]
 # when told the egui fork (crmne/egui apps-0.38, see Cargo.toml) is in use.
 [env]
 FASTFRAME_EGUI_BIDI = "1"
-# One shared sccache store for this checkout and all its worktrees.
-SCCACHE_DIR = "C:/Users/user/buildings/spotifast/_trash/_sccache"
