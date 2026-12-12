@@ -587,7 +587,6 @@ pub struct App {
     pub local_playback: LocalPlayback,
     pub soloist_status: crate::soloist::Status,
     pub soloist_audio: bool,
-    pub soloist_streams: Vec<crate::soloist::quality::Stream>,
     pub soloist_prefs_changed: Option<Instant>,
     pub soloist_onboarding: crate::settings::SoloistOnboarding,
     pub soloist_key: String,
@@ -1287,7 +1286,6 @@ const SOLOIST_STABLE: Duration = Duration::from_secs(60);
 const SOLOIST_PREFS_SETTLE: Duration = Duration::from_millis(600);
 /// How many of Soloist's format reports to keep: it opens the next song's
 /// file before the current one ends, so they are matched by track URI.
-const SOLOIST_STREAMS_KEPT: usize = 3;
 /// How long to wait before each new try at lyrics that failed.
 const LYRICS_RETRIES: [Duration; 4] = [
     Duration::from_secs(5),
@@ -1573,7 +1571,6 @@ impl App {
             local_playback: LocalPlayback::Unavailable,
             soloist_status: crate::soloist::Status::Off,
             soloist_audio: false,
-            soloist_streams: Vec::new(),
             soloist_prefs_changed: None,
             soloist_onboarding,
             soloist_key: String::new(),
@@ -3814,14 +3811,7 @@ impl App {
             Update::UpdateReady(version) => self.soloist_update = Some(version),
             Update::UpdateFailed => self.toast_error(gettext(self.locale, "Soloist could not download its renewal. It will retry tomorrow; the current build is still installed.")),
             Update::RolledBack => self.toast(gettext(self.locale, "Spotify's new Soloist build kept crashing on this computer, so Spotifast went back to the previous one.")),
-            Update::Stream(Some(stream)) => {
-                self.soloist_streams.retain(|kept| kept.uri != stream.uri);
-                self.soloist_streams.push(stream);
-                if self.soloist_streams.len() > SOLOIST_STREAMS_KEPT {
-                    self.soloist_streams.remove(0);
-                }
-            }
-            Update::Stream(None) => self.soloist_streams.clear(),
+            Update::Stream(_) => {}
             Update::KeyNotKept => {
                 let message = if crate::credentials::sealed_by_portal() {
                     gettext(self.locale, "Soloist will use this key until Spotifast quits, but can't save it: no Secret portal backend answered. Enable one, such as GNOME Keyring or KWallet, to keep the key.")
@@ -15817,8 +15807,6 @@ impl App {
                 self.supersede_play_search();
                 self.settings.soloist_enabled = enabled;
                 self.soloist_audio = false;
-                // The old process's formats must not outlive it.
-                self.soloist_streams.clear();
                 self.mark_settings_dirty();
                 self.soloist_select = enabled;
                 self.soloist_update = None;
@@ -15845,7 +15833,6 @@ impl App {
             Action::RetrySoloist => {
                 // Stops whatever is left first: a player that is only slow
                 // still runs, and starting it again would change nothing.
-                self.soloist_streams.clear();
                 self.backend.send(Command::Soloist {
                     enabled: false,
                     key: None,
@@ -27739,26 +27726,6 @@ mod tests {
             }
             app.backend.shutdown();
         }
-    }
-
-    /// The formats a stopped Soloist reported must not label the next one's
-    /// songs.
-    #[test]
-    fn turning_soloist_off_or_restarting_it_forgets_its_formats() {
-        let (ctx, mut app) = listening_on_soloist("soloist-forgets-formats");
-        let stream = || crate::soloist::quality::Stream {
-            uri: "spotify:track:a".into(),
-            codec: "flac".into(),
-            ..Default::default()
-        };
-        app.on_soloist(crate::soloist::Update::Stream(Some(stream())));
-        assert_eq!(app.soloist_streams.len(), 1);
-        app.apply(Action::RetrySoloist, &ctx);
-        assert!(app.soloist_streams.is_empty(), "a restart forgets them");
-        app.on_soloist(crate::soloist::Update::Stream(Some(stream())));
-        app.apply(Action::SetSoloist(false), &ctx);
-        assert!(app.soloist_streams.is_empty(), "turning off forgets them");
-        app.backend.shutdown();
     }
 
     fn test_app(name: &str) -> App {
