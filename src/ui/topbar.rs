@@ -510,14 +510,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         if super::widgets::menu_item(
                             ui,
                             &palette,
-                            Some(Icon::Settings),
-                            &gettext(locale, "Settings"),
-                        ) {
-                            app.actions.push(Action::Open(Page::Settings));
-                        }
-                        if super::widgets::menu_item(
-                            ui,
-                            &palette,
                             Some(Icon::Info),
                             &gettext(locale, "Keyboard shortcuts"),
                         ) {
