@@ -110,11 +110,17 @@ fn content_margin(width: f32) -> f32 {
     margin.min((width / 2.0 - 40.0).max(16.0))
 }
 
-/// The left-hand margin: narrower than the right, so lyrics expand a
-/// bit more leftwards than the reference's HTML-scaling-constrained
-/// box (a limit native layout does not have). The right margin —
-/// timer side — is unchanged.
+/// The left-hand margin: the full breakpoint margin. The lyric box
+/// sits shifted right (clear of the overlay side); the right margin
+/// below is the narrow one, timer following the box's right edge.
 fn content_left_margin(width: f32) -> f32 {
+    content_margin(width)
+}
+
+/// The right-hand margin: narrower than the left, so the whole lyric
+/// box (timer included) shifts right by the difference while keeping
+/// its width. The config cluster does not move with it.
+fn content_right_margin(width: f32) -> f32 {
     let margin = content_margin(width);
     (margin * 0.62).clamp(20.0, margin)
 }
@@ -3983,13 +3989,15 @@ fn timed_rows(
         LyricsAlignment::Centre => Align::Center,
         LyricsAlignment::Right => Align::Max,
     };
-    let margin = content_margin(viewport.width());
     let content = Rect::from_min_max(
         pos2(
             viewport.left() + content_left_margin(viewport.width()),
             viewport.top(),
         ),
-        pos2(viewport.right() - margin, viewport.bottom()),
+        pos2(
+            viewport.right() - content_right_margin(viewport.width()),
+            viewport.bottom(),
+        ),
     );
     let lead_ms = next_up_lead_ms(f64::from(settings.lyrics_nextup_time));
     let is_next_up =
@@ -4715,13 +4723,15 @@ fn unsynced_rows(
     font_size: f32,
     colours: &RowColours,
 ) {
-    let margin = content_margin(viewport.width());
     let content = Rect::from_min_max(
         pos2(
             viewport.left() + content_left_margin(viewport.width()),
             viewport.top(),
         ),
-        pos2(viewport.right() - margin, viewport.bottom()),
+        pos2(
+            viewport.right() - content_right_margin(viewport.width()),
+            viewport.bottom(),
+        ),
     );
     let alignment = match app.settings.lyrics_alignment {
         LyricsAlignment::Left => Align::Min,
@@ -5160,9 +5170,9 @@ fn overlay_row_parts(
 mod tests {
     use super::{
         ACTIVE_GROWTH, OVERLAY_MARKER_SIZE, centred_block, content_left_margin, content_margin,
-        grown_slot_height, karaoke_word_blend, line_pitch, line_slot_height, line_spacing_delta,
-        overlay_marker, overlay_row_parts, preferred_backdrop_art, seek_target, shaded_image,
-        transport_tags,
+        content_right_margin, grown_slot_height, karaoke_word_blend, line_pitch, line_slot_height,
+        line_spacing_delta, overlay_marker, overlay_row_parts, preferred_backdrop_art, seek_target,
+        shaded_image, transport_tags,
     };
     use crate::lyrics_view::{OverlayRow, OverlayRowStatus, accounted_row_tops};
 
@@ -6125,11 +6135,13 @@ mod tests {
         assert_eq!(content_margin(1100.0), 150.0);
         assert_eq!(content_margin(1400.0), 200.0);
         assert!(content_margin(120.0) < 60.0);
-        // Left side expands modestly past the reference box; the right
-        // (timer) side keeps the reference margin at every width.
-        for (width, left) in [(900.0, 62.0), (1100.0, 93.0), (1400.0, 124.0)] {
-            let got = content_left_margin(width);
-            assert!((got - left).abs() < 0.01, "left margin at {width}: {got}");
+        // The box shifts right as a whole: left margin is the full
+        // breakpoint margin, right margin is the narrow one, and the
+        // total taken from both sides is unchanged.
+        for (width, right) in [(900.0, 62.0), (1100.0, 93.0), (1400.0, 124.0)] {
+            assert_eq!(content_left_margin(width), content_margin(width));
+            let got = content_right_margin(width);
+            assert!((got - right).abs() < 0.01, "right margin at {width}: {got}");
             assert!(got < content_margin(width));
         }
     }
