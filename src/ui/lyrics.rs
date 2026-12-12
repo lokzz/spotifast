@@ -1841,9 +1841,10 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     // panel sits topmost, and a click on the backdrop (or Esc) closes it.
     let panel_width = 620.0f32.min((viewport.width() - 48.0).max(280.0));
     // The scroll body fills this height (title, margins and section
-    // spacing aside), so the panel stands tall in the window instead
-    // of shrink-wrapping to the first screenful of rows.
-    let panel_max_height = (viewport.height() - 150.0).max(240.0);
+    // spacing aside). Capped well short of the player bar: the panel
+    // stands tall in the window without overlapping it, and the body
+    // still scrolls internally.
+    let panel_max_height = (viewport.height() * 0.55).clamp(220.0, 460.0);
     let modal_area =
         egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0));
     let modal = egui::Modal::new(id)
@@ -1897,6 +1898,10 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.set_min_height(panel_max_height);
+                            // Rows stop 18px short of the scroll
+                            // viewport's right edge, so the scrollbar
+                            // sits in clear space, never inside text.
+                            ui.set_width(panel_width - 18.0);
                             // > Options
                             modal_section(ui, palette, &gettext(locale, "Options"));
                             modal_row(
