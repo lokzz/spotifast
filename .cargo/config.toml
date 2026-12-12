@@ -3,6 +3,13 @@
 # background and the desktop responsive; `cargo -j N` overrides it.
 [build]
 jobs = 8
+# Share compiled dependencies between the main checkout and every worktree.
+# Each worktree has its own target/, so without this a new worktree rebuilds
+# ~800 registry crates from scratch. SCCACHE_BASEDIR is what makes it hit:
+# the Rust key contains the source path, so paths are made relative to that
+# base first (verified: the same crate in two directories, one cache hit).
+# The store lives outside every target/ so `pet.ps1 prune` keeps it.
+rustc-wrapper = "sccache"
 
 # Windows downloads are standalone. Keep the MSVC runtime in the executable
 # so both the portable zip and the installer work on a clean machine.
@@ -16,3 +23,7 @@ rustflags = ["-C", "target-feature=+crt-static"]
 # when told the egui fork (crmne/egui apps-0.38, see Cargo.toml) is in use.
 [env]
 FASTFRAME_EGUI_BIDI = "1"
+SCCACHE_DIR = "C:/Users/user/buildings/spotifast/_trash/_sccache"
+# Common ancestor of the checkout and the OpenChamber worktrees, so both
+# resolve to the same relative paths inside the hash.
+SCCACHE_BASEDIR = "C:/Users/user"
