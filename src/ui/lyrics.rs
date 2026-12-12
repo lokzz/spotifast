@@ -129,6 +129,22 @@ fn line_slot_height(content_height: f32, font_size: f32) -> f32 {
     (content_height + 4.0).max(font_size + 4.0)
 }
 
+/// How far the line-spacing setting moves the row pitch from the
+/// reference default (27pt): negative tightens, positive loosens, and
+/// the default reproduces the established pitch exactly in every
+/// behaviour.
+fn line_spacing_delta(line_spacing: f32) -> f32 {
+    crate::settings::clamp_lyrics_line_spacing(line_spacing)
+        - crate::settings::LYRICS_LINE_SPACING_DEFAULT
+}
+
+/// One row's full pitch in any list: slot height plus the flow item
+/// spacing plus the line-spacing delta. Compact and scrolling compute
+/// the same value, so their pitches agree at every setting.
+fn line_pitch(slot_height: f32, item_spacing_y: f32, line_spacing: f32) -> f32 {
+    slot_height + item_spacing_y + line_spacing_delta(line_spacing)
+}
+
 /// A grown row's slot height. Growth scales the fixed layout linearly
 /// at paint time, so dividing it back out freezes the slot (and with
 /// it every row top and the stack's offset target) while a row grows
@@ -1791,6 +1807,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     }
     let settings = &app.settings;
     let font_size = crate::settings::clamp_lyrics_font_size(settings.lyrics_font_size);
+    let line_spacing = crate::settings::clamp_lyrics_line_spacing(settings.lyrics_line_spacing);
     let global_delay = settings.lyrics_global_delay_ms;
     let nextup = crate::settings::clamp_lyrics_nextup_time(settings.lyrics_nextup_time);
     let alignment = settings.lyrics_alignment;
@@ -1824,6 +1841,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let mut close = false;
     let mut new_delay: Option<i32> = None;
     let mut new_font: Option<f32> = None;
+    let mut new_line_spacing: Option<f32> = None;
     let mut new_nextup: Option<f32> = None;
     let mut new_alignment: Option<LyricsAlignment> = None;
     let mut new_before: Option<u32> = None;
@@ -1960,6 +1978,28 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                     if minus || plus {
                                         new_font =
                                             Some(font_size + step_delta(minus, plus, 4.0));
+                                    }
+                                },
+                            );
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Line spacing"),
+                                Some("Space between lyric lines, in points."),
+                                |ui| {
+                                    let (minus, plus) = panel_stepper(
+                                        ui,
+                                        palette,
+                                        &format!("{line_spacing:.0} pt"),
+                                        &gettext(locale, "Less space"),
+                                        &gettext(locale, "More space"),
+                                    );
+                                    if minus || plus {
+                                        new_line_spacing = Some(
+                                            crate::settings::clamp_lyrics_line_spacing(
+                                                line_spacing + step_delta(minus, plus, 1.0),
+                                            ),
+                                        );
                                     }
                                 },
                             );
@@ -2524,6 +2564,9 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     }
     if let Some(size) = new_font {
         app.actions.push(Action::SetLyricsFontSize(size));
+    }
+    if let Some(spacing) = new_line_spacing {
+        app.actions.push(Action::SetLyricsLineSpacing(spacing));
     }
     if let Some(seconds) = new_nextup {
         app.actions.push(Action::SetLyricsNextupTime(seconds));
@@ -3931,7 +3974,11 @@ fn centred_stack(
     // item spacing egui puts between allocated rows in flow layout
     // (the scrolling list's natural pitch), so both behaviours share
     // that spacing, direction included.
-    let pitch_extra = ui.spacing().item_spacing.y;
+    let pitch_extra = line_pitch(
+        0.0,
+        ui.spacing().item_spacing.y,
+        app.settings.lyrics_line_spacing,
+    );
     let word_spacing = crate::settings::clamp_lyrics_word_spacing(app.settings.lyrics_word_spacing);
     // First pass: heights (padding rows take one nominal line; hidden
     // pauses take none; real rows account their sub-lines).
@@ -4358,6 +4405,7 @@ fn scrolling_list(
 ) {
     let _ = palette;
     let word_spacing = crate::settings::clamp_lyrics_word_spacing(app.settings.lyrics_word_spacing);
+    let spacing_delta = line_spacing_delta(app.settings.lyrics_line_spacing);
     let animation = crate::motion::scroll(ui.ctx(), 0.45);
     let was_unpositioned = app.lyrics_line_shown.is_none();
     let padding = (content.height() / 2.0 - 99.0 - font_size).max(24.0);
@@ -4412,11 +4460,11 @@ fn scrolling_list(
                         word_spacing,
                     ),
                 };
-                let slot_height = if row.pause() {
+                let slot_height = (if row.pause() {
                     line_slot_height(font_size, font_size)
                 } else {
                     line_slot_height(visual.content_height, font_size)
-                };
+                }) + spacing_delta;
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(content.width(), slot_height), Sense::click());
                 let hovered = response.hovered();
@@ -4559,7 +4607,8 @@ fn unsynced_rows(
                     crate::settings::clamp_lyrics_word_spacing(app.settings.lyrics_word_spacing),
                 );
                 let gap = font_size * 0.35;
-                let slot_height = line_slot_height(visual.content_height, font_size);
+                let slot_height = line_slot_height(visual.content_height, font_size)
+                    + line_spacing_delta(app.settings.lyrics_line_spacing);
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(content.width(), slot_height), Sense::hover());
                 paint_row(
@@ -4931,8 +4980,9 @@ fn overlay_row_parts(
 mod tests {
     use super::{
         ACTIVE_GROWTH, OVERLAY_MARKER_SIZE, centred_block, content_left_margin, content_margin,
-        grown_slot_height, karaoke_word_blend, line_slot_height, overlay_marker, overlay_row_parts,
-        preferred_backdrop_art, seek_target, shaded_image, transport_tags,
+        grown_slot_height, karaoke_word_blend, line_pitch, line_slot_height, line_spacing_delta,
+        overlay_marker, overlay_row_parts, preferred_backdrop_art, seek_target, shaded_image,
+        transport_tags,
     };
     use crate::lyrics_view::{OverlayRow, OverlayRowStatus, accounted_row_tops};
 
@@ -5614,6 +5664,19 @@ mod tests {
         // scrolling list.
         assert_eq!(line_slot_height(10.0, font), font + 4.0);
         assert_eq!(line_slot_height(80.0, font), 84.0);
+        // Line spacing moves the shared pitch by its delta from the
+        // 27pt default in both behaviours (compact pitch is built from
+        // the same line_pitch the scrolling list's flow amounts to):
+        // identical at min/default/max, and unchanged at the default.
+        assert_eq!(line_spacing_delta(27.0), 0.0);
+        assert_eq!(line_spacing_delta(8.0), -19.0);
+        assert_eq!(line_spacing_delta(64.0), 37.0);
+        for spacing in [8.0f32, 27.0, 64.0] {
+            assert_eq!(
+                line_pitch(41.0, 6.0, spacing),
+                47.0 + line_spacing_delta(spacing)
+            );
+        }
         // Growth is paint-only: a row's slot is identical at every
         // growth step, so neighbours never move while a line grows
         // into the active size (the layout-jump source).
