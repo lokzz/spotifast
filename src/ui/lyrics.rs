@@ -3567,8 +3567,9 @@ fn char_spaced(
 /// Lays out `text` word by word at `font` (unscaled size), wrapping at
 /// `wrap` (unscaled), then scales every galley by `scale`. Inter-word
 /// glyph advances scale by the character-spacing multiplier. Right-to-left
-/// text keeps the whole-line layout (per-word shaping would break
-/// joining), returned as a single-entry row.
+/// text keeps the whole-line shaping (per-word shaping would break
+/// joining) but is split into one entry per wrapped row, so the row's
+/// alignment applies to short rows too.
 fn layout_word_rows(
     painter: &egui::Painter,
     text: &str,
@@ -3584,13 +3585,33 @@ fn layout_word_rows(
         // paint wider than the column at any spacing above 1.0.
         let spaced_wrap = wrap.max(1.0) / crate::settings::clamp_lyrics_char_spacing(char_spacing);
         let laid = crate::bidi::layout(painter, text, font, color, spaced_wrap, usize::MAX, None);
-        let ungrown_height = laid.size().y;
+        let ungrown_rows: Vec<f32> = laid.rows.iter().map(|row| row.row.size.y).collect();
         let galley = scaled(char_spaced(laid, char_spacing), scale);
-        let width = galley.size().x;
-        let height = galley.size().y;
+        // One galley per wrapped row: each keeps the row's reordered
+        // glyphs but starts at the origin, so the painter's alignment
+        // positions every row on its own instead of hanging short rows
+        // off the widest row's right edge.
+        let mut words: Vec<(std::sync::Arc<egui::Galley>, f32, usize)> = Vec::new();
+        let mut row_widths = Vec::new();
+        let mut height = 0.0f32;
+        let mut ungrown_height = 0.0f32;
+        for (index, placed) in galley.rows.iter().enumerate() {
+            let mut row = placed.clone();
+            row.pos = egui::Pos2::ZERO;
+            let width = row.row.size.x;
+            let row_height = row.row.size.y;
+            let mut single = (*galley).clone();
+            single.rect =
+                egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, row_height));
+            single.rows = vec![row];
+            words.push((std::sync::Arc::new(single), width, index));
+            row_widths.push(width);
+            height += row_height;
+            ungrown_height += ungrown_rows.get(index).copied().unwrap_or(0.0);
+        }
         return WordRows {
-            words: vec![(galley, width, 0)],
-            row_widths: vec![width],
+            words,
+            row_widths,
             height,
             ruby: Vec::new(),
             ruby_heights: Vec::new(),
@@ -6478,6 +6499,89 @@ mod tests {
                 "row right edge {right} is not on the content right edge {}",
                 content.right()
             );
+        }
+    }
+
+    /// Right-to-left text wraps into several rows, and each row follows
+    /// the requested alignment instead of hanging off the widest row's
+    /// right edge.
+    #[test]
+    fn wrapped_rtl_rows_use_the_requested_alignment() {
+        let hebrew = "שלום עולם זה שיר ארוך מאוד שצריך לעטוף לשורות אחדות";
+        let content = egui::Rect::from_min_size(egui::pos2(100.0, 20.0), egui::vec2(500.0, 400.0));
+        let paint = |alignment: egui::Align| {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let rows = super::layout_word_rows(
+                    ui.painter(),
+                    hebrew,
+                    crate::theme::bold(32.0),
+                    egui::Color32::WHITE,
+                    200.0,
+                    1.0,
+                    1.0,
+                );
+                assert!(
+                    rows.row_widths.len() > 1,
+                    "the RTL line did not wrap: {:?}",
+                    rows.row_widths
+                );
+                super::paint_word_rows(
+                    ui.painter(),
+                    &rows.words,
+                    &[],
+                    &rows.row_widths,
+                    &[],
+                    &[],
+                    content,
+                    content.top(),
+                    alignment,
+                    true,
+                    None,
+                    egui::Color32::WHITE,
+                    super::Placement::Snapped,
+                );
+            });
+            output.textures_delta.clear();
+            let mut spans = Vec::new();
+            fn collect(shape: &egui::epaint::Shape, spans: &mut Vec<(f32, f32)>) {
+                match shape {
+                    egui::Shape::Text(text) => {
+                        let left = text.pos.x + text.galley.rect.left();
+                        let right = text.pos.x + text.galley.rect.right();
+                        spans.push((left, right));
+                    }
+                    egui::Shape::Vec(inner) => {
+                        for shape in inner {
+                            collect(shape, spans);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for clipped in &output.shapes {
+                collect(&clipped.shape, &mut spans);
+            }
+            spans
+        };
+        for (alignment, centre) in [
+            (egui::Align::Center, content.center().x),
+            (egui::Align::Min, content.left()),
+        ] {
+            let spans = paint(alignment);
+            assert!(spans.len() >= 2, "rows not painted separately: {spans:?}");
+            for (left, right) in &spans {
+                let painted = if alignment == egui::Align::Center {
+                    (left + right) / 2.0
+                } else {
+                    *left
+                };
+                assert!(
+                    (painted - centre).abs() < 2.0,
+                    "row painted at {painted} instead of {centre} for {alignment:?}: {spans:?}"
+                );
+            }
         }
     }
 
