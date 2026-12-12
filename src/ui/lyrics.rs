@@ -984,6 +984,41 @@ fn panel_stepper(
     (minus, plus)
 }
 
+/// The locked form of `panel_stepper`: the same minus/readout/plus
+/// drawn inert, with the denied cursor over the whole control so it
+/// reads as locked, not clickable.
+fn panel_stepper_locked(ui: &mut egui::Ui, palette: &theme::Palette, readout: &str) {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(84.0, 18.0), egui::Sense::hover());
+    response.on_hover_cursor(egui::CursorIcon::NotAllowed);
+    theme::paint_icon(
+        ui,
+        Icon::Minus,
+        Rect::from_center_size(
+            pos2(rect.left() + 7.0, rect.center().y),
+            egui::vec2(14.0, 14.0),
+        ),
+        14.0,
+        palette.dim,
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        readout,
+        theme::regular(13.0),
+        palette.dim,
+    );
+    theme::paint_icon(
+        ui,
+        Icon::Plus,
+        Rect::from_center_size(
+            pos2(rect.right() - 7.0, rect.center().y),
+            egui::vec2(14.0, 14.0),
+        ),
+        14.0,
+        palette.dim,
+    );
+}
+
 /// A dropdown row control: a button naming the current choice which
 /// expands its options inline below it. Inline (not a nested menu
 /// overlay) so opening and choosing can never be read as a click
@@ -1664,22 +1699,21 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                     }
                 });
                 panel_row(ui, palette, locale, &gettext(locale, "Track tempo"), |ui| {
-                    let readout_color = if tempo_on {
-                        palette.secondary
+                    if tempo_on {
+                        let (minus, plus) = panel_stepper(
+                            ui,
+                            palette,
+                            &format!("{tempo_value:.2}s"),
+                            &gettext(locale, "Decrease"),
+                            &gettext(locale, "Increase"),
+                        );
+                        if minus || plus {
+                            new_tempo = Some(tempo_value + step_delta(minus, plus, 0.05));
+                        }
                     } else {
-                        palette.dim
-                    };
-                    let (minus, plus) = panel_stepper(
-                        ui,
-                        palette,
-                        &format!("{tempo_value:.2}s"),
-                        &gettext(locale, "Decrease"),
-                        &gettext(locale, "Increase"),
-                    );
-                    let _ = readout_color;
-                    // The pin's buttons are dead while the override is off.
-                    if (minus || plus) && tempo_on {
-                        new_tempo = Some(tempo_value + step_delta(minus, plus, 0.05));
+                        // Locked while the override is off: no buttons
+                        // to click, and the denied cursor says so.
+                        panel_stepper_locked(ui, palette, &format!("{tempo_value:.2}s"));
                     }
                 });
                 panel_row(ui, palette, locale, &gettext(locale, "Override"), |ui| {
