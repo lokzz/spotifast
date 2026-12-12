@@ -3319,6 +3319,24 @@ mod tests {
             app.locale = locale;
             app.open(Page::Lyrics);
             app.lyrics_uri = app.now_playing().map(|now| now.uri);
+            // The view is a windowed stack: the painted lines are those
+            // around the playing position, so the loaded case checks the
+            // active line's words, not the first line's.
+            let position = app
+                .remote
+                .as_ref()
+                .and_then(|remote| remote.state.progress_ms)
+                .unwrap_or(0);
+            let sample = sample_lyrics();
+            let active_line = sample
+                .lines
+                .iter()
+                .filter(|line| line.at_ms.is_some_and(|at| at <= position))
+                .last()
+                .map(|line| line.text.clone())
+                .unwrap_or_default();
+            let active_words: Vec<String> =
+                active_line.split_whitespace().map(str::to_string).collect();
             for fullscreen in [false, true] {
                 app.lyrics_fullscreen = fullscreen.then_some(false);
                 let view = |app: &mut App, ui: &mut egui::Ui| app.frame_ui(ui);
@@ -3352,7 +3370,7 @@ mod tests {
                     ),
                     (
                         Loadable::Loaded(Some(sample_lyrics())),
-                        vec![sample_lyrics().lines[0].text.clone()],
+                        active_words.clone(),
                     ),
                 ] {
                     app.lyrics = state;
@@ -9510,11 +9528,12 @@ mod tests {
         }
     }
 
-    /// The line being sung sits high in the lyrics, a fifth of the way
-    /// down, on the page and in full screen, so the lines to come fill
-    /// the view.
+    /// The line being sung is centred in the lyrics area, on the page and
+    /// in full screen, with the lines before and after around it (the old
+    /// page put it a fifth of the way down; the centred stack replaced
+    /// that placement).
     #[test]
-    fn the_sung_line_sits_high_in_the_lyrics() {
+    fn the_sung_line_sits_centred_in_the_lyrics() {
         for fullscreen in [false, true] {
             let (ctx, mut app) = accessible_app(&format!("sung-line-{fullscreen}"));
             if !fullscreen {
@@ -9541,9 +9560,7 @@ mod tests {
                 );
                 output.textures_delta.clear();
                 centre = output.shapes.iter().find_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text)
-                        if text.galley.job.text == "Somewhere past the county line" =>
-                    {
+                    egui::Shape::Text(text) if text.galley.job.text == "wide" => {
                         Some(text.pos.y + text.galley.size().y / 2.0)
                     }
                     _ => None,
@@ -9551,8 +9568,9 @@ mod tests {
             }
             let centre = centre.expect("the sung line is drawn");
             assert!(
-                (60.0..320.0).contains(&centre),
-                "fullscreen {fullscreen}: the sung line is at {centre} of 800"
+                (470.0..580.0).contains(&centre),
+                "fullscreen {fullscreen}: the sung line is at {centre} of 800, \
+                 not centred in the lyrics area"
             );
             app.backend.shutdown();
         }
@@ -9593,7 +9611,7 @@ mod tests {
                 output.textures_delta.clear();
                 shapes = output.shapes;
             }
-            let lyric = find(&shapes, "Somewhere past the county line");
+            let lyric = find(&shapes, "But");
             let detail = find(&shapes, "No timed lyrics for this track.");
             if words {
                 let lyric = lyric.expect("the words are drawn");
@@ -9686,11 +9704,17 @@ mod tests {
         app.lyrics_fullscreen = Some(false);
         app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
         app.lyrics_following = false;
-        // Light differs from the dark palette this view is always drawn in.
-        let accent = crate::theme::Palette::light().accent;
+        // Light differs from the dark palette this view is always drawn in;
+        // the sung line takes that palette's active text colour (the
+        // reference's `--lyrics-color-active`), not the theme accent.
+        let active_text = crate::theme::Palette::dark().text;
         ctx.set_theme(egui::Theme::Light);
+        // Rows are laid out word by word, so each word is its own painted
+        // galley: the line's layout is its painted words and the rows they
+        // occupy.
+        let line_words = ["Streetlights", "blinking", "down", "the", "river", "road"];
         let mut sizes = Vec::new();
-        let mut sung = None;
+        let mut colours = Vec::new();
         for (step, position) in [0, 41_000].into_iter().enumerate() {
             let remote = app.remote.as_mut().unwrap();
             remote.state.is_playing = false;
@@ -9707,28 +9731,67 @@ mod tests {
                 let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
                 output.textures_delta.clear();
                 if frame == 29 {
-                    let line = output
+                    let anchor = output
                         .shapes
                         .iter()
-                        .find_map(|shape| {
-                            if let egui::Shape::Text(text) = &shape.shape
-                                && text.galley.job.text
-                                    == "Streetlights blinking down the river road"
-                            {
-                                sung = text.galley.job.sections.first().map(|s| s.format.color);
-                                Some(text.galley.rows.len())
-                            } else {
-                                None
+                        .find_map(|shape| match &shape.shape {
+                            egui::Shape::Text(text) if text.galley.job.text == line_words[0] => {
+                                Some(text.pos.y.round() as i32)
                             }
+                            _ => None,
                         })
-                        .expect("the lyric line is rendered");
-                    sizes.push(line);
+                        .expect("the line's first word is painted");
+                    // Every painted word of the line, by its row offset from
+                    // the first word: a rewrap would move words to another
+                    // offset, while the window's other rows stay put.
+                    let mut offsets = Vec::new();
+                    for shape in &output.shapes {
+                        if let egui::Shape::Text(text) = &shape.shape
+                            && line_words.contains(&text.galley.job.text.as_str())
+                        {
+                            let colour = text
+                                .galley
+                                .job
+                                .sections
+                                .first()
+                                .map(|section| section.format.color);
+                            if text.galley.job.text == line_words[0] {
+                                colours.push(colour);
+                            }
+                            offsets.push(text.pos.y.round() as i32 - anchor);
+                        }
+                    }
+                    assert!(
+                        offsets.len() >= line_words.len(),
+                        "the line is painted at {position}ms: {offsets:?}"
+                    );
+                    // The line's own rows only (a neighbour line's word can
+                    // sit further down); paint-time growth stretches the
+                    // offset, so compare the grouping, not the pixels.
+                    offsets.retain(|offset| (0..=90).contains(offset));
+                    let mut counts: std::collections::BTreeMap<i32, usize> =
+                        std::collections::BTreeMap::new();
+                    for offset in &offsets {
+                        *counts.entry(*offset).or_default() += 1;
+                    }
+                    sizes.push(counts.into_values().collect::<Vec<_>>());
                 }
             }
         }
         app.backend.shutdown();
-        assert_eq!(sizes[0], sizes[1], "highlighting must not rewrap a line");
-        assert_eq!(sung, Some(accent), "the sung line takes the theme's accent");
+        assert_eq!(
+            sizes[0], sizes[1],
+            "highlighting must not rewrap a line: {sizes:?}"
+        );
+        assert_ne!(
+            colours[0], colours[1],
+            "the sung line changes colour: {colours:?}"
+        );
+        assert_eq!(
+            colours[1],
+            Some(active_text),
+            "the sung line takes the reference's active text colour"
+        );
     }
 
     #[test]
