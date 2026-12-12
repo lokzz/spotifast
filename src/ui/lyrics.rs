@@ -4812,54 +4812,54 @@ fn overlay_blocks_at(
     for block in &app.lyrics_overlay.blocks {
         let anim_ms = block.animation_ms();
         let fetching = block.phase == crate::lyrics_view::OverlayPhase::Fetching;
-        let header_removed = block.header_removed;
         let mut block_height = 0.0f32;
-        // Header: fetched line, query line, then (once settled) the footer.
-        // Removal goes footer, bottom line, top line (header_removed steps).
-        let header_col = header_color(block, palette);
-        if header_removed < 3 {
-            let galley = overlay_header_galley(&painter, block, fetching, &font, header_col);
-            let h = galley.size().y.max(line_height);
-            painter.galley(pos2(x, y + block_height), galley, header_col);
-            block_height += h + 2.0;
-        }
-        if header_removed < 2 && (!block.title.is_empty() || !block.artist.is_empty()) {
-            painter.text(
-                pos2(x, y + block_height),
-                egui::Align2::LEFT_TOP,
-                format!("> Query: {} | {}", block.title, block.artist),
-                font.clone(),
-                header_col.gamma_multiply(0.85),
-            );
-            block_height += line_height + 2.0;
-        }
-        if block.phase != crate::lyrics_view::OverlayPhase::Fetching
-            && block.kind != crate::lyrics_view::OverlaySessionKind::CacheHit
-            && header_removed < 1
-        {
-            let footer = if block.cancelled {
-                format!(
-                    "{} [{}/{}]",
-                    gettext(app.locale, "Cancelled!"),
-                    block.found_count,
-                    block.rows.len()
-                )
+        // Header removal animates like the rows: footer, query line and
+        // fetching line ghost out bottom-up, staggered 250ms, each
+        // collapsing and sliding up over the deletion curve instead
+        // of snapping away at its step. In the reference they are
+        // deleting line elements exactly like provider rows.
+        let header_progress = |step: u64| -> f32 {
+            if !matches!(
+                block.phase,
+                crate::lyrics_view::OverlayPhase::RemoveHeader
+                    | crate::lyrics_view::OverlayPhase::Gone
+            ) {
+                return 0.0;
+            }
+            let start = block.phase_at_ms + (step + 1) * 250;
+            if now_ms < start {
+                0.0
             } else {
-                format!(
-                    "> {} [{}/{}]",
-                    gettext(app.locale, "Finished!"),
-                    block.found_count,
-                    block.queue_size
-                )
-            };
-            painter.text(
-                pos2(x, y + block_height),
-                egui::Align2::LEFT_TOP,
-                footer,
-                font.clone(),
-                header_col,
-            );
-            block_height += line_height + 2.0;
+                reveal_progress(now_ms - start, anim_ms, true)
+            }
+        };
+        let header_col = header_color(block, palette);
+        {
+            let progress = header_progress(2);
+            if progress < 1.0 {
+                let faded = header_col.gamma_multiply(1.0 - progress);
+                let galley = overlay_header_galley(&painter, block, fetching, &font, faded);
+                let h = galley.size().y.max(line_height);
+                painter.galley(
+                    pos2(x, y + block_height - progress * line_height),
+                    galley,
+                    faded,
+                );
+                block_height += (h + 2.0) * (1.0 - progress);
+            }
+        }
+        if !block.title.is_empty() || !block.artist.is_empty() {
+            let progress = header_progress(1);
+            if progress < 1.0 {
+                painter.text(
+                    pos2(x, y + block_height - progress * line_height),
+                    egui::Align2::LEFT_TOP,
+                    format!("> Query: {} | {}", block.title, block.artist),
+                    font.clone(),
+                    header_col.gamma_multiply(0.85 * (1.0 - progress)),
+                );
+                block_height += (line_height + 2.0) * (1.0 - progress);
+            }
         }
         // Rows.
         for row in &block.rows {
@@ -4959,10 +4959,45 @@ fn overlay_blocks_at(
             }
             block_height += shown_height;
         }
+        // Footer last, below the rows (the reference's DOM order): a
+        // settled block keeps its stack position between its
+        // neighbours until its deletion completes.
+        if block.phase != crate::lyrics_view::OverlayPhase::Fetching
+            && block.kind != crate::lyrics_view::OverlaySessionKind::CacheHit
+        {
+            let progress = header_progress(0);
+            if progress < 1.0 {
+                let footer = if block.cancelled {
+                    format!(
+                        "{} [{}/{}]",
+                        gettext(app.locale, "Cancelled!"),
+                        block.found_count,
+                        block.rows.len()
+                    )
+                } else {
+                    format!(
+                        "> {} [{}/{}]",
+                        gettext(app.locale, "Finished!"),
+                        block.found_count,
+                        block.queue_size
+                    )
+                };
+                painter.text(
+                    pos2(x, y + block_height - progress * line_height),
+                    egui::Align2::LEFT_TOP,
+                    footer,
+                    font.clone(),
+                    header_col.gamma_multiply(1.0 - progress),
+                );
+                block_height += (line_height + 2.0) * (1.0 - progress);
+            }
+        }
         // Gone: the block's margin collapses over the deletion curve.
+        // (Before that, header/row ghosts already shrink the block
+        // line by line; no whole-block shrink on top.)
         let collapse = match block.gone_at_ms {
             Some(gone_at) => reveal_progress(now_ms.saturating_sub(gone_at), anim_ms, true),
-            None => (block.header_removed as f32 * 0.5).min(1.0),
+            None => 0.0,
         };
         let total = block_height * (1.0 - collapse) + 21.0 * (1.0 - collapse);
         y += total.max(0.0);
@@ -5324,6 +5359,148 @@ mod tests {
                 "glyph mark {glyph:?} painted as text: {texts:?}"
             );
         }
+    }
+
+    /// Header/footer lines ghost out on deletion like provider rows:
+    /// present (fading) through the staggered removal steps, gone only
+    /// after the last ghost finishes — never snapped away at a step.
+    #[test]
+    fn header_lines_ghost_out_instead_of_snapping_away() {
+        use crate::app::{App, AppOptions};
+        use crate::lyrics_view::{LyricsSweepEvent, OverlayPhase, OverlaySessionKind};
+        use crate::paths::AppDirs;
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-overlay-header-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let waker = crate::backend::Waker::default();
+        let mut app = App::new(
+            &waker,
+            AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            crate::settings::Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        app.reveal_theme_changes = false;
+        app.lyrics_overlay.apply(
+            &LyricsSweepEvent::SessionStarted {
+                session: 9,
+                kind: OverlaySessionKind::Live,
+                queue_size: 1,
+                reason: "test".to_string(),
+                title: "Song".to_string(),
+                artist: "Singer".to_string(),
+            },
+            0,
+        );
+        app.lyrics_overlay.apply(
+            &LyricsSweepEvent::StoredRow {
+                session: 9,
+                id: "lrclib".to_string(),
+                slots: vec![crate::lyrics::LyricsMode::Synced],
+            },
+            0,
+        );
+        app.lyrics_overlay.apply(
+            &LyricsSweepEvent::Settled {
+                session: 9,
+                found_ids: vec!["lrclib".to_string()],
+            },
+            0,
+        );
+        // Walk the lifecycle: Done hold -> reds (none) -> slot ->
+        // hits -> 1.75s header hold -> header removal.
+        for now in [2000u64, 2100, 2200, 4150] {
+            app.lyrics_overlay.tick(now);
+        }
+        let mut removal_start = None;
+        for now in (5900u64..8000).step_by(100) {
+            app.lyrics_overlay.tick(now);
+            if app.lyrics_overlay.blocks[0].phase == OverlayPhase::RemoveHeader {
+                removal_start = Some(app.lyrics_overlay.blocks[0].phase_at_ms);
+                break;
+            }
+        }
+        let removal_start = removal_start.expect("block reaches header removal");
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let viewport = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 600.0));
+        let palette = crate::theme::Palette::dark();
+        let texts_at = |app: &mut App, now: u64| -> Vec<String> {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    super::overlay_blocks_at(app, ui, &palette, viewport, now);
+                },
+            );
+            output.textures_delta.clear();
+            let mut texts = Vec::new();
+            fn collect(shape: &egui::epaint::Shape, texts: &mut Vec<String>) {
+                match shape {
+                    egui::Shape::Text(text) => texts.push(text.galley.job.text.clone()),
+                    egui::Shape::Vec(inner) => {
+                        for shape in inner {
+                            collect(shape, texts);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for clipped in &output.shapes {
+                collect(&clipped.shape, &mut texts);
+            }
+            texts
+        };
+        // Just after the footer step (removal + 250ms): footer
+        // ghosting but present, query and fetching lines untouched.
+        app.lyrics_overlay.tick(removal_start + 310);
+        let at_first_step = texts_at(&mut app, removal_start + 310);
+        for wanted in ["Finished!", "Query:", "Fetching providers"] {
+            assert!(
+                at_first_step.iter().any(|text| text.contains(wanted)),
+                "{wanted} snapped away at its removal step: {at_first_step:?}"
+            );
+        }
+        // Mid-ghost for every line (the deletion curve reaches opaque-
+        // gone at ~35% of its duration): still painted, fading.
+        app.lyrics_overlay.tick(removal_start + 700);
+        let mid_ghost = texts_at(&mut app, removal_start + 700);
+        for wanted in ["Finished!", "Query:", "Fetching providers"] {
+            assert!(
+                mid_ghost.iter().any(|text| text.contains(wanted)),
+                "{wanted} missing mid-ghost: {mid_ghost:?}"
+            );
+        }
+        // After the last ghost's curve ends the block drops whole.
+        let mut end = removal_start + 750 + 1500 + 100;
+        loop {
+            app.lyrics_overlay.tick(end);
+            if app.lyrics_overlay.blocks.is_empty() || end > removal_start + 6000 {
+                break;
+            }
+            end += 100;
+        }
+        assert!(app.lyrics_overlay.blocks.is_empty(), "block should be gone");
+        let after = texts_at(&mut app, end);
+        assert!(
+            !after.iter().any(|text| text.contains("Finished!")),
+            "header text painted after the block dropped: {after:?}"
+        );
     }
 
     /// Transport tags render the provider's whole list with the
