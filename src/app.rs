@@ -15271,12 +15271,14 @@ impl App {
                 self.settings.lyrics_ja_threshold =
                     crate::settings::clamp_lyrics_detect_threshold(threshold);
                 self.lyrics_language_cache = None;
+                self.lyrics_conversions.clear();
                 self.mark_settings_dirty();
             }
             Action::SetLyricsHansThreshold(threshold) => {
                 self.settings.lyrics_hans_threshold =
                     crate::settings::clamp_lyrics_detect_threshold(threshold);
                 self.lyrics_language_cache = None;
+                self.lyrics_conversions.clear();
                 self.mark_settings_dirty();
             }
             Action::SetLyricsTrackDelayMs(delay) => {
@@ -27359,6 +27361,29 @@ mod tests {
             "{}",
             toast.message
         );
+    }
+
+    /// A detection-threshold change invalidates both the detected
+    /// language and the conversions derived under it: a threshold flip
+    /// could otherwise pin a conversion that no longer applies.
+    #[test]
+    fn a_threshold_change_drops_cached_conversions() {
+        let mut app = test_app("threshold-conversions");
+        let ctx = egui::Context::default();
+        app.lyrics_conversions
+            .insert("source:synced:romaji:ja:0".to_string(), Vec::new());
+        app.lyrics_language_cache = Some(("key".to_string(), Some("ja".to_string())));
+        app.apply(Action::SetLyricsJaThreshold(4), &ctx);
+        assert!(
+            app.lyrics_conversions.is_empty(),
+            "cached conversions survived the threshold change"
+        );
+        assert!(app.lyrics_language_cache.is_none());
+
+        app.lyrics_conversions
+            .insert("source:synced:pinyin:zh:0".to_string(), Vec::new());
+        app.apply(Action::SetLyricsHansThreshold(4), &ctx);
+        assert!(app.lyrics_conversions.is_empty());
     }
 
     /// Neutral messages carry the info icon, not the green success check:

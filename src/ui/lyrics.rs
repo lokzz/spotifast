@@ -3421,11 +3421,32 @@ fn converted_for(
         _ => app.settings.lyrics_mode_chinese.clone(),
     };
     let target = ConvertTarget::from_setting(&target_setting)?;
+    // The key carries everything the result depends on: the provider and
+    // slot, the target, the detected language, and a fingerprint of the
+    // lines themselves. Without the language and lines, a threshold flip
+    // or a refetched track reuses a conversion derived from other text
+    // (a stale no-op would pin forever).
+    let fingerprint = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        app.lyrics_uri
+            .as_deref()
+            .unwrap_or_default()
+            .hash(&mut hasher);
+        lines.len().hash(&mut hasher);
+        for line in lines {
+            line.text.hash(&mut hasher);
+            line.at_ms.hash(&mut hasher);
+            line.original_text.hash(&mut hasher);
+        }
+        hasher.finish()
+    };
     let key = format!(
-        "{}:{}:{}",
+        "{}:{}:{}:{}:{fingerprint:016x}",
         result.source_id.as_deref().unwrap_or("?"),
         slot.name(),
-        target_setting
+        target_setting,
+        language
     );
     if let Some(cached) = app.lyrics_conversions.get(&key) {
         return Some(cached.clone());
