@@ -12,6 +12,7 @@
 //! and Aa controls are gone; line growth scales a fixed layout at paint
 //! time, so growing can never rewrap a line mid-transition.
 
+use egui::emath::GuiRounding as _;
 use egui::{Align, Color32, Frame, Layout, Rect, Sense, UiBuilder, pos2, vec2};
 
 use crate::app::App;
@@ -105,6 +106,64 @@ fn scaled(galley: std::sync::Arc<egui::Galley>, scale: f32) -> std::sync::Arc<eg
         }
     }
     shape.galley
+}
+
+/// How a text shape sits on the physical pixel grid.
+///
+/// epaint rounds every text shape's origin to a whole physical pixel when it
+/// tessellates (`TessellationOptions::round_text_to_pixels`), which is what
+/// keeps standing text crisp. A moving line, though, re-places its words every
+/// frame: at 60 frames a second their positions move by a fraction of a pixel,
+/// and rounding each of them separately turns that motion into whole pixel
+/// steps, one word popping while its neighbours do not. `Continuous` keeps the
+/// crisp grid for the glyphs and puts the rounded-off fraction back with a
+/// transform applied *after* tessellation, so the words slide smoothly and
+/// their spacing never jitters; the reference does the same by transforming
+/// the finished line with CSS.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    /// Round the shape's origin onto the pixel grid and leave it there.
+    Snapped,
+    /// Round it for the glyphs, then move the finished shape by the
+    /// rounded-off fraction (used while a line is moving: growing, or
+    /// gliding with the stack).
+    Continuous,
+}
+
+/// Paints `galley` at `pos` with the given pixel-grid placement.
+fn paint_galley(
+    painter: &egui::Painter,
+    placement: Placement,
+    pos: egui::Pos2,
+    galley: std::sync::Arc<egui::Galley>,
+    fallback: Color32,
+    override_text_color: Option<Color32>,
+) {
+    let snapped = pos.round_to_pixels(painter.ctx().pixels_per_point());
+    let remainder = pos - snapped;
+    let layer = painter.layer_id();
+    let start = (placement == Placement::Continuous && remainder != egui::Vec2::ZERO).then(|| {
+        painter.ctx().graphics(|graphics| {
+            graphics
+                .get(layer)
+                .map_or(egui::layers::ShapeIdx(0), |paint| paint.next_idx())
+        })
+    });
+    match override_text_color {
+        Some(color) => painter.galley_with_override_text_color(snapped, galley, color),
+        None => painter.galley(snapped, galley, fallback),
+    }
+    if let Some(start) = start {
+        painter.ctx().graphics_mut(|graphics| {
+            let paint = graphics.entry(layer);
+            let end = paint.next_idx();
+            paint.transform_after_rounding_range(
+                start,
+                end,
+                egui::emath::TSTransform::from_translation(remainder),
+            );
+        });
+    }
 }
 
 /// The reference's side margins by viewport width (100px, 150px from
@@ -3935,6 +3994,7 @@ fn aligned_x(content: Rect, block_width: f32, alignment: Align) -> f32 {
 
 /// Paints one laid-out row at `y` inside `content`. Karaoke word colours
 /// come from `word_color(word_index)`.
+#[allow(clippy::too_many_arguments)]
 fn paint_row(
     painter: &egui::Painter,
     visual: &RowVisual,
@@ -3943,6 +4003,7 @@ fn paint_row(
     alignment: Align,
     word_color: Option<&dyn Fn(usize) -> Color32>,
     fallback: Color32,
+    placement: Placement,
 ) {
     let main_x = aligned_x(content, visual.main_width, alignment);
     // Ruby readings, centred over their segments.
@@ -3951,14 +4012,23 @@ fn paint_row(
         for (offset, seg_width, galley) in &visual.ruby {
             let w = galley.size().x;
             let x = main_x + offset + (seg_width - w) / 2.0;
-            painter.galley_with_override_text_color(pos2(x, cursor_y), galley.clone(), fallback);
+            paint_galley(
+                painter,
+                placement,
+                pos2(x, cursor_y),
+                galley.clone(),
+                fallback,
+                Some(fallback),
+            );
         }
         cursor_y += visual.ruby_height;
     }
     if visual.words.is_empty()
         && let Some(main) = &visual.main
     {
-        paint_aligned_galley(painter, main, content, cursor_y, alignment, fallback);
+        paint_aligned_galley(
+            painter, main, content, cursor_y, alignment, fallback, placement,
+        );
         cursor_y += main.size().y;
     }
     if !visual.words.is_empty() {
@@ -3980,6 +4050,7 @@ fn paint_row(
             visual.rtl,
             override_color,
             fallback,
+            placement,
         );
     }
     if let Some(stacked) = &visual.stacked {
@@ -3995,6 +4066,7 @@ fn paint_row(
             false,
             None,
             fallback,
+            placement,
         );
     }
     if let Some(below) = &visual.below {
@@ -4010,6 +4082,7 @@ fn paint_row(
             false,
             None,
             fallback,
+            placement,
         );
     }
 }
@@ -4028,6 +4101,7 @@ fn paint_word_rows(
     rtl: bool,
     override_color: Option<&dyn Fn(usize) -> Color32>,
     fallback: Color32,
+    placement: Placement,
 ) -> f32 {
     // Sub-row heights are the tallest word in each.
     let mut subrow_heights: Vec<f32> = Vec::new();
@@ -4062,14 +4136,14 @@ fn paint_word_rows(
             row_start_x + row_cursor
         };
         row_cursor += w;
-        match override_color {
-            Some(color) => painter.galley_with_override_text_color(
-                pos2(x, y_off),
-                galley.clone(),
-                color(word_indices.get(index).copied().unwrap_or(index)),
-            ),
-            None => painter.galley(pos2(x, y_off), galley.clone(), fallback),
-        }
+        paint_galley(
+            painter,
+            placement,
+            pos2(x, y_off),
+            galley.clone(),
+            fallback,
+            override_color.map(|color| color(word_indices.get(index).copied().unwrap_or(index))),
+        );
     }
     subrow_heights.iter().sum()
 }
@@ -4085,17 +4159,32 @@ fn paint_aligned_galley(
     y: f32,
     alignment: Align,
     fallback: Color32,
+    placement: Placement,
 ) {
     if galley.rows.len() <= 1 {
         let x = aligned_x(content, galley.size().x, alignment);
-        painter.galley(pos2(x, y), galley.clone(), fallback);
+        paint_galley(
+            painter,
+            placement,
+            pos2(x, y),
+            galley.clone(),
+            fallback,
+            None,
+        );
         return;
     }
     for placed in &galley.rows {
         let mut single = (**galley).clone();
         single.rows = vec![placed.clone()];
         let x = aligned_x(content, placed.row.size.x, alignment) - placed.pos.x;
-        painter.galley(pos2(x, y), std::sync::Arc::new(single), fallback);
+        paint_galley(
+            painter,
+            placement,
+            pos2(x, y),
+            std::sync::Arc::new(single),
+            fallback,
+            None,
+        );
     }
 }
 
@@ -4348,7 +4437,9 @@ fn centred_stack(
         (distance < 0 && -distance > i32::try_from(before).unwrap_or(0))
             || distance > i32::try_from(after).unwrap_or(0)
     };
-    let grown_for = |index: usize| -> f32 {
+    // A row's growth right now, and whether its animation is still running:
+    // only a moving line is painted off the pixel grid (see `Placement`).
+    let grown_for = |index: usize| -> (f32, bool) {
         let target = if index == active {
             ACTIVE_GROWTH
         } else if is_next_up(index) {
@@ -4360,12 +4451,13 @@ fn centred_stack(
             &ctx,
             row_transition_seconds(anim_index(index), tempo_period) as f32,
         );
-        animated_value(
+        let scale = animated_value(
             &ctx,
             ui.make_persistent_id(("lyric-growth", salt, uri, index)),
             target,
             duration,
-        )
+        );
+        (scale, (scale - target).abs() > 1e-4)
     };
     // Colour rides the same tempo-scaled transition as the growth, as
     // the reference's single CSS transition does.
@@ -4400,6 +4492,9 @@ fn centred_stack(
         pause: bool,
         main_color: Color32,
         in_range: bool,
+        /// The row's growth is still animating: its words move by fractions
+        /// of a pixel per frame, so it paints off the pixel grid.
+        growing: bool,
     }
     let painter = ui.painter().clone();
     let mut prepared: Vec<Prepared> = Vec::new();
@@ -4449,6 +4544,7 @@ fn centred_stack(
                 pause: row.pause(),
                 main_color: colours.quiet,
                 in_range: false,
+                growing: false,
             });
             continue;
         }
@@ -4460,10 +4556,11 @@ fn centred_stack(
                 pause: true,
                 main_color: colours.quiet,
                 in_range: true,
+                growing: false,
             });
             continue;
         }
-        let grown = grown_for(index);
+        let (grown, growing) = grown_for(index);
         let lit = lit_for(index, active_look);
         let nextup_lit = animated_value(
             &ctx,
@@ -4514,6 +4611,7 @@ fn centred_stack(
             pause: row.pause(),
             main_color,
             in_range: true,
+            growing,
         });
     }
     let heights: Vec<f32> = prepared.iter().map(|row| row.slot_height).collect();
@@ -4594,6 +4692,10 @@ fn centred_stack(
         (now_s - anim.started_s) * 1000.0,
         anim.duration_ms,
     );
+    // The stack glides by fractions of a pixel per frame too; while it does,
+    // every row on screen is moving, not just the one that grows.
+    let gliding =
+        (now_s - anim.started_s) * 1000.0 < anim.duration_ms && (anim.to - anim.from).abs() > 0.01;
     if (now_s - anim.started_s) * 1000.0 < anim.duration_ms {
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
@@ -4734,6 +4836,11 @@ fn centred_stack(
                 alignment,
                 Some(&word_color),
                 fallback,
+                if item.growing || gliding {
+                    Placement::Continuous
+                } else {
+                    Placement::Snapped
+                },
             );
         }
         // The timers ride the row's right edge.
@@ -5010,6 +5117,10 @@ fn scrolling_list(
                         alignment,
                         Some(&word_color),
                         effective,
+                        // Rows here are always laid out at scale 1.0 (no
+                        // growth in the scrolling list), so nothing moves
+                        // sub-pixel within a row: crisp grid text.
+                        Placement::Snapped,
                     );
                 }
                 if focused {
@@ -5100,6 +5211,7 @@ fn unsynced_rows(
                     alignment,
                     None,
                     palette.text,
+                    Placement::Snapped,
                 );
                 if response.hovered() {
                     let y = rect.top() + visual.ruby_height + visual.main_height + 2.0;
@@ -6181,6 +6293,7 @@ mod tests {
                     egui::Align::Max,
                     None,
                     egui::Color32::WHITE,
+                    super::Placement::Snapped,
                 );
             },
         );
@@ -6600,6 +6713,319 @@ mod tests {
                 height_at(&frames, 2900, 1).unwrap_or(0.0)
                     > height_at(&frames, 1500, 1).unwrap_or(0.0),
                 "range [{before}, {after}] next line did not pre-scale before the swap"
+            );
+        }
+    }
+
+    /// A growing line re-places its words every frame by fractions of a
+    /// pixel. epaint rounds a text shape's origin to the physical pixel grid
+    /// when it tessellates, so painting each word at its plain position turned
+    /// that growth into whole-pixel steps: the words stalled, then jumped up
+    /// to two pixels in one frame, and their spacing repeated itself for
+    /// frames at a time. The paint now keeps the rounded-off fraction on the
+    /// finished shape, so every frame of the growth moves every word, and the
+    /// settled line goes back onto the grid for crisp text.
+    ///
+    /// Frame-stepping harness at the user's interface zoom (1.1, so a physical
+    /// pixel is 0.909 points), 60 frames a second across the swap.
+    #[test]
+    fn a_growing_line_moves_its_words_in_sub_pixel_steps() {
+        use super::{RowColours, TimedRow};
+        use crate::app::{App, AppOptions};
+        use crate::lyrics_view::{ComposedLine, RichText};
+        use crate::paths::AppDirs;
+        /// One frame's growing row: each word's painted left edge and its
+        /// after-tessellation transform, and the row's painted ink height.
+        struct Snapshot {
+            words: Vec<(String, f32, egui::emath::TSTransform)>,
+            ink: f32,
+        }
+        let root =
+            std::env::temp_dir().join(format!("spotifast-grow-harness-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let waker = crate::backend::Waker::default();
+        let mut app = App::new(
+            &waker,
+            AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            crate::settings::Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        app.reveal_theme_changes = false;
+        let rows: Vec<TimedRow> = [
+            "zero alpha",
+            "wider line of words that grows",
+            "two gamma",
+            "three delta",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(index, text)| {
+            TimedRow::Text(ComposedLine {
+                main: RichText::plain(text.to_string()),
+                stacked: None,
+                below: None,
+                at_ms: Some(index as u32 * 3000),
+                end_at_ms: None,
+            })
+        })
+        .collect();
+        let colours = RowColours {
+            active: egui::Color32::WHITE,
+            quiet: egui::Color32::GRAY,
+            next_up: egui::Color32::LIGHT_GRAY,
+        };
+        let content = egui::Rect::from_min_size(egui::pos2(100.0, 0.0), egui::vec2(900.0, 600.0));
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.set_pixels_per_point(1.1);
+        // The zoom takes effect inside the frame, so keep the value asked for.
+        let ppp = 1.1f32;
+        let mut frames: Vec<Snapshot> = Vec::new();
+        let steps = 60u32;
+        let (start_ms, end_ms) = (2900u32, 3600u32);
+        for frame in 0..=((end_ms - start_ms) * steps / 1000) {
+            let position = start_ms + frame * 1000 / steps;
+            let active = crate::lyrics_view::active_line_index(&rows, position).unwrap_or(0);
+            let lead_ms = crate::lyrics_view::next_up_lead_ms(1.0);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    time: Some(f64::from(position) / 1000.0),
+                    ..Default::default()
+                },
+                |ui| {
+                    let is_next_up = |index: usize| {
+                        crate::lyrics_view::next_up_armed(&rows, active, position, lead_ms, false)
+                            == Some(index)
+                    };
+                    super::centred_stack(
+                        &mut app,
+                        ui,
+                        &crate::theme::Palette::dark(),
+                        content,
+                        "grow",
+                        "spotify:track:grow",
+                        &rows,
+                        active,
+                        position,
+                        32.0,
+                        &colours,
+                        egui::Align::Center,
+                        false,
+                        &is_next_up,
+                        0.25,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            let mut snapshot = Snapshot {
+                words: Vec::new(),
+                ink: 0.0,
+            };
+            fn collect(
+                shape: &egui::epaint::Shape,
+                transform: egui::emath::TSTransform,
+                snapshot: &mut Snapshot,
+                ink: &mut Option<(f32, f32)>,
+            ) {
+                match shape {
+                    egui::Shape::Text(text) => {
+                        let name = text.galley.job.text.as_str();
+                        if name == "wider" || name == "grows" {
+                            snapshot
+                                .words
+                                .push((name.to_string(), text.pos.x, transform));
+                        }
+                        if name == "wider" || name == "line" || name == "grows" {
+                            for placed in &text.galley.rows {
+                                for vertex in &placed.row.visuals.mesh.vertices {
+                                    let y = placed.pos.y + vertex.pos.y;
+                                    let (lo, hi) = ink.get_or_insert((y, y));
+                                    *lo = lo.min(y);
+                                    *hi = hi.max(y);
+                                }
+                            }
+                        }
+                    }
+                    egui::Shape::Vec(inner) => {
+                        for shape in inner {
+                            collect(shape, transform, snapshot, ink);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut ink = None;
+            for clipped in &output.shapes {
+                collect(
+                    &clipped.shape,
+                    clipped.transform_after_tessellation,
+                    &mut snapshot,
+                    &mut ink,
+                );
+            }
+            if let Some((lo, hi)) = ink {
+                snapshot.ink = hi - lo;
+            }
+            frames.push(snapshot);
+        }
+        // A word's position as epaint shows it: the shape's origin snapped to
+        // the pixel grid, then the after-tessellation transform.
+        let painted_x = |frame: &Snapshot, word: &str| -> Option<f32> {
+            frame
+                .words
+                .iter()
+                .find(|(name, _, _)| name == word)
+                .map(|(_, x, transform)| {
+                    let snapped = egui::Pos2::new(
+                        egui::emath::GuiRounding::round_to_pixels(*x, ppp),
+                        egui::emath::GuiRounding::round_to_pixels(0.0, ppp),
+                    );
+                    (*transform * snapped).x
+                })
+        };
+        let mut spacing: Vec<f32> = Vec::new();
+        let mut heights: Vec<f32> = Vec::new();
+        for frame in &frames {
+            let (Some(wider), Some(grows)) = (painted_x(frame, "wider"), painted_x(frame, "grows"))
+            else {
+                continue;
+            };
+            spacing.push(grows - wider);
+            heights.push(frame.ink);
+        }
+        assert!(spacing.len() > 30, "the harness must see the row grow");
+        // The growth runs while the painted ink height changes: on every such
+        // frame the words must move too.
+        let mut stalls = 0usize;
+        let mut steps: Vec<f32> = Vec::new();
+        for index in 1..spacing.len() {
+            let height_moved = (heights[index] - heights[index - 1]).abs() > 1e-4;
+            let spacing_moved = (spacing[index] - spacing[index - 1]).abs() > 1e-4;
+            if spacing_moved {
+                steps.push((spacing[index] - spacing[index - 1]).abs());
+            }
+            if height_moved && !spacing_moved {
+                stalls += 1;
+            }
+        }
+        assert_eq!(
+            stalls, 0,
+            "the growing line held its words still for {stalls} frame(s): the pixel grid ate the sub-pixel step"
+        );
+        let mut distinct = spacing.clone();
+        distinct.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        distinct.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        assert!(
+            distinct.len() >= 20,
+            "the growing line's spacing took only {} distinct values: it steps, it does not slide",
+            distinct.len()
+        );
+        let max_step = steps.iter().copied().fold(0.0f32, f32::max);
+        assert!(
+            max_step <= 1.6,
+            "one frame moved the words {max_step:.3}px (a snapped grid jump is up to 1.8px here)"
+        );
+        // Growing a line only ever widens the gap between its words: a
+        // backward step is the grid rounding one word behind its neighbour.
+        let mut backward = 0.0f32;
+        for index in 1..spacing.len() {
+            backward = backward.max(spacing[index - 1] - spacing[index]);
+        }
+        assert!(
+            backward < 1e-3,
+            "the growing line's word spacing moved backwards by {backward:.3}px"
+        );
+        // For the record: what the same frames would look like if each word
+        // were left on the pixel grid (the old paint): rounded-off steps that
+        // repeat for frames at a time.
+        let grid_spacing: Vec<f32> = frames
+            .iter()
+            .filter_map(|frame| {
+                let (a, b) = (
+                    frame.words.iter().find(|(w, _, _)| w == "wider")?,
+                    frame.words.iter().find(|(w, _, _)| w == "grows")?,
+                );
+                let ideal = |(_, x, transform): &(String, f32, egui::emath::TSTransform)| {
+                    egui::emath::GuiRounding::round_to_pixels(
+                        (*transform * egui::pos2(*x, 0.0)).x,
+                        ppp,
+                    )
+                };
+                Some(ideal(b) - ideal(a))
+            })
+            .collect();
+        let mut grid_stalls = 0usize;
+        let mut grid_distinct = grid_spacing.clone();
+        for index in 1..grid_spacing.len() {
+            if (heights[index] - heights[index - 1]).abs() > 1e-4
+                && (grid_spacing[index] - grid_spacing[index - 1]).abs() < 1e-4
+            {
+                grid_stalls += 1;
+            }
+        }
+        grid_distinct.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        grid_distinct.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        let mut grid_backward = 0.0f32;
+        for index in 1..grid_spacing.len() {
+            grid_backward = grid_backward.max(grid_spacing[index - 1] - grid_spacing[index]);
+        }
+        let grid_max_step = (1..grid_spacing.len())
+            .map(|index| (grid_spacing[index] - grid_spacing[index - 1]).abs())
+            .fold(0.0f32, f32::max);
+        eprintln!(
+            "growing line: painted {} distinct, {stalls} stalls, max step {max_step:.3}; \
+             on the pixel grid alone {} distinct, {grid_stalls} stalls, max step {grid_max_step:.3}, \
+             backwards {grid_backward:.3}",
+            distinct.len(),
+            grid_distinct.len()
+        );
+        // The ramp of painted ink height is finely graded, not a few integer
+        // pixel sizes.
+        let mut distinct_heights = heights.clone();
+        distinct_heights.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        distinct_heights.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
+        assert!(
+            distinct_heights.len() >= 18,
+            "the line's painted height took only {} distinct values",
+            distinct_heights.len()
+        );
+        let max_height_step = heights
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_height_step <= 0.12,
+            "one frame grew the line {max_height_step:.3}px: the ramp is stepped"
+        );
+        eprintln!(
+            "growing line ink: {} distinct heights, max frame step {max_height_step:.3}px",
+            distinct_heights.len()
+        );
+        // At rest the line is back on the pixel grid: crisp text.
+        let settled = frames.last().expect("the harness ran");
+        for (_, x, transform) in &settled.words {
+            assert_eq!(
+                *transform,
+                egui::emath::TSTransform::IDENTITY,
+                "a settled line must paint on the pixel grid, not resampled"
+            );
+            let grid = egui::emath::GuiRounding::round_to_pixels(*x, ppp);
+            assert!(
+                (grid - *x).abs() < 1e-3,
+                "a settled word must sit on the pixel grid: {x} vs {grid}"
             );
         }
     }
