@@ -7231,34 +7231,43 @@ impl<'a> SweepTranslator<'a> {
             .collect()
     }
 
-    /// Ends the sweep at stream close. On transport failure every queued
-    /// provider the stream never answered first reads as a miss, so the
-    /// overlay finishes instead of spinning rows forever; either way the
-    /// one `Settled` lands here, after every late frame.
-    fn finish(&mut self, queue: &[String], transport_failure: bool) {
+    /// The sweep's unanswered providers, at stream close. On transport
+    /// failure every queued provider the stream never answered reads as a
+    /// miss, so the overlay finishes instead of spinning rows forever.
+    /// Rows only: the settle waits until no row can arrive any more.
+    fn finish_misses(&mut self, queue: &[String], transport_failure: bool) {
         use crate::lyrics_view::LyricsSweepEvent;
         let session = self.session;
-        if transport_failure {
-            let found_ids = self.found_ids();
-            for id in queue {
-                if !self.seen_outcome.contains(id) && !found_ids.contains(id) {
-                    if !self.seen_try.contains(id) {
-                        self.pump.progress(LyricsSweepEvent::Try {
-                            session,
-                            id: id.clone(),
-                        });
-                    }
-                    self.pump.progress(LyricsSweepEvent::MissRow {
-                        session,
-                        id: id.clone(),
-                        reason: "server unreachable".to_string(),
-                    });
-                }
-            }
+        if !transport_failure {
+            return;
         }
         let found_ids = self.found_ids();
-        self.pump
-            .progress(LyricsSweepEvent::Settled { session, found_ids });
+        for id in queue {
+            if !self.seen_outcome.contains(id) && !found_ids.contains(id) {
+                if !self.seen_try.contains(id) {
+                    self.pump.progress(LyricsSweepEvent::Try {
+                        session,
+                        id: id.clone(),
+                    });
+                }
+                self.pump.progress(LyricsSweepEvent::MissRow {
+                    session,
+                    id: id.clone(),
+                    reason: "server unreachable".to_string(),
+                });
+            }
+        }
+    }
+
+    /// The one `Settled`, after every late frame and every fallback row
+    /// has landed: a settled block accepts no further rows.
+    fn settle(&mut self) {
+        use crate::lyrics_view::LyricsSweepEvent;
+        let found_ids = self.found_ids();
+        self.pump.progress(LyricsSweepEvent::Settled {
+            session: self.session,
+            found_ids,
+        });
     }
 }
 
@@ -7486,10 +7495,16 @@ async fn run_server_sweep(
     if promoted_now(pump) {
         promote_paint(pump, &translator.stored);
     }
-    translator.finish(&sweep_queue, transport_failure);
+    translator.finish_misses(&sweep_queue, transport_failure);
     if transport_failure && translator.stored.is_empty() {
-        return LyricsFetchOutcome::Fallback;
+        // Nothing may be shown from the server, so the data fallback gets
+        // its turn. It sends its own row and the block's only settle; a
+        // prefetch answers nobody and settles here itself.
+        if !prefetch || !pump.paint_waiters().is_empty() {
+            return LyricsFetchOutcome::Fallback;
+        }
     }
+    translator.settle();
     LyricsFetchOutcome::Done(translator.stored)
 }
 
@@ -12035,7 +12050,8 @@ mod tests {
             slots: vec!["synced".to_string()],
             payload: Some(payload("late words")),
         });
-        translator.finish(&["slow".to_string()], false);
+        translator.finish_misses(&["slow".to_string()], false);
+        translator.settle();
         let rest: Vec<_> = receiver.try_iter().collect();
         let kinds: Vec<String> = rest
             .iter()
@@ -12092,6 +12108,62 @@ mod tests {
                 event: LyricsSweepEvent::Settled { .. },
                 ..
             }
+        ));
+    }
+
+    /// A transport failure marks the unanswered providers as misses but
+    /// leaves the block unsettled, so the data fallback's own row lands
+    /// before the one settle instead of on a finished block.
+    #[test]
+    fn a_transport_failure_leaves_the_settle_to_the_fallback() {
+        use crate::lyrics_view::LyricsSweepEvent;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let pump = LyricsPump {
+            events: sender,
+            uri: "spotify:track:x".to_string(),
+            generation: 1,
+            session: 1,
+            live_check: None,
+        };
+        let mut translator = SweepTranslator {
+            pump: &pump,
+            session: 1,
+            prefetch: false,
+            uri: "spotify:track:x".to_string(),
+            cache_dir: std::path::PathBuf::from("."),
+            server_version: "1.0.0".to_string(),
+            seen_try: Vec::new(),
+            seen_outcome: Vec::new(),
+            stored: Vec::new(),
+            done_seen: false,
+        };
+        translator.finish_misses(&["a".to_string()], true);
+        let events: Vec<_> = receiver.try_iter().collect();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            Event::LyricsProgress {
+                event: LyricsSweepEvent::MissRow { id, .. },
+                ..
+            } if id == "a"
+        )));
+        assert!(
+            !events.iter().any(|event| matches!(
+                event,
+                Event::LyricsProgress {
+                    event: LyricsSweepEvent::Settled { .. },
+                    ..
+                }
+            )),
+            "the block stays open for the fallback",
+        );
+        translator.settle();
+        let settled: Vec<_> = receiver.try_iter().collect();
+        assert!(matches!(
+            settled.last(),
+            Some(Event::LyricsProgress {
+                event: LyricsSweepEvent::Settled { .. },
+                ..
+            })
         ));
     }
 
