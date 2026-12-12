@@ -367,13 +367,34 @@ impl WireEvent {
     }
 }
 
+/// The largest single SSE frame accepted from the lyric server. A frame is
+/// one provider event; anything larger is a broken or hostile stream.
+const MAX_FRAME_BYTES: usize = 1 << 20;
+/// The most bytes a whole sweep stream may deliver.
+const MAX_STREAM_BYTES: usize = 4 << 20;
+/// A sweep never runs longer than this, however long the server trickles
+/// keepalives: a parked provider needs PARK_MS, so the cap is generous but
+/// finite.
+const MAX_SWEEP: Duration = Duration::from_secs(180);
+
 /// Incremental SSE frame splitter: bytes in, complete frame texts out.
 /// Frames are split on a blank line in any line-ending style (LF, CRLF or
 /// CR), and each frame is decoded once, so a multi-byte character split
 /// across two TCP chunks is never mangled.
-#[derive(Default)]
 struct SseFramer {
     buffer: Vec<u8>,
+    /// Largest frame accepted; an endless unterminated frame must not grow
+    /// the buffer without bound.
+    max_frame: usize,
+}
+
+impl Default for SseFramer {
+    fn default() -> Self {
+        Self {
+            buffer: Vec::new(),
+            max_frame: MAX_FRAME_BYTES,
+        }
+    }
 }
 
 impl SseFramer {
@@ -382,9 +403,16 @@ impl SseFramer {
         let mut frames = Vec::new();
         while let Some((end, separator)) = frame_boundary(&self.buffer) {
             let frame: Vec<u8> = self.buffer.drain(..end + separator).take(end).collect();
-            frames.push(String::from_utf8_lossy(&frame).into_owned());
+            if frame.len() <= self.max_frame {
+                frames.push(String::from_utf8_lossy(&frame).into_owned());
+            }
         }
         frames
+    }
+
+    /// The bytes of an unterminated frame held so far.
+    fn buffered_bytes(&self) -> usize {
+        self.buffer.len()
     }
 
     /// The trailing frame with no blank-line terminator, when one is left.
@@ -393,6 +421,11 @@ impl SseFramer {
         (!rest.iter().all(u8::is_ascii_whitespace))
             .then(|| String::from_utf8_lossy(&rest).into_owned())
     }
+}
+
+/// Whether the sweep has run past its total deadline.
+fn sweep_deadline_exceeded(elapsed: Duration) -> bool {
+    elapsed >= MAX_SWEEP
 }
 
 /// Where the next frame ends and how long its blank-line separator is.
@@ -561,7 +594,12 @@ pub async fn sweep<F: FnMut(WireEvent)>(
         done_seen: false,
     };
     let mut buffer = SseFramer::default();
+    let started = std::time::Instant::now();
+    let mut received = 0usize;
     loop {
+        if sweep_deadline_exceeded(started.elapsed()) {
+            anyhow::bail!("lyric server sweep exceeded its deadline");
+        }
         let chunk = match tokio::time::timeout(chunk_timeout, response.chunk()).await {
             Ok(Ok(Some(bytes))) => bytes,
             Ok(Ok(None)) => break,
@@ -570,7 +608,15 @@ pub async fn sweep<F: FnMut(WireEvent)>(
             }
             Err(_) => anyhow::bail!("lyric server stream stalled"),
         };
-        for frame in buffer.push(&chunk) {
+        received = received.saturating_add(chunk.len());
+        if received > MAX_STREAM_BYTES {
+            anyhow::bail!("lyric server stream too large");
+        }
+        let frames = buffer.push(&chunk);
+        if buffer.buffered_bytes() > MAX_FRAME_BYTES {
+            anyhow::bail!("lyric server sent an oversized frame");
+        }
+        for frame in frames {
             if let Some(event) = parse_frame(&frame) {
                 if let WireEvent::Done { hits, .. } = &event {
                     outcome.done_seen = true;
@@ -626,6 +672,21 @@ mod tests {
         assert_eq!(frames.len(), 1);
         assert!(frames[0].contains("café"), "character mangled: {frames:?}");
         assert!(parse_frame(&frames[0]).is_some());
+    }
+
+    /// The stream is bounded: an oversized frame is dropped and an
+    /// unterminated frame is visible to the loop's size check, and the
+    /// sweep has a total deadline beyond the per-chunk timeout.
+    #[test]
+    fn a_sweep_stream_is_bounded_in_size_and_time() {
+        let mut framer = SseFramer::default();
+        let huge = vec![b'x'; MAX_FRAME_BYTES + 10];
+        assert!(framer.push(&huge).is_empty(), "oversized frame emitted");
+        let mut framer = SseFramer::default();
+        framer.push(&vec![b'y'; MAX_FRAME_BYTES + 1]);
+        assert!(framer.buffered_bytes() > MAX_FRAME_BYTES);
+        assert!(!sweep_deadline_exceeded(MAX_SWEEP - Duration::from_secs(1)));
+        assert!(sweep_deadline_exceeded(MAX_SWEEP));
     }
 
     #[test]
