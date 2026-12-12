@@ -1329,8 +1329,9 @@ fn weaker_letter(mode: LyricsMode) -> &'static str {
 // ---- Conversions menu -------------------------------------------------------
 
 /// The Conversions panel: provider, display placement, language override,
-/// display mode and the convert toggle as label-left/dropdown-right rows,
-/// with the detection thresholds below.
+/// display mode and the convert toggle as label-left/dropdown-right rows
+/// — exactly the reference menu's items (detection rates live only on
+/// the Settings page there too).
 fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let locale = app.locale;
     let response = cluster_icon_button(ui, palette, Icon::Globe, &gettext(locale, "Translation"));
@@ -1361,15 +1362,11 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
     let display = settings.lyrics_translation_display;
     let override_code = settings.lyrics_detect_language_override.clone();
     let convert_on = settings.lyrics_convert;
-    let ja_threshold = settings.lyrics_ja_threshold;
-    let hans_threshold = settings.lyrics_hans_threshold;
     let mut new_source: Option<String> = None;
     let mut new_display: Option<crate::settings::LyricsTranslationDisplay> = None;
     let mut new_override: Option<String> = None;
     let mut new_mode: Option<String> = None;
     let mut new_convert: Option<bool> = None;
-    let mut new_ja: Option<u32> = None;
-    let mut new_hans: Option<u32> = None;
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-translation-menu"))
         .close_on_click_outside(true)
@@ -1538,46 +1535,9 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                 panel_row(ui, palette, locale, &gettext(locale, "Convert"), |ui| {
                     panel_toggle(ui, convert_on, &mut new_convert);
                 });
-                panel_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Japanese detection"),
-                    |ui| {
-                        let (minus, plus) = panel_stepper(
-                            ui,
-                            palette,
-                            &format!("{ja_threshold}%"),
-                            &gettext(locale, "Decrease"),
-                            &gettext(locale, "Increase"),
-                        );
-                        if minus || plus {
-                            let next = (ja_threshold as i32 + step_delta(minus, plus, 5.0) as i32)
-                                .clamp(0, 100) as u32;
-                            new_ja = Some(next);
-                        }
-                    },
-                );
-                panel_row(
-                    ui,
-                    palette,
-                    locale,
-                    &gettext(locale, "Simplified detection"),
-                    |ui| {
-                        let (minus, plus) = panel_stepper(
-                            ui,
-                            palette,
-                            &format!("{hans_threshold}%"),
-                            &gettext(locale, "Decrease"),
-                            &gettext(locale, "Increase"),
-                        );
-                        if minus || plus {
-                            let next = (hans_threshold as i32 + step_delta(minus, plus, 5.0) as i32)
-                                .clamp(0, 100) as u32;
-                            new_hans = Some(next);
-                        }
-                    },
-                );
+                // Detection rates are not menu controls (the reference
+                // exposes them only on the Settings page, Advanced);
+                // they stay settings with the reference defaults.
             });
         });
     if let Some(source) = new_source {
@@ -1601,12 +1561,6 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
     }
     if let Some(on) = new_convert {
         app.actions.push(Action::SetLyricsConvert(on));
-    }
-    if let Some(threshold) = new_ja {
-        app.actions.push(Action::SetLyricsJaThreshold(threshold));
-    }
-    if let Some(threshold) = new_hans {
-        app.actions.push(Action::SetLyricsHansThreshold(threshold));
     }
 }
 
