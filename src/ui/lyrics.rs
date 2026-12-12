@@ -3726,6 +3726,11 @@ fn centred_stack(
             ),
         )
     };
+    // Compact adopts the scrolling list's pitch: slot height plus the
+    // item spacing egui puts between allocated rows in flow layout
+    // (the scrolling list's natural pitch), so both behaviours share
+    // that spacing, direction included.
+    let pitch_extra = ui.spacing().item_spacing.y;
     // First pass: heights (padding rows take one nominal line; hidden
     // pauses take none; real rows account their sub-lines).
     struct Prepared {
@@ -3776,11 +3781,11 @@ fn centred_stack(
             };
             prepared.push(Prepared {
                 visual: RowVisual::empty(),
-                slot_height: if row.pause() {
+                slot_height: (if row.pause() {
                     line_slot_height(font_size, font_size)
                 } else {
                     line_slot_height(measured, font_size)
-                },
+                }) + pitch_extra,
                 focused,
                 pause: row.pause(),
                 main_color: colours.quiet,
@@ -3844,7 +3849,7 @@ fn centred_stack(
                 content_height,
                 if row.pause() { 1.0 } else { grown },
                 font_size,
-            ),
+            ) + pitch_extra,
             focused,
             pause: row.pause(),
             main_color,
@@ -4160,10 +4165,6 @@ fn scrolling_list(
         egui::Vec2b::new(false, true),
         |ui| {
             ui.set_width(content.width());
-            // Pitch is the slot height alone: no extra item spacing
-            // between rows (the centred stack stacks by slot tops, so
-            // both behaviours then share one line pitch).
-            ui.spacing_mut().item_spacing.y = 0.0;
             ui.add_space(padding);
             let painter = ui.painter().clone();
             for (index, row) in rows.iter().enumerate() {
@@ -4333,7 +4334,6 @@ fn unsynced_rows(
         egui::Vec2b::new(false, true),
         |ui| {
             ui.set_width(content.width());
-            ui.spacing_mut().item_spacing.y = 0.0;
             ui.add_space(padding.min(80.0));
             let painter = ui.painter().clone();
             for line in rows {
