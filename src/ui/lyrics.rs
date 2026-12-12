@@ -4188,6 +4188,10 @@ fn scrolling_list(
         egui::Vec2b::new(false, true),
         |ui| {
             ui.set_width(content.width());
+            // Pitch is the slot height alone: no extra item spacing
+            // between rows (the centred stack stacks by slot tops, so
+            // both behaviours then share one line pitch).
+            ui.spacing_mut().item_spacing.y = 0.0;
             ui.add_space(padding);
             let painter = ui.painter().clone();
             for (index, row) in rows.iter().enumerate() {
@@ -4357,6 +4361,7 @@ fn unsynced_rows(
         egui::Vec2b::new(false, true),
         |ui| {
             ui.set_width(content.width());
+            ui.spacing_mut().item_spacing.y = 0.0;
             ui.add_space(padding.min(80.0));
             let painter = ui.painter().clone();
             for line in rows {
