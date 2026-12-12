@@ -4121,11 +4121,67 @@ fn timed_rows(
 /// The centred stack's own swap animation state (see
 /// `crate::lyrics_view::swap_offset`): from the displayed offset at
 /// retarget time to the new target, over the transition duration.
+/// One animated value for the lyrics transitions, from `from` to `to`
+/// over `seconds` (a linear remap, the same curve egui's own value
+/// animation uses). The tempo setting can change while an animation
+/// runs (the track-tempo override), and egui would then re-measure the
+/// elapsed time against the new duration and jump the value; this
+/// restarts from the displayed value instead, so a tempo change alters
+/// the rate from that point on and never moves the picture.
+#[derive(Clone, Copy)]
+struct TimedAnimation {
+    from: f32,
+    to: f32,
+    started_s: f64,
+    seconds: f32,
+}
+
+fn animated_value(ctx: &egui::Context, id: egui::Id, target: f32, seconds: f32) -> f32 {
+    let now_s = ctx.input(|input| input.time);
+    let seconds = seconds.max(0.0);
+    let mut anim = ctx
+        .data_mut(|data| data.get_temp::<TimedAnimation>(id))
+        .unwrap_or(TimedAnimation {
+            from: target,
+            to: target,
+            started_s: now_s,
+            seconds,
+        });
+    let value = timed_animation_value(&anim, now_s);
+    let moved = (anim.to - target).abs() > 1e-4;
+    let retimed =
+        (anim.seconds - seconds).abs() > 1e-4 && now_s - anim.started_s < f64::from(anim.seconds);
+    if moved || retimed {
+        anim = TimedAnimation {
+            from: value,
+            to: target,
+            started_s: now_s,
+            seconds,
+        };
+    }
+    ctx.data_mut(|data| data.insert_temp(id, anim));
+    if (value - target).abs() > 1e-4 {
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+    }
+    value
+}
+
+fn timed_animation_value(anim: &TimedAnimation, now_s: f64) -> f32 {
+    if anim.seconds <= 0.0 {
+        return anim.to;
+    }
+    let elapsed = now_s - anim.started_s;
+    #[allow(clippy::cast_possible_truncation)]
+    let t = (elapsed / f64::from(anim.seconds)).clamp(0.0, 1.0) as f32;
+    anim.from + (anim.to - anim.from) * t
+}
+
 #[derive(Clone)]
 struct SwapAnim {
     from: f32,
     to: f32,
     started_s: f64,
+    duration_ms: f64,
 }
 
 /// The previous frame's laid-out stack, kept so a re-anchored window
@@ -4180,7 +4236,8 @@ fn centred_stack(
             &ctx,
             row_transition_seconds(anim_index(index), tempo_period) as f32,
         );
-        ctx.animate_value_with_time(
+        animated_value(
+            &ctx,
             ui.make_persistent_id(("lyric-growth", salt, uri, index)),
             target,
             duration,
@@ -4189,13 +4246,15 @@ fn centred_stack(
     // Colour rides the same tempo-scaled transition as the growth, as
     // the reference's single CSS transition does.
     let lit_for = |index: usize, focused_look: bool| -> f32 {
-        ctx.animate_bool_with_time(
+        let duration = crate::motion::seconds(
+            &ctx,
+            row_transition_seconds(anim_index(index), tempo_period) as f32,
+        );
+        animated_value(
+            &ctx,
             ui.make_persistent_id(("lyric-lit", salt, uri, index)),
-            focused_look,
-            crate::motion::seconds(
-                &ctx,
-                row_transition_seconds(anim_index(index), tempo_period) as f32,
-            ),
+            if focused_look { 1.0 } else { 0.0 },
+            duration,
         )
     };
     // Compact adopts the scrolling list's pitch: slot height plus the
@@ -4282,9 +4341,10 @@ fn centred_stack(
         }
         let grown = grown_for(index);
         let lit = lit_for(index, active_look);
-        let nextup_lit = ctx.animate_bool_with_time(
+        let nextup_lit = animated_value(
+            &ctx,
             ui.make_persistent_id(("lyric-nextup", salt, uri, index)),
-            is_next_up(index),
+            if is_next_up(index) { 1.0 } else { 0.0 },
             crate::motion::seconds(
                 &ctx,
                 row_transition_seconds(anim_index(index), tempo_period) as f32,
@@ -4371,12 +4431,13 @@ fn centred_stack(
             from: target_offset,
             to: target_offset,
             started_s: now_s,
+            duration_ms: offset_duration_ms,
         });
     let displayed = crate::lyrics_view::swap_offset(
         anim.from,
         anim.to,
         (now_s - anim.started_s) * 1000.0,
-        offset_duration_ms,
+        anim.duration_ms,
     );
     // The layout jump of the new active line across the re-anchored
     // window, used to keep the picture continuous at the swap frame.
@@ -4389,11 +4450,17 @@ fn centred_stack(
             Some(old_top.1 - new_top)
         })
         .unwrap_or(0.0);
-    if (anim.to - target_offset).abs() > 0.01 || reanchor.abs() > 0.01 {
+    // A tempo change (the track-tempo override) may retime the glide
+    // while it runs; restarting from the displayed value changes only
+    // the rate from that point, never the picture.
+    let retimed = (anim.duration_ms - offset_duration_ms).abs() > 0.01
+        && (now_s - anim.started_s) * 1000.0 < anim.duration_ms;
+    if (anim.to - target_offset).abs() > 0.01 || reanchor.abs() > 0.01 || retimed {
         anim = SwapAnim {
             from: displayed + reanchor,
             to: target_offset,
             started_s: now_s,
+            duration_ms: offset_duration_ms,
         };
     }
     ctx.data_mut(|data| data.insert_temp(swap_id, anim.clone()));
@@ -4401,9 +4468,9 @@ fn centred_stack(
         anim.from,
         anim.to,
         (now_s - anim.started_s) * 1000.0,
-        offset_duration_ms,
+        anim.duration_ms,
     );
-    if (now_s - anim.started_s) * 1000.0 < offset_duration_ms {
+    if (now_s - anim.started_s) * 1000.0 < anim.duration_ms {
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
     let window_tops: Vec<(usize, f32)> = (start..end)
@@ -4451,7 +4518,8 @@ fn centred_stack(
         // opacity on its padding line): a line leaving the range keeps
         // a painted presence while it glides out, and the line entering
         // fades in, instead of appearing or vanishing at the swap.
-        let visible = ctx.animate_value_with_time(
+        let visible = animated_value(
+            &ctx,
             ui.make_persistent_id(("lyric-visible", salt, uri, index)),
             if item.in_range { 1.0 } else { 0.0 },
             crate::motion::seconds(
@@ -6520,6 +6588,81 @@ mod tests {
             text_centre(&after, "Current").is_some(),
             "popover closed after picking a dropdown option"
         );
+    }
+
+    /// A tempo change while a transition runs (the track-tempo override)
+    /// must not jump the animated value: the value is continuous, only
+    /// its rate changes. With the override off again, a fresh transition
+    /// runs exactly like one on a view that never had an override.
+    #[test]
+    fn a_tempo_change_mid_transition_never_jumps_the_animation() {
+        fn step(ctx: &egui::Context, id: egui::Id, time: f64, target: f32, seconds: f32) -> f32 {
+            let mut value = 0.0;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| value = super::animated_value(ui.ctx(), id, target, seconds),
+            );
+            output.textures_delta.clear();
+            value
+        }
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let id = egui::Id::unique("tempo-continuity");
+        step(&ctx, id, 0.0, 0.0, 0.40); // seed the quiet value
+        // Frame 4 is 0.25s in: the period drops from 0.40s to 0.10s for
+        // three frames, then returns.
+        let mut values: Vec<f32> = Vec::new();
+        for frame in 0..16 {
+            let seconds = if (4..7).contains(&frame) { 0.10 } else { 0.40 };
+            values.push(step(&ctx, id, 0.05 + f64::from(frame) * 0.05, 1.0, seconds));
+        }
+        eprintln!("frames through the tempo change: {values:?}");
+        for (index, pair) in values.windows(2).enumerate() {
+            assert!(
+                pair[1] >= pair[0] - 1e-4,
+                "value went backwards at frame {index}: {pair:?}"
+            );
+        }
+        // egui's own value animation would re-measure 0.30s against the
+        // new 0.10s and snap to 1.0 here; ours keeps the displayed value
+        // and only changes speed.
+        assert!(
+            values[4] < 0.85,
+            "the tempo change jumped the value to {}: {values:?}",
+            values[4]
+        );
+
+        // The next transition, at the normal period, must run exactly as
+        // it would on a view that never saw an override.
+        let control = egui::Context::default();
+        crate::theme::install(&control);
+        let control_id = egui::Id::unique("tempo-continuity");
+        step(&control, control_id, 0.0, 0.0, 0.40);
+        for frame in 0..16 {
+            step(
+                &control,
+                control_id,
+                0.05 + f64::from(frame) * 0.05,
+                1.0,
+                0.40,
+            );
+        }
+        let mut after = Vec::new();
+        let mut fresh = Vec::new();
+        for frame in 0..9 {
+            let time = 1.0 + f64::from(frame) * 0.05;
+            after.push(step(&ctx, id, time, 0.0, 0.40));
+            fresh.push(step(&control, control_id, time, 0.0, 0.40));
+        }
+        for (frame, (left, right)) in after.iter().zip(fresh.iter()).enumerate() {
+            assert!(
+                (left - right).abs() < 1e-4,
+                "after the override was turned off, frame {frame} ran at {left} instead of {right}: {after:?} vs {fresh:?}"
+            );
+        }
     }
 
     /// A line growing into the sung line keeps its layout at every growth
