@@ -1034,65 +1034,11 @@ fn panel_stepper_locked(ui: &mut egui::Ui, palette: &theme::Palette, readout: &s
     );
 }
 
-/// A dropdown row control: a button naming the current choice which
-/// expands its options inline below it. Inline (not a nested menu
-/// overlay) so opening and choosing can never be read as a click
-/// outside the panel and close it. Returns the chosen value, if any.
-fn panel_dropdown(
-    ui: &mut egui::Ui,
-    palette: &theme::Palette,
-    id: &str,
-    current_label: &str,
-    options: &[(String, String)],
-    selected_value: &str,
-) -> Option<String> {
-    let state_id = ui.make_persistent_id(("lyrics-dropdown-open", id.to_string()));
-    let mut expanded = ui
-        .ctx()
-        .data_mut(|data| data.get_temp::<bool>(state_id))
-        .unwrap_or(false);
-    let mut picked = None;
-    ui.vertical(|ui| {
-        let arrow = if expanded { "▴" } else { "▾" };
-        if theme::soft_button(
-            ui,
-            palette,
-            None,
-            &format!("{current_label} {arrow}"),
-            false,
-        )
-        .clicked()
-        {
-            expanded = !expanded;
-        }
-        if expanded {
-            for (label, value) in options {
-                // A NUL-prefixed value is a display-only entry (the
-                // reference's disabled select options): shown dimmed,
-                // never pickable.
-                if value.starts_with('\0') {
-                    theme::text(ui, label.as_str(), theme::regular(12.0), palette.dim);
-                    continue;
-                }
-                if ui
-                    .selectable_label(selected_value == value.as_str(), label.as_str())
-                    .clicked()
-                {
-                    picked = Some(value.clone());
-                    expanded = false;
-                }
-            }
-        }
-    });
-    ui.ctx()
-        .data_mut(|data| data.insert_temp(state_id, expanded));
-    picked
-}
-
-/// A dropdown for the settings modal: a right-aligned button opening a
-/// normal overlay popup selector. No inline expansion, so opening or
-/// choosing never shifts the modal's layout; the popup closes on
-/// selection or click-outside by itself. Returns the chosen value.
+/// A dropdown anywhere (settings modal, panel menus): a button at the
+/// given width opening a normal overlay popup selector. No inline
+/// expansion, so opening or choosing never shifts the surrounding
+/// layout; the popup closes on selection or click-outside by itself.
+/// Returns the chosen value.
 fn panel_popup_dropdown(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
@@ -1100,12 +1046,13 @@ fn panel_popup_dropdown(
     current_label: &str,
     options: &[(String, String)],
     selected_value: &str,
+    width: f32,
 ) -> Option<String> {
     let mut selected = selected_value.to_string();
     let mut picked = None;
     egui::ComboBox::from_id_salt(id)
         .selected_text(current_label.to_string())
-        .width(150.0)
+        .width(width)
         .show_ui(ui, |ui| {
             for (label, value) in options {
                 if value.starts_with('\0') {
@@ -1264,18 +1211,17 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                             }
                         }
                         let selected_value = current.source_id.clone().unwrap_or_default();
-                        panel_row(ui, palette, locale, &gettext(locale, "Provider"), |ui| {
-                            if let Some(id) = panel_dropdown(
-                                ui,
-                                palette,
-                                "providers",
-                                &current_label,
-                                &options,
-                                &selected_value,
-                            ) {
-                                picked = Some(id);
-                            }
-                        });
+                        if let Some(id) = panel_popup_dropdown(
+                            ui,
+                            palette,
+                            "providers",
+                            &current_label,
+                            &options,
+                            &selected_value,
+                            ui.available_width(),
+                        ) {
+                            picked = Some(id);
+                        }
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -1285,7 +1231,8 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                     locale,
                                     "Find one more",
                                 )))
-                                .fill(palette.surface),
+                                .fill(palette.surface)
+                                .stroke(egui::Stroke::new(1.0, palette.outline)),
                             )
                             .clicked()
                         {
@@ -1295,7 +1242,8 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                         if ui
                             .add(
                                 egui::Button::new(egui::RichText::new(gettext(locale, "Find all")))
-                                    .fill(palette.surface),
+                                    .fill(palette.surface)
+                                    .stroke(egui::Stroke::new(1.0, palette.outline)),
                             )
                             .clicked()
                         {
@@ -1456,13 +1404,14 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                     locale,
                     &gettext(locale, "Translation Provider"),
                     |ui| {
-                        if let Some(value) = panel_dropdown(
+                        if let Some(value) = panel_popup_dropdown(
                             ui,
                             palette,
                             "translation-provider",
                             &current_label,
                             &provider_options,
                             &source,
+                            ui.available_width(),
                         ) {
                             new_source = Some(value);
                         }
@@ -1494,13 +1443,14 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                     locale,
                     &gettext(locale, "Translation Display"),
                     |ui| {
-                        if let Some(value) = panel_dropdown(
+                        if let Some(value) = panel_popup_dropdown(
                             ui,
                             palette,
                             "translation-display",
                             &display_label,
                             &display_options,
                             display_value,
+                            ui.available_width(),
                         ) {
                             new_display = Some(if value == "below" {
                                 crate::settings::LyricsTranslationDisplay::Below
@@ -1535,13 +1485,14 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                     locale,
                     &gettext(locale, "Language Override"),
                     |ui| {
-                        if let Some(value) = panel_dropdown(
+                        if let Some(value) = panel_popup_dropdown(
                             ui,
                             palette,
                             "translation-override",
                             &override_label,
                             &override_options,
                             &override_code,
+                            ui.available_width(),
                         ) {
                             new_override = Some(value);
                         }
@@ -1570,13 +1521,14 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                         locale,
                         &gettext(locale, "Display Mode"),
                         |ui| {
-                            if let Some(value) = panel_dropdown(
+                            if let Some(value) = panel_popup_dropdown(
                                 ui,
                                 palette,
                                 "translation-display-mode",
                                 &current_label,
                                 &mode_options,
                                 current,
+                                ui.available_width(),
                             ) {
                                 new_mode = Some(value);
                             }
@@ -2089,6 +2041,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                         &alignment_label,
                                         &alignment_options,
                                         alignment_value,
+                                        150.0,
                                     ) {
                                         new_alignment = Some(match value.as_str() {
                                             "left" => LyricsAlignment::Left,
@@ -2123,6 +2076,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                         &current_value,
                                         &options,
                                         &current_value,
+                                        150.0,
                                     ) && let Ok(parsed) = value.parse::<u32>()
                                     {
                                         *out = Some(parsed);
@@ -2355,6 +2309,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                                         &label,
                                                         &options,
                                                         &current,
+                                                        150.0,
                                                     ) {
                                                         edited.push((
                                                             provider.id.clone(),
@@ -4989,101 +4944,6 @@ mod tests {
         assert!(transport_tags("x", &[]).is_empty());
     }
 
-    /// A panel dropdown opens inline on click (its options appear in the
-    /// same pass tree, never closing the host panel), and picking an
-    /// option returns its value and collapses it again.
-    #[test]
-    fn a_panel_dropdown_opens_inline_and_picks() {
-        use std::cell::RefCell;
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
-        let palette = crate::theme::Palette::dark();
-        let options: Vec<(String, String)> = vec![
-            ("Alpha".to_string(), "a".to_string()),
-            ("Beta".to_string(), "b".to_string()),
-        ];
-        let picked: RefCell<Option<String>> = RefCell::new(None);
-        let mut pass = 0u64;
-        let mut frame = |events: Vec<egui::Event>| {
-            pass += 1;
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1280.0, 800.0),
-                    )),
-                    time: Some(pass as f64 * 0.1),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    let got = super::panel_dropdown(
-                        ui,
-                        &palette,
-                        "test-dropdown",
-                        "Current",
-                        &options,
-                        "a",
-                    );
-                    *picked.borrow_mut() = got;
-                },
-            );
-            output.textures_delta.clear();
-            output
-        };
-        fn text_centre(output: &egui::FullOutput, wanted: &str) -> Option<egui::Pos2> {
-            fn find(shape: &egui::epaint::Shape, wanted: &str) -> Option<egui::Pos2> {
-                match shape {
-                    egui::Shape::Text(text) if text.galley.job.text.contains(wanted) => {
-                        Some(text.galley.rect.translate(text.pos.to_vec2()).center())
-                    }
-                    egui::Shape::Vec(inner) => inner.iter().find_map(|shape| find(shape, wanted)),
-                    _ => None,
-                }
-            }
-            output
-                .shapes
-                .iter()
-                .find_map(|clipped| find(&clipped.shape, wanted))
-        }
-        let click = |pos: egui::Pos2| {
-            vec![
-                egui::Event::PointerMoved(pos),
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ]
-        };
-        // Layout pass: find the dropdown button by its label.
-        let layout = frame(vec![]);
-        let button = text_centre(&layout, "Current").expect("dropdown button painted");
-        // Click it: options appear inline next pass.
-        let _ = frame(click(button));
-        let opened = frame(vec![]);
-        assert!(
-            text_centre(&opened, "Beta").is_some(),
-            "options did not open inline"
-        );
-        // Pick Beta: the value comes back and the list collapses.
-        let beta = text_centre(&opened, "Beta").expect("Beta option painted");
-        let _ = frame(click(beta));
-        assert_eq!(picked.borrow().as_deref(), Some("b"));
-        let closed = frame(vec![]);
-        assert!(
-            text_centre(&closed, "Beta").is_none(),
-            "options stayed open after picking"
-        );
-    }
-
     /// A settings popup dropdown opens as an overlay (options painted in
     /// the popup layer, layout untouched) and picking returns the value.
     #[test]
@@ -5118,6 +4978,7 @@ mod tests {
                         "Current",
                         &options,
                         "a",
+                        150.0,
                     );
                     *picked.borrow_mut() = got;
                 },
