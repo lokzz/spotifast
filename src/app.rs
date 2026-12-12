@@ -5136,6 +5136,13 @@ impl App {
         self.refresh_lyrics_displayed();
         if let Some(found) = self.lyrics_displayed_result() {
             self.lyrics = Loadable::Loaded(Some(found.legacy()));
+        } else {
+            // Nothing is left for the displayed track: the old text must
+            // not stay on screen (the legacy field would keep showing it,
+            // relabelled as a local file) and the loaded check would stop
+            // a fresh ask. Clear it and ask again.
+            self.lyrics = Loadable::NotLoaded;
+            self.request_lyrics();
         }
     }
 
@@ -18974,6 +18981,46 @@ mod tests {
         ));
         app.apply_actions(&ctx);
         assert_eq!(app.lyrics_untried_queue(None), ["netease"]);
+        app.backend.shutdown();
+    }
+
+    /// Editing the only provider's value clears the lyrics it supplied
+    /// from the screen, so the old text cannot linger (and be relabelled
+    /// as a local file) and the track is ready for a fresh ask.
+    #[test]
+    fn invalidating_the_displayed_result_clears_the_legacy_text() {
+        use crate::lyrics::{FetchedLyrics, SlotLine};
+        let mut app = test_app("lyrics-invalidate-clears");
+        let ctx = egui::Context::default();
+        app.store_lyrics_result(FetchedLyrics {
+            source_id: Some("musixmatch".to_string()),
+            synced: Some(vec![SlotLine {
+                at_ms: Some(0),
+                text: "words".to_string(),
+                ..SlotLine::default()
+            }]),
+            ..FetchedLyrics::default()
+        });
+        // What request_lyrics paints after a stored result arrives.
+        app.lyrics = Loadable::Loaded(Some(
+            app.lyrics_displayed_result()
+                .expect("the stored result is displayed")
+                .legacy(),
+        ));
+        app.actions.push(Action::SetLyricsServerProviderValue(
+            "musixmatch".to_string(),
+            "token".to_string(),
+            "new-token".to_string(),
+        ));
+        app.apply_actions(&ctx);
+        assert!(
+            app.lyrics_displayed_result().is_none(),
+            "the stale result is gone"
+        );
+        assert!(
+            matches!(app.lyrics, Loadable::NotLoaded),
+            "the old text does not linger"
+        );
         app.backend.shutdown();
     }
 
