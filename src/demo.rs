@@ -3169,8 +3169,8 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// The lyrics size control opens from the page and each step writes a
-    /// clamped multiplier through the app's actions.
+    /// The lyrics font size control opens from the page and each step writes
+    /// a clamped size through the app's actions.
     #[test]
     fn the_lyrics_size_control_writes_a_clamped_size() {
         use egui::accesskit::{Action as AccessibleAction, Role};
@@ -3180,34 +3180,35 @@ mod tests {
         app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
         app.lyrics_following = true;
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let appearance = accessible_node(&tree, "Aa", Role::Button);
+        let menu = accessible_node(&tree, "Lyric server", Role::Button);
         accessible_frame(
             &ctx,
             &mut app,
-            vec![accessible_action(appearance, AccessibleAction::Click, None)],
+            vec![accessible_action(menu, AccessibleAction::Click, None)],
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let larger = accessible_node(&tree, "Larger text", Role::Button);
+        let before = app.settings.lyrics_font_size;
+        let larger = accessible_node(&tree, "Larger text", Role::Unknown);
         accessible_frame(
             &ctx,
             &mut app,
             vec![accessible_action(larger, AccessibleAction::Click, None)],
         );
         assert!(
-            (app.settings.lyrics_text_scale - 1.1).abs() < 1e-4,
-            "one step is 10%: {}",
-            app.settings.lyrics_text_scale
+            (app.settings.lyrics_font_size - before - 4.0).abs() < 1e-4,
+            "one step is four points: {}",
+            app.settings.lyrics_font_size
         );
 
-        app.actions.push(Action::SetLyricsTextScale(99.0));
+        app.actions.push(Action::SetLyricsFontSize(9999.0));
         accessible_frame(&ctx, &mut app, vec![]);
-        assert_eq!(app.settings.lyrics_text_scale, 3.0);
-        app.actions.push(Action::SetLyricsTextScale(0.0));
+        assert_eq!(app.settings.lyrics_font_size, 256.0);
+        app.actions.push(Action::SetLyricsFontSize(0.0));
         accessible_frame(&ctx, &mut app, vec![]);
-        assert_eq!(app.settings.lyrics_text_scale, 0.3);
+        assert_eq!(app.settings.lyrics_font_size, 16.0);
 
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let more = accessible_node(&tree, "More space", Role::Button);
+        let more = accessible_node(&tree, "More space", Role::Unknown);
         accessible_frame(
             &ctx,
             &mut app,
@@ -3224,25 +3225,6 @@ mod tests {
         app.actions.push(Action::SetLyricsLineSpacing(0.0));
         accessible_frame(&ctx, &mut app, vec![]);
         assert_eq!(app.settings.lyrics_line_spacing, 8.0);
-
-        let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let lower = accessible_node(&tree, "Lower on the page", Role::Button);
-        accessible_frame(
-            &ctx,
-            &mut app,
-            vec![accessible_action(lower, AccessibleAction::Click, None)],
-        );
-        assert!(
-            (app.settings.lyrics_anchor - 25.0).abs() < 1e-4,
-            "one step is five percent: {}",
-            app.settings.lyrics_anchor
-        );
-        app.actions.push(Action::SetLyricsAnchor(99.0));
-        accessible_frame(&ctx, &mut app, vec![]);
-        assert_eq!(app.settings.lyrics_anchor, 90.0);
-        app.actions.push(Action::SetLyricsAnchor(0.0));
-        accessible_frame(&ctx, &mut app, vec![]);
-        assert_eq!(app.settings.lyrics_anchor, 10.0);
         app.backend.shutdown();
     }
 
@@ -3251,12 +3233,12 @@ mod tests {
     #[test]
     fn lyrics_size_and_spacing_apply_to_every_line() {
         /// The drawn size and centre of each sample line, at one setting.
-        fn drawn(scale: f32, spacing: f32) -> Vec<(String, f32, f32)> {
-            let (ctx, mut app) = accessible_app(&format!("lyrics-scale-{scale}-{spacing}"));
+        fn drawn(font_size: f32, spacing: f32) -> Vec<(String, f32, f32)> {
+            let (ctx, mut app) = accessible_app(&format!("lyrics-font-{font_size}-{spacing}"));
             app.open(Page::Lyrics);
             app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
             app.lyrics_following = true;
-            app.settings.lyrics_text_scale = scale;
+            app.settings.lyrics_font_size = font_size;
             app.settings.lyrics_line_spacing = spacing;
             let remote = app.remote.as_mut().unwrap();
             remote.state.is_playing = false;
@@ -3297,7 +3279,7 @@ mod tests {
             app.backend.shutdown();
             found
         }
-        let line = |found: &[(String, f32, f32)], text: &str| {
+        let word = |found: &[(String, f32, f32)], text: &str| {
             found
                 .iter()
                 .find(|(drawn, _, _)| drawn == text)
@@ -3308,16 +3290,16 @@ mod tests {
                 })
         };
 
-        let usual = drawn(1.0, 27.0);
-        let large = drawn(2.0, 27.0);
+        let usual = drawn(32.0, 27.0);
+        let large = drawn(64.0, 27.0);
         for text in [
-            // The sung line, which also takes its growth.
-            "Somewhere past the county line",
-            // And the one after it.
-            "The stars come out to see us through",
+            // The sung line's first word, which also takes its growth.
+            "Somewhere",
+            // And the first word of the one after it.
+            "The",
         ] {
-            let (small, _) = line(&usual, text);
-            let (big, _) = line(&large, text);
+            let (small, _) = word(&usual, text);
+            let (big, _) = word(&large, text);
             assert!(
                 (big / small - 2.0).abs() < 0.02,
                 "{text:?} is drawn at {small} then {big}"
@@ -3325,135 +3307,15 @@ mod tests {
         }
 
         // One point less of gap moves the next line up by exactly that much.
-        let tight = drawn(1.0, 8.0);
-        let first = "Somewhere past the county line";
-        let second = "The stars come out to see us through";
-        let gap = |found: &[(String, f32, f32)]| line(found, second).1 - line(found, first).1;
+        let tight = drawn(32.0, 8.0);
+        let first = "Somewhere";
+        let second = "The";
+        let gap = |found: &[(String, f32, f32)]| word(found, second).1 - word(found, first).1;
         assert!(
             (gap(&usual) - gap(&tight) - 19.0).abs() < 0.6,
             "{} then {}",
             gap(&usual),
             gap(&tight)
-        );
-    }
-
-    /// The sung line sits where the saved percentage says, moves there as
-    /// soon as the setting changes, and the first and last lines stay on
-    /// screen at the ends of the range.
-    #[test]
-    fn the_lyrics_anchor_positions_the_sung_line_and_keeps_the_ends_reachable() {
-        fn centre(percent: f32, position_ms: u32, fullscreen: bool, wanted: &str) -> f32 {
-            let (ctx, mut app) = accessible_app(&format!("anchor-{percent}-{position_ms}"));
-            if !fullscreen {
-                app.open(Page::Lyrics);
-            }
-            app.lyrics_fullscreen = fullscreen.then_some(false);
-            app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
-            app.lyrics_following = true;
-            app.settings.lyrics_anchor = percent;
-            let remote = app.remote.as_mut().unwrap();
-            remote.state.is_playing = false;
-            remote.state.progress_ms = Some(position_ms);
-            let mut centre = None;
-            for frame in 0..90 {
-                let mut output = ctx.run_ui(
-                    egui::RawInput {
-                        time: Some(f64::from(frame) / 30.0),
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            egui::vec2(1280.0, 800.0),
-                        )),
-                        ..Default::default()
-                    },
-                    |ui| app.frame_ui(ui),
-                );
-                output.textures_delta.clear();
-                centre = output.shapes.iter().find_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text) if text.galley.job.text == wanted => {
-                        Some(text.pos.y + text.galley.size().y / 2.0)
-                    }
-                    _ => None,
-                });
-            }
-            app.backend.shutdown();
-            centre.unwrap_or_else(|| {
-                panic!("the sung line is drawn at {percent}% of {position_ms} ms, fullscreen {fullscreen}")
-            })
-        }
-
-        let high = centre(20.0, 106_000, false, "Somewhere past the county line");
-        let low = centre(90.0, 106_000, false, "Somewhere past the county line");
-        assert!(low > high + 150.0, "90% sits below 20%: {high} then {low}");
-        // The first line at 10% and the last at 90% stay in the window.
-        let first = centre(
-            10.0,
-            40_000,
-            false,
-            "Streetlights blinking down the river road",
-        );
-        assert!(
-            (1.0..800.0).contains(&first),
-            "the first line is at {first}"
-        );
-        let last = centre(
-            90.0,
-            124_500,
-            false,
-            "And there's nowhere I would rather be",
-        );
-        assert!((1.0..800.0).contains(&last), "the last line is at {last}");
-
-        // In full screen the page remembers the line it has shown; a new
-        // position must make it follow again straight away.
-        let (ctx, mut app) = accessible_app("anchor-moves-now");
-        app.lyrics_fullscreen = Some(false);
-        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
-        app.lyrics_following = true;
-        let remote = app.remote.as_mut().unwrap();
-        remote.state.is_playing = false;
-        remote.state.progress_ms = Some(106_000);
-        let mut centres = Vec::new();
-        for step in 0..2 {
-            if step == 1 {
-                app.actions.push(Action::SetLyricsAnchor(90.0));
-            }
-            for frame in 0..60 {
-                let mut output = ctx.run_ui(
-                    egui::RawInput {
-                        time: Some(f64::from(step * 60 + frame) / 30.0),
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            egui::vec2(1280.0, 800.0),
-                        )),
-                        ..Default::default()
-                    },
-                    |ui| app.frame_ui(ui),
-                );
-                output.textures_delta.clear();
-                if frame == 59 {
-                    centres.push(
-                        output
-                            .shapes
-                            .iter()
-                            .find_map(|shape| match &shape.shape {
-                                egui::Shape::Text(text)
-                                    if text.galley.job.text == "Somewhere past the county line" =>
-                                {
-                                    Some(text.pos.y + text.galley.size().y / 2.0)
-                                }
-                                _ => None,
-                            })
-                            .expect("the sung line is drawn"),
-                    );
-                }
-            }
-        }
-        app.backend.shutdown();
-        assert!(
-            centres[1] > centres[0] + 150.0,
-            "the line moved from {} to {}",
-            centres[0],
-            centres[1]
         );
     }
 

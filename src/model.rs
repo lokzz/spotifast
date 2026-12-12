@@ -1474,14 +1474,8 @@ pub enum Action {
     SetLyricsDebugButton(bool),
     /// Freeze the overlay removal sequence.
     SetLyricsOverlayNoRemove(bool),
-    /// Deprecated with the old lyrics view: kept so older callers (and the
-    /// demo surfaces) still compile; writes the deprecated fields and
-    /// nothing reads them.
-    SetLyricsTextScale(f32),
-    /// Deprecated; see [`Action::SetLyricsTextScale`].
+    /// The blank space between lyric lines, in points.
     SetLyricsLineSpacing(f32),
-    /// Deprecated; see [`Action::SetLyricsTextScale`].
-    SetLyricsAnchor(f32),
     LoadMoreArtistAlbums(String),
     SetDiscographyFilter {
         artist_id: String,

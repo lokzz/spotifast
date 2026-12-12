@@ -15180,22 +15180,9 @@ impl App {
                 self.settings.queue_playing_scale = crate::settings::clamp_queue_scale(scale);
                 self.mark_settings_dirty();
             }
-            Action::SetLyricsTextScale(scale) => {
-                self.settings.lyrics_text_scale = crate::settings::clamp_lyrics_text_scale(scale);
-                // The next frame measures the lines at their new size and
-                // re-follows the song at the same place.
-                self.lyrics_line_shown = None;
-                self.mark_settings_dirty();
-            }
             Action::SetLyricsLineSpacing(spacing) => {
                 self.settings.lyrics_line_spacing =
                     crate::settings::clamp_lyrics_line_spacing(spacing);
-                self.lyrics_line_shown = None;
-                self.mark_settings_dirty();
-            }
-            Action::SetLyricsAnchor(percent) => {
-                self.settings.lyrics_anchor = crate::settings::clamp_lyrics_anchor(percent);
-                // Follow the song again at the new height straight away.
                 self.lyrics_line_shown = None;
                 self.mark_settings_dirty();
             }

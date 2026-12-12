@@ -86,20 +86,6 @@ pub fn clamp_queue_scale(scale: f32) -> f32 {
     }
 }
 
-/// How far the lyrics page's text can be scaled from its ordinary size.
-pub const LYRICS_TEXT_SCALE_MIN: f32 = 0.3;
-pub const LYRICS_TEXT_SCALE_MAX: f32 = 3.0;
-
-/// Keep a lyrics text multiplier inside the range the control offers, and
-/// treat a broken value in a hand-edited file as the ordinary size.
-pub fn clamp_lyrics_text_scale(scale: f32) -> f32 {
-    if scale.is_finite() {
-        scale.clamp(LYRICS_TEXT_SCALE_MIN, LYRICS_TEXT_SCALE_MAX)
-    } else {
-        1.0
-    }
-}
-
 /// The blank space between lyric lines, in points: the page's own 27.
 pub const LYRICS_LINE_SPACING_MIN: f32 = 8.0;
 pub const LYRICS_LINE_SPACING_MAX: f32 = 64.0;
@@ -113,28 +99,6 @@ pub fn clamp_lyrics_line_spacing(spacing: f32) -> f32 {
     } else {
         LYRICS_LINE_SPACING_DEFAULT
     }
-}
-
-/// Where the line being sung sits, as a percentage of the visible lyrics
-/// from the top. The page has always put it a fifth of the way down.
-pub const LYRICS_ANCHOR_MIN: f32 = 10.0;
-pub const LYRICS_ANCHOR_MAX: f32 = 90.0;
-pub const LYRICS_ANCHOR_DEFAULT: f32 = 20.0;
-
-/// Keep the sung line's position inside the range the control offers, and
-/// treat a broken value in a hand-edited file as the ordinary position.
-pub fn clamp_lyrics_anchor(percent: f32) -> f32 {
-    if percent.is_finite() {
-        percent.clamp(LYRICS_ANCHOR_MIN, LYRICS_ANCHOR_MAX)
-    } else {
-        LYRICS_ANCHOR_DEFAULT
-    }
-}
-
-/// The saved percentage as the fraction of the viewport the scroll maths
-/// uses.
-pub fn lyrics_anchor_fraction(percent: f32) -> f32 {
-    clamp_lyrics_anchor(percent) / 100.0
 }
 
 /// The lyrics view's text alignment.
@@ -609,14 +573,8 @@ pub struct Settings {
     /// The old lyrics side panel's width. Lyrics are a page now, so nothing
     /// reads this; it stays so settings written by older versions load.
     pub lyrics_width: f32,
-    /// How large the lyrics are drawn, 1.0 at the page's ordinary size.
-    pub lyrics_text_scale: f32,
     /// The blank space between lyric lines, in points.
     pub lyrics_line_spacing: f32,
-    /// Where the line being sung sits, as a percentage of the visible lyrics
-    /// from the top. Deprecated with the old view: nothing reads this; it
-    /// stays so settings written by older versions load.
-    pub lyrics_anchor: f32,
     /// The lyrics view's font size in points (reference default 32,
     /// 16–256, Ctrl+wheel adjusts it).
     #[serde(default = "default_lyrics_font_size")]
@@ -952,9 +910,7 @@ impl Default for Settings {
             sidebar_collapsed: false,
             sidebar_width: 250.0,
             lyrics_width: 360.0,
-            lyrics_text_scale: 1.0,
             lyrics_line_spacing: LYRICS_LINE_SPACING_DEFAULT,
-            lyrics_anchor: LYRICS_ANCHOR_DEFAULT,
             lyrics_font_size: LYRICS_FONT_SIZE_DEFAULT,
             lyrics_lines_before: 0,
             lyrics_lines_after: 2,
@@ -1571,12 +1527,10 @@ impl ManualProxy {
 #[cfg(test)]
 mod tests {
     use super::{
-        HomeSection, LYRICS_TEXT_SCALE_MAX, LYRICS_TEXT_SCALE_MIN, QUEUE_ROW_SCALE_MAX,
-        QUEUE_ROW_SCALE_MIN, Settings, clamp_lyrics_anchor, clamp_lyrics_char_spacing,
+        HomeSection, QUEUE_ROW_SCALE_MAX, QUEUE_ROW_SCALE_MIN, Settings, clamp_lyrics_char_spacing,
         clamp_lyrics_delay_ms, clamp_lyrics_detect_threshold, clamp_lyrics_font_size,
         clamp_lyrics_line_spacing, clamp_lyrics_lines, clamp_lyrics_nextup_time,
-        clamp_lyrics_tempo_value, clamp_lyrics_text_scale, clamp_queue_scale,
-        lyrics_anchor_fraction, lyrics_server_base_url,
+        clamp_lyrics_tempo_value, clamp_queue_scale, lyrics_server_base_url,
     };
 
     #[test]
@@ -1911,30 +1865,19 @@ mod tests {
         assert_eq!(restored.queue_playing_scale, 0.9);
     }
 
-    /// The lyrics text size is a multiplier that defaults to the page's
-    /// ordinary size and stays inside the range its control offers.
+    /// Settings files written while the old lyrics page had its own size and
+    /// anchor still load: the keys are gone, and an unknown key is ignored.
     #[test]
-    fn lyrics_text_scale_defaults_to_one_and_stays_in_range() {
-        let old: Settings = serde_json::from_str(r#"{"volume":12345}"#).unwrap();
-        assert_eq!(old.lyrics_text_scale, 1.0);
-
-        let edited: Settings = serde_json::from_str(r#"{"lyrics_text_scale":9.0}"#).unwrap();
+    fn older_lyrics_size_and_anchor_keys_are_ignored() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"lyrics_text_scale":2.0,"lyrics_anchor":55.0,"lyrics_font_size":40.0}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.lyrics_font_size, 40.0);
         assert_eq!(
-            clamp_lyrics_text_scale(edited.lyrics_text_scale),
-            LYRICS_TEXT_SCALE_MAX
+            settings.lyrics_line_spacing,
+            super::LYRICS_LINE_SPACING_DEFAULT
         );
-        let edited: Settings = serde_json::from_str(r#"{"lyrics_text_scale":0.01}"#).unwrap();
-        assert_eq!(
-            clamp_lyrics_text_scale(edited.lyrics_text_scale),
-            LYRICS_TEXT_SCALE_MIN
-        );
-        assert_eq!(clamp_lyrics_text_scale(f32::NAN), 1.0);
-
-        let mut settings = Settings::default();
-        settings.lyrics_text_scale = 1.3;
-        let restored: Settings =
-            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
-        assert_eq!(restored.lyrics_text_scale, 1.3);
     }
 
     /// The gap between lyric lines is a number of points that defaults to
@@ -1964,28 +1907,6 @@ mod tests {
         let restored: Settings =
             serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(restored.lyrics_line_spacing, 40.0);
-    }
-
-    /// The sung line's position is a percentage that defaults to the page's
-    /// long-standing fifth of the way down and stays inside 10 to 90.
-    #[test]
-    fn lyrics_anchor_defaults_to_a_fifth_and_stays_in_range() {
-        let old: Settings = serde_json::from_str(r#"{"volume":12345}"#).unwrap();
-        assert_eq!(old.lyrics_anchor, super::LYRICS_ANCHOR_DEFAULT);
-
-        let edited: Settings = serde_json::from_str(r#"{"lyrics_anchor":900.0}"#).unwrap();
-        assert_eq!(clamp_lyrics_anchor(edited.lyrics_anchor), 90.0);
-        let edited: Settings = serde_json::from_str(r#"{"lyrics_anchor":1.0}"#).unwrap();
-        assert_eq!(clamp_lyrics_anchor(edited.lyrics_anchor), 10.0);
-        assert_eq!(clamp_lyrics_anchor(f32::NAN), super::LYRICS_ANCHOR_DEFAULT);
-        assert_eq!(lyrics_anchor_fraction(20.0), 0.2);
-        assert_eq!(lyrics_anchor_fraction(90.0), 0.9);
-
-        let mut settings = Settings::default();
-        settings.lyrics_anchor = 55.0;
-        let restored: Settings =
-            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
-        assert_eq!(restored.lyrics_anchor, 55.0);
     }
 
     /// The new view's settings take the reference defaults on an old file,
