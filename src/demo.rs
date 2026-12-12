@@ -2163,7 +2163,6 @@ mod tests {
                 app.locale = locale;
                 app.settings.sidebar_width = width;
                 let heading = crate::i18n::gettext(locale, "Library").into_owned();
-                let search = crate::i18n::gettext(locale, "Search Your Library").into_owned();
                 let mut last = None;
                 for _ in 0..2 {
                     let mut output = ctx.run_ui(
@@ -2189,20 +2188,23 @@ mod tests {
                     .iter()
                     .find(|(text, rect)| *text == heading && rect.top() < 300.0)
                     .map(|(_, rect)| *rect);
-                let tree = output.platform_output.accesskit_update.unwrap();
-                let button = tree
-                    .nodes
-                    .iter()
-                    .find(|(_, node)| node.label() == Some(search.as_str()))
-                    .and_then(|(_, node)| node.bounds())
-                    .expect("the Search Your Library button");
                 if let Some(label) = label {
-                    assert!(
-                        f64::from(label.right()) <= button.x0,
-                        "{locale:?} at {width}: the heading ends at {} but the button starts at {}",
-                        label.right(),
-                        button.x0
-                    );
+                    // The header's controls are icon buttons without text
+                    // labels now (the old inline search button is the rail's
+                    // Search item), so the invariant is measured against
+                    // every painted text that shares the heading's row: the
+                    // heading must not run under any of them.
+                    for (text, rect) in &drawn {
+                        if *text == heading {
+                            continue;
+                        }
+                        let shares_row = rect.top() < label.bottom() && rect.bottom() > label.top();
+                        let overlaps = rect.left() < label.right() && rect.right() > label.left();
+                        assert!(
+                            !(shares_row && overlaps),
+                            "{locale:?} at {width}: {text:?} overlaps the heading: {rect:?} vs {label:?}"
+                        );
+                    }
                 }
                 if width >= 250.0 {
                     assert!(
@@ -9392,10 +9394,11 @@ mod tests {
                 assert_same_row(&placed, "Queue", "Recent");
             }
         }
-        // The lyrics page keeps its title and Follow on one row too.
+        // The lyrics page's narrow header keeps its mode tabs on one row
+        // (the old title and Follow button are gone; following is automatic).
         app.open(Page::Lyrics);
         let placed = drawn(&mut app);
-        assert_same_row(&placed, "Lyrics", "Follow");
+        assert_same_row(&placed, "Karaoke", "Unsynced");
         app.backend.shutdown();
     }
 
