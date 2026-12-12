@@ -1002,8 +1002,8 @@ fn sidebar_header(
 fn library_scroll_style() -> egui::style::ScrollStyle {
     egui::style::ScrollStyle {
         floating: true,
-        bar_width: 6.0,
-        floating_width: 4.0,
+        bar_width: theme::SCROLL_BAR_WIDTH,
+        floating_width: theme::SCROLL_BAR_WIDTH - 2.0,
         // The outer margin and the widest handle together, so the rows stop
         // where the handle expands to, not where it rests.
         floating_allocated_width: 9.0,
@@ -2032,6 +2032,16 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Library list's bar follows the app's one scroll bar width; its
+    /// reserved width stays 9 pt so the rows' ellipsis point does not move.
+    #[test]
+    fn the_library_scroll_style_uses_the_shared_bar_width() {
+        let style = library_scroll_style();
+        assert_eq!(style.bar_width, theme::SCROLL_BAR_WIDTH);
+        assert_eq!(style.floating_width, theme::SCROLL_BAR_WIDTH - 2.0);
+        assert_eq!(style.floating_allocated_width, 9.0);
+    }
 
     /// The rail is a cover plus the row's padding either side, and the
     /// frame's insets, with no guessed width.

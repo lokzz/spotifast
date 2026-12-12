@@ -268,6 +268,10 @@ pub const PLAYER_BAR_HEIGHT: f32 = 78.0;
 pub const SIDE_PANEL_MIN_WIDTH: f32 = 280.0;
 pub const TOP_BAR_HEIGHT: f32 = 56.0;
 pub const CUSTOM_TOP_BAR_HEIGHT: f32 = 48.0;
+/// The widest a scroll bar draws, on hover or drag, everywhere egui draws
+/// one: the bar rests 2 pt narrower (see `apply_to_style`). EgUI's floating
+/// default peaks at 10 pt; the app's own style used 8 pt before this.
+pub const SCROLL_BAR_WIDTH: f32 = 5.0;
 
 /// Keep the custom Windows header close to its 36-point caption controls.
 /// Linux's custom title bar keeps the ordinary height.
@@ -454,8 +458,8 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
     style.spacing.menu_margin = egui::Margin::same(6);
     style.spacing.window_margin = egui::Margin::same(16);
     style.spacing.scroll = egui::style::ScrollStyle {
-        bar_width: 8.0,
-        floating_width: 6.0,
+        bar_width: SCROLL_BAR_WIDTH,
+        floating_width: SCROLL_BAR_WIDTH - 2.0,
         floating_allocated_width: 0.0,
         handle_min_length: 28.0,
         bar_inner_margin: 3.0,
@@ -1412,6 +1416,20 @@ pub fn subtle(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// Every scroll bar follows the one width, resting narrower than it
+    /// peaks: bump [`SCROLL_BAR_WIDTH`] and the whole app follows.
+    #[test]
+    fn the_global_scroll_style_uses_the_shared_bar_width() {
+        let mut style = egui::Style::default();
+        apply_to_style(&mut style, &Palette::dark());
+        assert_eq!(style.spacing.scroll.bar_width, SCROLL_BAR_WIDTH);
+        assert_eq!(
+            style.spacing.scroll.floating_width,
+            SCROLL_BAR_WIDTH - 2.0
+        );
+        assert!(SCROLL_BAR_WIDTH < 8.0, "thinner than the style it replaced");
+    }
 
     /// The play disc's hover follows the palette's text (#1426): the
     /// built-in dark theme's is white as it always was, a custom theme's
