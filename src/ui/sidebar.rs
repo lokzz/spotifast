@@ -969,7 +969,11 @@ fn sidebar_header(
         let axis = content_left + rail_icon_center_x();
         for (index, icon, label) in [
             (0, Icon::Eye, shelf_label(locale, shown).to_string()),
-            (1, Icon::ArrowUpDown, sort_label(locale, selected).to_string()),
+            (
+                1,
+                Icon::ArrowUpDown,
+                sort_label(locale, selected).to_string(),
+            ),
         ] {
             let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover());
             let rect = Rect::from_center_size(pos2(axis, row.center().y), Vec2::splat(side));

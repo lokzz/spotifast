@@ -2473,13 +2473,7 @@ pub(crate) fn artist_cell(
     let mut line = Line::new(ui, id, cell, 6.0);
     match row.item {
         PlayableItem::Track(track) => {
-            artist_links(
-                &mut line,
-                app,
-                &track.artists,
-                theme::regular(size),
-                color,
-            );
+            artist_links(&mut line, app, &track.artists, theme::regular(size), color);
         }
         PlayableItem::Episode(episode) => {
             if let Some(show) = &episode.show {

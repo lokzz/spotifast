@@ -1432,9 +1432,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
         }
         let available = widths.available();
         let total = |widths: &fastframe_ui::ColumnWidths<'_>| {
-            (0..widths.len())
-                .map(|at| widths.width(at))
-                .sum::<f32>()
+            (0..widths.len()).map(|at| widths.width(at)).sum::<f32>()
         };
         let mut freed = 0.0;
         if total(widths) > available {
