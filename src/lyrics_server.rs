@@ -367,15 +367,67 @@ impl WireEvent {
     }
 }
 
-/// Parses one SSE frame's `data:` line into a wire event. `None` for a
-/// frame with no data line or malformed JSON: the caller skips it and the
-/// stream carries on.
+/// Incremental SSE frame splitter: bytes in, complete frame texts out.
+/// Frames are split on a blank line in any line-ending style (LF, CRLF or
+/// CR), and each frame is decoded once, so a multi-byte character split
+/// across two TCP chunks is never mangled.
+#[derive(Default)]
+struct SseFramer {
+    buffer: Vec<u8>,
+}
+
+impl SseFramer {
+    fn push(&mut self, bytes: &[u8]) -> Vec<String> {
+        self.buffer.extend_from_slice(bytes);
+        let mut frames = Vec::new();
+        while let Some((end, separator)) = frame_boundary(&self.buffer) {
+            let frame: Vec<u8> = self.buffer.drain(..end + separator).take(end).collect();
+            frames.push(String::from_utf8_lossy(&frame).into_owned());
+        }
+        frames
+    }
+
+    /// The trailing frame with no blank-line terminator, when one is left.
+    fn finish(&mut self) -> Option<String> {
+        let rest = std::mem::take(&mut self.buffer);
+        (!rest.iter().all(u8::is_ascii_whitespace))
+            .then(|| String::from_utf8_lossy(&rest).into_owned())
+    }
+}
+
+/// Where the next frame ends and how long its blank-line separator is.
+fn frame_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
+    let mut earliest: Option<(usize, usize)> = None;
+    for separator in [&b"\r\n\r\n"[..], &b"\n\n"[..], &b"\r\r"[..]] {
+        if let Some(at) = buffer
+            .windows(separator.len())
+            .position(|window| window == separator)
+            && earliest.is_none_or(|(held, _)| at < held)
+        {
+            earliest = Some((at, separator.len()));
+        }
+    }
+    earliest
+}
+
+/// Parses one SSE frame's `data:` lines into a wire event. Per the SSE
+/// spec every `data:` line is joined with a newline; `None` for a frame
+/// with no data or malformed JSON, which the caller skips.
 pub fn parse_frame(frame: &str) -> Option<WireEvent> {
-    let line = frame
-        .lines()
-        .map(str::trim_start)
-        .find(|row| row.starts_with("data:"))?;
-    let value: serde_json::Value = serde_json::from_str(line[5..].trim()).ok()?;
+    let mut data = String::new();
+    for row in frame.lines() {
+        let row = row.trim_start();
+        if let Some(rest) = row.strip_prefix("data:") {
+            if !data.is_empty() {
+                data.push('\n');
+            }
+            data.push_str(rest.strip_prefix(' ').unwrap_or(rest));
+        }
+    }
+    if data.is_empty() {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(data.trim()).ok()?;
     let text = |key: &str| {
         value
             .get(key)
@@ -508,7 +560,7 @@ pub async fn sweep<F: FnMut(WireEvent)>(
         hits: Vec::new(),
         done_seen: false,
     };
-    let mut buffer = String::new();
+    let mut buffer = SseFramer::default();
     loop {
         let chunk = match tokio::time::timeout(chunk_timeout, response.chunk()).await {
             Ok(Ok(Some(bytes))) => bytes,
@@ -518,9 +570,7 @@ pub async fn sweep<F: FnMut(WireEvent)>(
             }
             Err(_) => anyhow::bail!("lyric server stream stalled"),
         };
-        buffer.push_str(&String::from_utf8_lossy(&chunk));
-        while let Some(at) = buffer.find("\n\n") {
-            let frame: String = buffer.drain(..at + 2).collect();
+        for frame in buffer.push(&chunk) {
             if let Some(event) = parse_frame(&frame) {
                 if let WireEvent::Done { hits, .. } = &event {
                     outcome.done_seen = true;
@@ -533,7 +583,9 @@ pub async fn sweep<F: FnMut(WireEvent)>(
         }
     }
     // A final frame without its blank-line terminator still counts.
-    if let Some(event) = parse_frame(&buffer) {
+    if let Some(rest) = buffer.finish()
+        && let Some(event) = parse_frame(&rest)
+    {
         if let WireEvent::Done { hits, .. } = &event {
             outcome.done_seen = true;
             outcome.hits = hits.clone();
@@ -547,6 +599,47 @@ pub async fn sweep<F: FnMut(WireEvent)>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CRLF streams frame, multi-line `data:` joins per the SSE spec, and a
+    /// UTF-8 character split across two TCP chunks is decoded intact.
+    #[test]
+    fn crlf_frames_join_their_data_lines_and_survive_split_characters() {
+        let body = "event: sweep\r\ndata: {\"type\":\"miss\",\r\ndata: \"id\":\"lrclib\",\"reason\":\"none\"}\r\n\r\n";
+        let mut framer = SseFramer::default();
+        let bytes = body.as_bytes();
+        // Split inside the two-byte UTF-8 character of a second frame.
+        let mut frames = framer.push(&bytes[..10]);
+        assert!(frames.is_empty());
+        frames.extend(framer.push(&bytes[10..]));
+        assert_eq!(frames.len(), 1, "CRLF frame not split: {frames:?}");
+        let event = parse_frame(&frames[0]).expect("joined frame parses");
+        assert_eq!(event.id(), Some("lrclib"));
+        assert!(matches!(event, WireEvent::Miss { .. }));
+
+        // Same frame delivered in pieces, splitting a multi-byte character.
+        let text = "event: sweep\ndata: {\"type\":\"stored\",\"id\":\"lrclib\",\"slots\":[\"synced\"],\"payload\":{\"synced\":[{\"text\":\"café\"}]}}\n\n";
+        let bytes = text.as_bytes();
+        let split = text.find('é').expect("accented character");
+        let mut framer = SseFramer::default();
+        let mut frames = framer.push(&bytes[..split + 1]);
+        frames.extend(framer.push(&bytes[split + 1..]));
+        assert_eq!(frames.len(), 1);
+        assert!(frames[0].contains("café"), "character mangled: {frames:?}");
+        assert!(parse_frame(&frames[0]).is_some());
+    }
+
+    #[test]
+    fn an_unterminated_frame_still_parses_at_close() {
+        let mut framer = SseFramer::default();
+        assert!(
+            framer
+                .push(b"data: {\"type\":\"done\",\"hits\":[]}")
+                .is_empty()
+        );
+        let rest = framer.finish().expect("trailing frame");
+        assert!(matches!(parse_frame(&rest), Some(WireEvent::Done { .. })));
+        assert!(framer.finish().is_none());
+    }
 
     #[test]
     fn frames_parse_and_bad_ones_skip() {
