@@ -959,6 +959,22 @@ fn step_delta(minus: bool, plus: bool, by: f32) -> f32 {
 /// reported when focus leaves it (Enter or clicking away). The field
 /// takes `desired_width` (callers pass the room they have, less any
 /// button sharing the row).
+/// What a settings text field shows: its stored buffer, unless the value
+/// underneath changed (a token refresh, a reset) while the field was not
+/// focused, in which case it reseeds from the new value.
+fn menu_text_field_value(
+    stored: Option<String>,
+    seeded: Option<&str>,
+    current: &str,
+    focused: bool,
+) -> String {
+    let stale = seeded != Some(current);
+    if stale && !focused {
+        return current.to_string();
+    }
+    stored.unwrap_or_else(|| current.to_string())
+}
+
 fn menu_text_field(
     ui: &mut egui::Ui,
     id: &str,
@@ -969,10 +985,16 @@ fn menu_text_field(
 ) -> Option<String> {
     ui.label(label);
     let field_id = ui.make_persistent_id(("lyrics-menu-field", id));
-    let mut value = ui
-        .ctx()
-        .data_mut(|data| data.get_temp::<String>(field_id))
-        .unwrap_or_else(|| current.to_string());
+    let seed_id = field_id.with("seed");
+    let (stored, seeded) = ui.ctx().data_mut(|data| {
+        (
+            data.get_temp::<String>(field_id),
+            data.get_temp::<String>(seed_id),
+        )
+    });
+    let focused = ui.memory(|memory| memory.has_focus(field_id));
+    let stale = seeded.as_deref() != Some(current);
+    let mut value = menu_text_field_value(stored, seeded.as_deref(), current, focused);
     let response = ui.add(
         egui::TextEdit::singleline(&mut value)
             .id(field_id)
@@ -980,8 +1002,14 @@ fn menu_text_field(
             .desired_width(desired_width.max(120.0)),
     );
     let lost = response.lost_focus();
-    ui.ctx()
-        .data_mut(|data| data.insert_temp(field_id, value.clone()));
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(field_id, value.clone());
+        if stale && !focused {
+            data.insert_temp(seed_id, current.to_string());
+        } else {
+            data.insert_temp(seed_id, seeded.unwrap_or_else(|| current.to_string()));
+        }
+    });
     lost.then_some(value)
 }
 
@@ -2560,20 +2588,14 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                             ui.horizontal(|ui| {
                                                 let field_width =
                                                     (ui.available_width() - 118.0).max(160.0);
-                                                if let Some(value) = menu_text_field(
+                                                let field_edit = menu_text_field(
                                                     ui,
                                                     &format!("{}:{}", provider.id, item.key),
                                                     "",
                                                     &current,
                                                     &item.hint.clone().unwrap_or_default(),
                                                     field_width,
-                                                ) {
-                                                    edited.push((
-                                                        provider.id.clone(),
-                                                        item.key.clone(),
-                                                        value,
-                                                    ));
-                                                }
+                                                );
                                                 if theme::pill_button(
                                                     ui,
                                                     palette,
@@ -2583,6 +2605,21 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                                 .clicked()
                                                 {
                                                     mint_musixmatch = true;
+                                                    // The mint replaces the
+                                                    // field's value: a blur
+                                                    // commit from this same
+                                                    // frame must not put the
+                                                    // old token back.
+                                                    edited.retain(|(id, key, _)| {
+                                                        !(id == &provider.id
+                                                            && key == &item.key)
+                                                    });
+                                                } else if let Some(value) = field_edit {
+                                                    edited.push((
+                                                        provider.id.clone(),
+                                                        item.key.clone(),
+                                                        value,
+                                                    ));
                                                 }
                                             });
                                         } else if let Some(value) = menu_text_field(
@@ -2827,16 +2864,6 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     if mint_musixmatch {
         app.actions.push(Action::RefreshMusixmatchToken);
     }
-    if reset_template {
-        app.actions.push(Action::SetLyricsServerProxyTemplate(
-            crate::settings::DEFAULT_LYRICS_PROXY_TEMPLATE.to_string(),
-        ));
-    }
-    if reset_flare {
-        app.actions.push(Action::SetLyricsServerFlaresolverrUrl(
-            crate::settings::DEFAULT_LYRICS_FLARESOLVERR_URL.to_string(),
-        ));
-    }
     if let Some(template) = new_template {
         app.actions
             .push(Action::SetLyricsServerProxyTemplate(template));
@@ -2858,6 +2885,18 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     for (provider, key, value) in edited {
         app.actions
             .push(Action::SetLyricsServerProviderValue(provider, key, value));
+    }
+    // Resets come last: clicking one blurs a field in the same frame, and
+    // its commit must not overwrite the reset.
+    if reset_template {
+        app.actions.push(Action::SetLyricsServerProxyTemplate(
+            crate::settings::DEFAULT_LYRICS_PROXY_TEMPLATE.to_string(),
+        ));
+    }
+    if reset_flare {
+        app.actions.push(Action::SetLyricsServerFlaresolverrUrl(
+            crate::settings::DEFAULT_LYRICS_FLARESOLVERR_URL.to_string(),
+        ));
     }
 }
 
@@ -6597,6 +6636,30 @@ mod tests {
                 content.right()
             );
         }
+    }
+
+    /// A settings text field follows the value underneath it: a token
+    /// refresh or reset reseeds the buffer unless the user is typing in
+    /// it, so the field no longer keeps showing (and re-committing) the
+    /// old value.
+    #[test]
+    fn a_settings_field_reseeds_when_the_value_under_it_changes() {
+        assert_eq!(
+            super::menu_text_field_value(None, None, "old", false),
+            "old"
+        );
+        assert_eq!(
+            super::menu_text_field_value(Some("typed".into()), Some("old"), "old", false),
+            "typed"
+        );
+        assert_eq!(
+            super::menu_text_field_value(Some("typed".into()), Some("old"), "new", false),
+            "new"
+        );
+        assert_eq!(
+            super::menu_text_field_value(Some("typed".into()), Some("old"), "new", true),
+            "typed"
+        );
     }
 
     /// Over-wide text is cut between grapheme clusters: never before a
