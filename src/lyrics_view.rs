@@ -681,7 +681,13 @@ pub fn compose_lines(
                 let Some(converted) = converted.get(index) else {
                     return plain(line);
                 };
-                let same = strip_ws(&converted.text.plain_text()) == strip_ws(&line.text);
+                let same = match &converted.text {
+                    RichText::Plain(text) => strip_ws(text) == strip_ws(&line.text),
+                    // A ruby conversion carries readings in its segments;
+                    // it is never the same content as the plain original
+                    // (its base text alone would compare equal).
+                    RichText::Ruby(_) => false,
+                };
                 ComposedLine {
                     main: RichText::plain(line.text.clone()),
                     stacked: (!same).then(|| converted.text.clone()),
@@ -1731,6 +1737,30 @@ mod tests {
             lines[0].below.as_ref().map(|t| t.plain_text()),
             Some("sakura".to_string())
         );
+    }
+
+    #[test]
+    fn a_ruby_conversion_stacks_even_though_its_base_text_matches() {
+        // Furigana's converted text carries readings in its segments, so
+        // its base characters equal the original: the conversion must
+        // still attach (and paint its readings), not be dropped as a
+        // no-op.
+        let original = vec![slot(0, "\u{685c}")];
+        let converted = vec![ConvertedLine {
+            text: RichText::Ruby(vec![RubySeg {
+                text: "\u{685c}".to_string(),
+                reading: Some("sakura".to_string()),
+            }]),
+            original_text: "\u{685c}".to_string(),
+        }];
+        for display_below in [false, true] {
+            let lines = compose_lines(&original, None, Some(&converted), false, display_below);
+            assert!(
+                matches!(lines[0].stacked, Some(RichText::Ruby(_))),
+                "the furigana conversion was dropped: {:?}",
+                lines[0].stacked
+            );
+        }
     }
 
     #[test]

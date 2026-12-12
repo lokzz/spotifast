@@ -3500,10 +3500,24 @@ fn chunk_text(text: &str, wrap: f32, measure: impl Fn(&str) -> f32) -> Vec<Strin
 struct WordRows {
     words: Vec<(std::sync::Arc<egui::Galley>, f32, usize)>,
     row_widths: Vec<f32>,
+    /// Text rows only; the reading strips are in `ruby_heights`.
     height: f32,
+    /// Ruby readings above each text row: (row, x within the row, the
+    /// segment's width, galley), all in scaled coordinates.
+    ruby: Vec<(usize, f32, f32, std::sync::Arc<egui::Galley>)>,
+    /// Each row's reading strip height (reading height plus the 2px gap
+    /// above the text), zero for a row with no readings.
+    ruby_heights: Vec<f32>,
     /// Height before growth scaling (slot heights come from this, so
     /// scaling can never move neighbouring rows).
     ungrown_height: f32,
+}
+
+impl WordRows {
+    /// Text plus every reading strip.
+    fn total_height(&self) -> f32 {
+        self.height + self.ruby_heights.iter().sum::<f32>()
+    }
 }
 
 /// The scaled space advance between words: the font's own space width
@@ -3569,6 +3583,8 @@ fn layout_word_rows(
             words: vec![(galley, width, 0)],
             row_widths: vec![width],
             height,
+            ruby: Vec::new(),
+            ruby_heights: Vec::new(),
             ungrown_height,
         };
     }
@@ -3659,6 +3675,103 @@ fn layout_word_rows(
         words,
         row_widths,
         height,
+        ruby: Vec::new(),
+        ruby_heights: Vec::new(),
+        ungrown_height,
+    }
+}
+
+/// Lays out ruby segments into wrapped rows, one galley per row, with
+/// each segment's reading in a strip above the row that holds the
+/// segment. Readings therefore follow wrapped rows instead of drifting
+/// by the width of the rows before them.
+#[allow(clippy::too_many_arguments)]
+fn layout_ruby_rows(
+    painter: &egui::Painter,
+    segments: &[crate::lyrics_view::RubySeg],
+    font: &egui::FontId,
+    reading_font: &egui::FontId,
+    color: Color32,
+    wrap: f32,
+    scale: f32,
+    char_spacing: f32,
+) -> WordRows {
+    let spacing = crate::settings::clamp_lyrics_char_spacing(char_spacing);
+    let wrap_scaled = wrap.max(1.0) * scale;
+    let measure = |text: &str| {
+        painter
+            .layout_no_wrap(text.to_string(), font.clone(), color)
+            .size()
+            .x
+            * spacing
+            * scale
+    };
+    let mut rows: Vec<String> = Vec::new();
+    let mut row_widths: Vec<f32> = Vec::new();
+    let mut ruby: Vec<(usize, f32, f32, std::sync::Arc<egui::Galley>)> = Vec::new();
+    let mut ruby_heights: Vec<f32> = Vec::new();
+    let mut row_text = String::new();
+    let mut row_width = 0.0f32;
+    let mut row_reading = 0.0f32;
+    for segment in segments {
+        let reading_galley = segment.reading.as_ref().map(|reading| {
+            scaled(
+                painter.layout_no_wrap(reading.clone(), reading_font.clone(), color),
+                scale,
+            )
+        });
+        let mut pieces = vec![segment.text.clone()];
+        if measure(&segment.text) > wrap_scaled {
+            pieces = chunk_text(&segment.text, wrap_scaled, measure);
+        }
+        for (piece_index, piece) in pieces.iter().enumerate() {
+            let width = measure(piece);
+            if !row_text.is_empty() && row_width + width > wrap_scaled {
+                rows.push(std::mem::take(&mut row_text));
+                row_widths.push(row_width);
+                ruby_heights.push(row_reading);
+                row_width = 0.0;
+                row_reading = 0.0;
+            }
+            let row = rows.len();
+            if piece_index == 0
+                && let Some(reading) = &reading_galley
+            {
+                ruby.push((row, row_width, width, reading.clone()));
+                row_reading = row_reading.max(reading.size().y + 2.0);
+            }
+            row_text.push_str(piece);
+            row_width += width;
+        }
+    }
+    rows.push(row_text);
+    row_widths.push(row_width);
+    ruby_heights.push(row_reading);
+    let mut words: Vec<(std::sync::Arc<egui::Galley>, f32, usize)> = Vec::new();
+    let mut height = 0.0f32;
+    let mut ungrown_height = 0.0f32;
+    for (row_index, text) in rows.iter().enumerate() {
+        let unscaled = crate::bidi::layout_line(painter, text.clone(), font.clone(), color);
+        let ungrown_text = unscaled.size().y;
+        let galley = scaled(char_spaced(unscaled, char_spacing), scale);
+        height += galley.size().y;
+        ungrown_height += ungrown_text;
+        if ruby_heights[row_index] > 0.0 {
+            // The strip's pre-growth height mirrors the shaped reading.
+            let reading_unscaled = ruby
+                .iter()
+                .find(|(row, ..)| *row == row_index)
+                .map_or(0.0, |(.., reading)| reading.size().y / scale.max(0.001));
+            ungrown_height += reading_unscaled + 2.0;
+        }
+        words.push((galley, row_widths[row_index], row_index));
+    }
+    WordRows {
+        words,
+        row_widths,
+        height,
+        ruby,
+        ruby_heights,
         ungrown_height,
     }
 }
@@ -3667,9 +3780,13 @@ fn layout_word_rows(
 struct RowVisual {
     /// The main text galley (text rows), already scaled for growth.
     main: Option<std::sync::Arc<egui::Galley>>,
-    /// Ruby readings: (x offset from the main block's left, segment width,
-    /// galley), all in scaled coordinates.
-    ruby: Vec<(f32, f32, std::sync::Arc<egui::Galley>)>,
+    /// Ruby readings above each text row: (row, x within the row, the
+    /// segment's width, galley), all in scaled coordinates.
+    ruby: Vec<(usize, f32, f32, std::sync::Arc<egui::Galley>)>,
+    /// Each row's reading strip height (reading plus the 2px gap), zero
+    /// where the row has no readings.
+    ruby_heights: Vec<f32>,
+    /// The reading strips' total height (timers ride the text below it).
     ruby_height: f32,
     /// Main/karaoke words: (galley, pitch width incl. the scaled space
     /// after the word except at row ends, sub-row index).
@@ -3705,6 +3822,7 @@ impl RowVisual {
             main: None,
             ruby: Vec::new(),
             ruby_height: 0.0,
+            ruby_heights: Vec::new(),
             words: Vec::new(),
             word_indices: Vec::new(),
             word_row_widths: Vec::new(),
@@ -3742,9 +3860,8 @@ fn layout_text_row(
     let mut visual = RowVisual::empty();
     // Main text, with ruby readings measured segment by segment.
     // Plain text lays out word by word so character spacing can scale
-    // scales only the space advances; ruby keeps its single galley
-    // with a matching per-glyph letter-spacing delta (its offsets are
-    // measured to match).
+    // scales only the space advances; ruby lays out per segment into
+    // wrapped rows with each row's readings above it.
     let mut ungrown = 0.0f32;
     if let RichText::Plain(text) = &line.main {
         let rows = layout_word_rows(
@@ -3762,90 +3879,84 @@ fn layout_text_row(
         visual.words = rows.words;
         visual.word_row_widths = rows.row_widths;
     }
-    let (main_galley, ruby, ruby_reading_height) = match &line.main {
-        RichText::Plain(_) => (None, Vec::new(), 0.0),
-        RichText::Ruby(segments) => {
-            let joined: String = segments.iter().map(|seg| seg.text.as_str()).collect();
-            // Same charge as the RTL path: the single ruby galley gets
-            // per-glyph spacing after it is laid out, so the wrap width
-            // is divided by the multiplier to keep the drawn row inside
-            // the column.
-            let spaced_wrap =
-                wrap.max(1.0) / crate::settings::clamp_lyrics_char_spacing(char_spacing);
-            let galley = crate::bidi::layout_rows(
-                painter,
-                &joined,
-                font.clone(),
-                main_color,
-                spaced_wrap,
-                usize::MAX,
-                None,
-            );
-            let main_unscaled = galley.size().y;
-            // Character spacing on the single ruby galley scales every
-            // glyph advance; segment widths below charge the same
-            // multiplier so readings stay put.
-            let galley = char_spaced(galley, char_spacing);
-            let reading_font = theme::regular(font_size * 0.45 * drawn);
-            let mut ruby = Vec::new();
-            let mut x = 0.0;
-            let mut reading_height = 0.0f32;
-            let mut reading_unscaled = 0.0f32;
-            for segment in segments {
-                let seg_galley =
-                    painter.layout_no_wrap(segment.text.clone(), font.clone(), main_color);
-                let seg_width = seg_galley.size().x
-                    * crate::settings::clamp_lyrics_char_spacing(char_spacing)
-                    * scale;
-                if let Some(reading) = &segment.reading {
-                    let raw_reading =
-                        painter.layout_no_wrap(reading.clone(), reading_font.clone(), main_color);
-                    reading_unscaled = reading_unscaled.max(raw_reading.size().y);
-                    let reading_galley = scaled(raw_reading, scale);
-                    reading_height = reading_height.max(reading_galley.size().y);
-                    ruby.push((x, seg_width, reading_galley));
-                }
-                x += seg_width;
-            }
-            ungrown = reading_unscaled + 2.0 + main_unscaled;
-            (Some(galley), ruby, reading_height + 2.0)
-        }
-    };
-    if let Some(main_galley) = main_galley {
-        let main_scaled = scaled(main_galley, scale);
-        visual.main_width = main_scaled.size().x;
-        visual.main_height = main_scaled.size().y;
-        visual.main = Some(main_scaled);
-    }
-    visual.ruby_height = ruby_reading_height;
-    visual.ruby = ruby;
-    let mut height = ruby_reading_height + visual.main_height;
-    if let Some(stacked) = &line.stacked {
-        let rows = layout_word_rows(
+    if let RichText::Ruby(segments) = &line.main {
+        let reading_font = theme::regular(font_size * 0.45 * drawn);
+        let rows = layout_ruby_rows(
             painter,
-            &stacked.plain_text(),
-            theme::bold(font_size * 0.75 * drawn),
-            stacked_color,
+            segments,
+            &font,
+            &reading_font,
+            main_color,
             wrap,
             scale,
             char_spacing,
         );
+        ungrown += rows.ungrown_height;
+        visual.main_width = rows.row_widths.iter().copied().fold(0.0f32, f32::max);
+        visual.words = rows.words;
+        visual.word_row_widths = rows.row_widths;
+        visual.ruby_height = rows.ruby_heights.iter().sum();
+        visual.ruby = rows.ruby;
+        visual.ruby_heights = rows.ruby_heights;
+        visual.main_height = rows.height;
+    }
+    let mut height = visual.ruby_height + visual.main_height;
+    if let Some(stacked) = &line.stacked {
+        let rows = match stacked {
+            RichText::Ruby(segments) => {
+                let reading_font = theme::regular(font_size * 0.75 * 0.45 * drawn);
+                layout_ruby_rows(
+                    painter,
+                    segments,
+                    &theme::bold(font_size * 0.75 * drawn),
+                    &reading_font,
+                    stacked_color,
+                    wrap,
+                    scale,
+                    char_spacing,
+                )
+            }
+            RichText::Plain(text) => layout_word_rows(
+                painter,
+                text,
+                theme::bold(font_size * 0.75 * drawn),
+                stacked_color,
+                wrap,
+                scale,
+                char_spacing,
+            ),
+        };
         ungrown += 2.0 + rows.ungrown_height;
-        height += 2.0 + rows.height;
+        height += 2.0 + rows.total_height();
         visual.stacked = Some(rows);
     }
     if let Some(below) = &line.below {
-        let rows = layout_word_rows(
-            painter,
-            &below.plain_text(),
-            theme::bold(font_size * drawn),
-            below_color,
-            wrap,
-            scale,
-            char_spacing,
-        );
+        let rows = match below {
+            RichText::Ruby(segments) => {
+                let reading_font = theme::regular(font_size * 0.45 * drawn);
+                layout_ruby_rows(
+                    painter,
+                    segments,
+                    &theme::bold(font_size * drawn),
+                    &reading_font,
+                    below_color,
+                    wrap,
+                    scale,
+                    char_spacing,
+                )
+            }
+            RichText::Plain(text) => layout_word_rows(
+                painter,
+                text,
+                theme::bold(font_size * drawn),
+                below_color,
+                wrap,
+                scale,
+                char_spacing,
+            ),
+        };
         ungrown += 2.0 + rows.ungrown_height;
-        height += 2.0 + rows.height;
+        height += 2.0 + rows.total_height();
         visual.below = Some(rows);
     }
     visual.content_height = height;
@@ -4005,24 +4116,7 @@ fn paint_row(
     fallback: Color32,
     placement: Placement,
 ) {
-    let main_x = aligned_x(content, visual.main_width, alignment);
-    // Ruby readings, centred over their segments.
     let mut cursor_y = y;
-    if visual.ruby_height > 0.0 {
-        for (offset, seg_width, galley) in &visual.ruby {
-            let w = galley.size().x;
-            let x = main_x + offset + (seg_width - w) / 2.0;
-            paint_galley(
-                painter,
-                placement,
-                pos2(x, cursor_y),
-                galley.clone(),
-                fallback,
-                Some(fallback),
-            );
-        }
-        cursor_y += visual.ruby_height;
-    }
     if visual.words.is_empty()
         && let Some(main) = &visual.main
     {
@@ -4044,6 +4138,8 @@ fn paint_row(
             &visual.words,
             &visual.word_indices,
             &visual.word_row_widths,
+            &visual.ruby,
+            &visual.ruby_heights,
             content,
             cursor_y,
             alignment,
@@ -4060,6 +4156,8 @@ fn paint_row(
             &stacked.words,
             &[],
             &stacked.row_widths,
+            &stacked.ruby,
+            &stacked.ruby_heights,
             content,
             cursor_y,
             alignment,
@@ -4076,6 +4174,8 @@ fn paint_row(
             &below.words,
             &[],
             &below.row_widths,
+            &below.ruby,
+            &below.ruby_heights,
             content,
             cursor_y,
             alignment,
@@ -4095,6 +4195,8 @@ fn paint_word_rows(
     words: &[(std::sync::Arc<egui::Galley>, f32, usize)],
     word_indices: &[usize],
     row_widths: &[f32],
+    ruby: &[(usize, f32, f32, std::sync::Arc<egui::Galley>)],
+    ruby_heights: &[f32],
     content: Rect,
     y: f32,
     alignment: Align,
@@ -4111,6 +4213,26 @@ fn paint_word_rows(
         }
         subrow_heights[*sub] = subrow_heights[*sub].max(galley.size().y);
     }
+    let strip = |row: usize| ruby_heights.get(row).copied().unwrap_or(0.0);
+    // One row's readings, centred over their segments on that row's
+    // alignment edge: a wrapped row's readings stay with its own text.
+    let paint_ruby = |row: usize, top: f32, start_x: f32| {
+        for (ruby_row, offset, seg_width, galley) in ruby {
+            if *ruby_row != row {
+                continue;
+            }
+            let w = galley.size().x;
+            let x = start_x + offset + (seg_width - w) / 2.0;
+            paint_galley(
+                painter,
+                placement,
+                pos2(x, top),
+                galley.clone(),
+                fallback,
+                Some(fallback),
+            );
+        }
+    };
     let mut y_off = y;
     let mut current_row = 0usize;
     let mut row_start_x = aligned_x(
@@ -4118,6 +4240,8 @@ fn paint_word_rows(
         row_widths.first().copied().unwrap_or(0.0),
         alignment,
     );
+    paint_ruby(0, y_off, row_start_x);
+    y_off += strip(0);
     let mut row_cursor = 0.0f32;
     for (index, (galley, w, sub)) in words.iter().enumerate() {
         if *sub != current_row {
@@ -4128,6 +4252,8 @@ fn paint_word_rows(
                 row_widths.get(*sub).copied().unwrap_or(0.0),
                 alignment,
             );
+            paint_ruby(current_row, y_off, row_start_x);
+            y_off += strip(current_row);
             row_cursor = 0.0;
         }
         let x = if rtl {
@@ -4145,7 +4271,7 @@ fn paint_word_rows(
             override_color.map(|color| color(word_indices.get(index).copied().unwrap_or(index))),
         );
     }
-    subrow_heights.iter().sum()
+    subrow_heights.iter().sum::<f32>() + ruby_heights.iter().sum::<f32>()
 }
 
 /// Paints a laid-out galley with every wrapped row aligned on its own:
@@ -7137,6 +7263,86 @@ mod tests {
         assert!(
             text_centre(&after, "Current").is_some(),
             "popover closed after picking a dropdown option"
+        );
+    }
+
+    /// A ruby conversion attached as the stacked row paints its readings:
+    /// the old path laid the stacked row out as plain text and dropped
+    /// them, so Furigana showed only the base line twice.
+    #[test]
+    fn a_stacked_ruby_conversion_paints_its_readings() {
+        use crate::lyrics_view::{ComposedLine, RichText, RubySeg};
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let line = ComposedLine {
+                    main: RichText::plain("日本語の歌"),
+                    stacked: Some(RichText::Ruby(vec![
+                        RubySeg {
+                            text: "日本語".to_string(),
+                            reading: Some("にほんご".to_string()),
+                        },
+                        RubySeg {
+                            text: "の歌".to_string(),
+                            reading: None,
+                        },
+                    ])),
+                    below: None,
+                    at_ms: Some(0),
+                    end_at_ms: None,
+                };
+                let content =
+                    egui::Rect::from_min_size(egui::pos2(100.0, 150.0), egui::vec2(700.0, 120.0));
+                let visual = super::layout_text_row(
+                    ui.painter(),
+                    &line,
+                    content.width(),
+                    32.0,
+                    1.0,
+                    egui::Color32::WHITE,
+                    egui::Color32::GRAY,
+                    egui::Color32::GRAY,
+                    1.0,
+                );
+                super::paint_row(
+                    ui.painter(),
+                    &visual,
+                    content,
+                    content.top(),
+                    egui::Align::Center,
+                    None,
+                    egui::Color32::WHITE,
+                    super::Placement::Snapped,
+                );
+            },
+        );
+        output.textures_delta.clear();
+        fn collect(shape: &egui::epaint::Shape, texts: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => texts.push(text.galley.job.text.clone()),
+                egui::Shape::Vec(inner) => {
+                    for shape in inner {
+                        collect(shape, texts);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut texts);
+        }
+        assert!(
+            texts.iter().any(|text| text.contains("にほんご")),
+            "the stacked reading was not painted: {texts:?}"
         );
     }
 
