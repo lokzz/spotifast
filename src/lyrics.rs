@@ -1196,13 +1196,37 @@ fn read_cache_contents(path: &Path) -> Option<Option<Lyrics>> {
 }
 
 fn write_cache(path: &Path, found: &Option<Lyrics>) {
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
     if let Ok(text) = serde_json::to_string(&Cached {
         found: found.clone(),
     }) {
-        let _ = std::fs::write(path, text);
+        write_atomically(path, &text);
+    }
+}
+
+/// Writes `text` to `path` atomically: a uniquely named temp file in the
+/// same directory, then a rename. A crash or a second sweep mid-write
+/// therefore never leaves a truncated cache file that reads as a miss.
+fn write_atomically(path: &Path, text: &str) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("cache");
+    let temp = path.with_file_name(format!(
+        ".{file_name}.tmp-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    if std::fs::write(&temp, text).is_ok() {
+        if std::fs::rename(&temp, path).is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
+    } else {
+        let _ = std::fs::remove_file(&temp);
     }
 }
 
@@ -1266,9 +1290,6 @@ pub fn store_fetched(
     result: &FetchedLyrics,
     server_version: Option<&str>,
 ) {
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
     if let Ok(text) = serde_json::to_string(&CachedFetched {
         version: FETCHED_CACHE_VERSION,
         server_version: server_version.map(str::to_string),
@@ -1276,7 +1297,7 @@ pub fn store_fetched(
         source_id: source_id.to_string(),
         result: result.clone(),
     }) {
-        let _ = std::fs::write(path, text);
+        write_atomically(path, &text);
     }
 }
 
@@ -1866,6 +1887,25 @@ mod tests {
         assert!(!first.exists(), "current-provider file survived");
         assert!(!legacy.exists(), "legacy envelope survived");
         assert!(second.exists(), "another provider's file was removed");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cache_writes_are_atomic_and_leave_no_temp_files() {
+        let root =
+            std::env::temp_dir().join(format!("spotifast-lyrics-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let path = root.join("server-abc.json");
+        write_atomically(&path, "first");
+        write_atomically(&path, "second");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
+        let mut names: Vec<String> = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["server-abc.json"], "temp files left behind");
         let _ = std::fs::remove_dir_all(root);
     }
 
