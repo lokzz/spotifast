@@ -3457,40 +3457,84 @@ fn converted_for(
 /// returns), cutting at character boundaries. A single character wider
 /// than the column stays on its own piece rather than looping forever.
 fn chunk_text(text: &str, wrap: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
-    let starts: Vec<usize> = text.char_indices().map(|(index, _)| index).collect();
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
     let total = text.len();
+    // Only positions between whole grapheme clusters are cut points: a
+    // combining mark, variation selector, skin tone, tag, joiner or the
+    // second half of a flag pair must stay with the character it rides
+    // on, or the break turns the cluster into garbage.
+    let mut ends: Vec<usize> = Vec::new();
+    for index in 1..chars.len() {
+        if is_safe_cut(&chars, index) {
+            ends.push(chars[index].0);
+        }
+    }
+    ends.push(total);
     let mut chunks = Vec::new();
     let mut begin = 0usize;
-    while begin < starts.len() {
-        let end_of = |end_char: usize| {
-            if end_char < starts.len() {
-                starts[end_char]
-            } else {
-                total
-            }
-        };
-        if measure(&text[starts[begin]..]) <= wrap {
-            chunks.push(text[starts[begin]..].to_string());
+    while begin < total {
+        if measure(&text[begin..]) <= wrap {
+            chunks.push(text[begin..].to_string());
             break;
         }
-        let (mut fits, mut over) = (begin + 1, starts.len());
-        if measure(&text[starts[begin]..end_of(fits)]) > wrap {
-            chunks.push(text[starts[begin]..end_of(fits)].to_string());
-            begin = fits;
+        let candidates: Vec<usize> = ends.iter().copied().filter(|end| *end > begin).collect();
+        let Some(&first) = candidates.first() else {
+            chunks.push(text[begin..].to_string());
+            break;
+        };
+        if measure(&text[begin..first]) > wrap {
+            // One cluster wider than the column: it stays alone.
+            chunks.push(text[begin..first].to_string());
+            begin = first;
             continue;
         }
+        let (mut fits, mut over) = (0usize, candidates.len() - 1);
         while over - fits > 1 {
             let middle = (fits + over) / 2;
-            if measure(&text[starts[begin]..end_of(middle)]) <= wrap {
+            if measure(&text[begin..candidates[middle]]) <= wrap {
                 fits = middle;
             } else {
                 over = middle;
             }
         }
-        chunks.push(text[starts[begin]..end_of(fits)].to_string());
-        begin = fits;
+        chunks.push(text[begin..candidates[fits]].to_string());
+        begin = candidates[fits];
     }
     chunks
+}
+
+/// Whether the text may be cut before `chars[index]`: not before a mark
+/// that rides the preceding letter, not after a zero-width joiner, and
+/// not inside a regional-indicator (flag) pair.
+fn is_safe_cut(chars: &[(usize, char)], index: usize) -> bool {
+    let previous = chars[index - 1].1;
+    let next = chars[index].1;
+    if previous == '\u{200d}' {
+        return false;
+    }
+    if next == '\u{200d}' || next == '\u{200c}' {
+        return false;
+    }
+    if cluster_extends(next) {
+        return false;
+    }
+    let regional = |c: char| ('\u{1f1e6}'..='\u{1f1ff}').contains(&c);
+    !(regional(previous) && regional(next))
+}
+
+/// Characters that must never start a line: combining marks, variation
+/// selectors, emoji modifiers and tag characters.
+fn cluster_extends(c: char) -> bool {
+    matches!(c as u32,
+        0x0300..=0x036f
+        | 0x1ab0..=0x1aff
+        | 0x1dc0..=0x1dff
+        | 0x20d0..=0x20ff
+        | 0xfe20..=0xfe2f
+        | 0xfe00..=0xfe0f
+        | 0x1f3fb..=0x1f3ff
+        | 0xe0100..=0xe01ef
+        | 0xe0020..=0xe007f)
 }
 
 /// Words laid out as rows: per-word galleys with pitch widths (glyph
@@ -6532,6 +6576,59 @@ mod tests {
                 content.right()
             );
         }
+    }
+
+    /// Over-wide text is cut between grapheme clusters: never before a
+    /// combining mark, inside a ZWJ emoji sequence, or between the two
+    /// halves of a flag.
+    #[test]
+    fn chunking_never_splits_a_grapheme_cluster() {
+        let measure = |piece: &str| piece.chars().count() as f32;
+        let assert_whole = |chunks: &[String]| {
+            for chunk in chunks {
+                let first = chunk.chars().next().expect("a chunk");
+                assert!(
+                    !super::cluster_extends(first),
+                    "chunk starts on a mark or modifier: {chunk:?}"
+                );
+                assert_ne!(first, '\u{200d}', "chunk starts after a joiner: {chunk:?}");
+            }
+            for pair in chunks.windows(2) {
+                assert!(
+                    !pair[0].ends_with('\u{200d}'),
+                    "cut after a joiner: {:?} | {:?}",
+                    pair[0],
+                    pair[1]
+                );
+            }
+        };
+        // Combining acute: each cluster is two chars and must stay whole.
+        let text = "e\u{0301}".repeat(20);
+        let chunks = super::chunk_text(&text, 5.0, measure);
+        assert!(chunks.len() > 1, "did not split at all");
+        for chunk in &chunks {
+            assert!(chunk.starts_with('e'), "cut before the acute: {chunk:?}");
+            assert!(chunk.ends_with('\u{0301}'), "cut after the base: {chunk:?}");
+        }
+        assert_whole(&chunks);
+        // A ZWJ family emoji stays one cluster.
+        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        let chunks = super::chunk_text(&family.repeat(6), 5.0, measure);
+        for chunk in &chunks {
+            assert!(chunk.starts_with('\u{1f468}'), "family split: {chunk:?}");
+            assert_eq!(chunk, family, "family split: {chunk:?}");
+        }
+        assert_whole(&chunks);
+        // A flag pair is two regional indicators and must not be halved.
+        let text = "🇫🇷ab".repeat(6);
+        let chunks = super::chunk_text(&text, 3.0, measure);
+        for chunk in &chunks {
+            assert!(
+                !chunk.starts_with('\u{1f1f7}'),
+                "flag halved and the second indicator starts a chunk: {chunk:?}"
+            );
+        }
+        assert_whole(&chunks);
     }
 
     /// A line that starts with Latin can still hold a Hebrew phrase: the
