@@ -1926,11 +1926,12 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     // every button included, exactly as the Ctrl+K palette dims), the
     // panel sits topmost, and a click on the backdrop (or Esc) closes it.
     let panel_width = 620.0f32.min((viewport.width() - 48.0).max(280.0));
-    // The scroll body fills this height (title, margins and section
-    // spacing aside). Capped well short of the player bar: the panel
-    // stands tall in the window without overlapping it, and the body
-    // still scrolls internally.
-    let panel_max_height = (viewport.height() * 0.55).clamp(220.0, 460.0);
+    // Panel height arithmetic: the whole panel (frame padding, title
+    // row, scroll viewport) fits the window minus ~20px top and
+    // bottom. The scroll viewport fills what the panel has left
+    // exactly — no reserved strip, no dead space at the bottom —
+    // and shrink-wraps when the content is shorter than the cap.
+    let panel_max_height = (viewport.height() - 40.0 - 96.0).max(200.0);
     let modal_area =
         egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0));
     let modal = egui::Modal::new(id)
@@ -1955,7 +1956,6 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
         )
         .show(&ctx, |ui| {
                     ui.set_width(panel_width);
-                    ui.set_min_height(panel_max_height + 96.0);
                     ui.horizontal(|ui| {
                         theme::text(
                             ui,
@@ -1981,9 +1981,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                     ui.add_space(8.0);
                     egui::ScrollArea::vertical()
                         .max_height(panel_max_height)
-                        .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            ui.set_min_height(panel_max_height);
                             // Rows stop 18px short of the scroll
                             // viewport's right edge, so the scrollbar
                             // sits in clear space, never inside text.
@@ -2355,16 +2353,20 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                             // The one generated token the
                                             // user may also paste by hand,
                                             // with the reference's Refresh
-                                            // button beside it (minting runs
-                                            // in the backend; the token is
-                                            // never logged).
+                                            // button beside the field
+                                            // (minting runs in the backend;
+                                            // the token is never logged).
+                                            // No label text: label + field +
+                                            // button overflowed the panel
+                                            // width and pushed the button
+                                            // out from under the field.
                                             ui.horizontal(|ui| {
                                                 let field_width =
                                                     (ui.available_width() - 118.0).max(160.0);
                                                 if let Some(value) = menu_text_field(
                                                     ui,
                                                     &format!("{}:{}", provider.id, item.key),
-                                                    &item.label,
+                                                    "",
                                                     &current,
                                                     &item.hint.clone().unwrap_or_default(),
                                                     field_width,
