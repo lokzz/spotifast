@@ -35,6 +35,12 @@ pub fn halign_for(text: &str) -> Align {
     }
 }
 
+/// Whether `text` contains any right-to-left run at all (a line may start
+/// with Latin and still hold a Hebrew or Arabic phrase).
+pub fn has_rtl(text: &str) -> bool {
+    !text.is_ascii() && fastframe_ui::bidi::has_rtl(text)
+}
+
 /// One line of `text`, unwrapped, in visual order.
 pub fn layout_line(
     painter: &Painter,

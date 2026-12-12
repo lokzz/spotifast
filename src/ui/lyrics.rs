@@ -3579,7 +3579,11 @@ fn layout_word_rows(
     scale: f32,
     char_spacing: f32,
 ) -> WordRows {
-    if crate::bidi::is_rtl(text) {
+    if crate::bidi::has_rtl(text) {
+        // A line that merely starts with Latin can still hold a Hebrew or
+        // Arabic phrase: any RTL run means the whole line must be shaped
+        // and reordered as one, or the phrase's words come out in logical
+        // order instead of reading order.
         // The multiplier is charged into the wrap width: every glyph
         // advance scales, so a layout wrapped at the plain width would
         // paint wider than the column at any spacing above 1.0.
@@ -4015,7 +4019,9 @@ fn layout_karaoke_row(
     let (drawn, scale) = (1.0f32, grown);
     let font = theme::bold(font_size * drawn);
     let mut visual = RowVisual::empty();
-    visual.rtl = crate::bidi::is_rtl(&line.plain_text());
+    // Word order is made visual per row below (maximal RTL runs are
+    // reversed), so the painter lays every row out left to right.
+    visual.rtl = false;
     visual.karaoke_words = true;
     let wrap = width.max(1.0) * scale;
     let space_unscaled = painter
@@ -4023,7 +4029,7 @@ fn layout_karaoke_row(
         .size()
         .x;
     let advance = char_space_advance(space_unscaled * scale, char_spacing);
-    let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32, f32, bool, usize)> = Vec::new();
+    let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32, f32, bool, usize, bool)> = Vec::new();
     for (word_index, word) in line.words.iter().enumerate() {
         let text = word.text.trim_end_matches(' ');
         if text.is_empty() {
@@ -4040,8 +4046,9 @@ fn layout_karaoke_row(
         };
         let measure = |piece: &str| laid_out(piece).1;
         let whole = laid_out(text);
+        let rtl_word = crate::bidi::has_rtl(text);
         if whole.1 <= wrap {
-            laid.push((whole.0, whole.1, whole.2, false, word_index));
+            laid.push((whole.0, whole.1, whole.2, false, word_index, rtl_word));
             continue;
         }
         // A word wider than the column is cut at character boundaries;
@@ -4049,13 +4056,20 @@ fn layout_karaoke_row(
         // the provider's timing.
         for (piece, chunk) in chunk_text(text, wrap, measure).iter().enumerate() {
             let (galley, width, ungrown_height) = laid_out(chunk);
-            laid.push((galley, width, ungrown_height, piece > 0, word_index));
+            laid.push((
+                galley,
+                width,
+                ungrown_height,
+                piece > 0,
+                word_index,
+                rtl_word,
+            ));
         }
     }
     let mut rows: Vec<Vec<usize>> = Vec::new();
     let mut current: Vec<usize> = Vec::new();
     let mut current_width = 0.0f32;
-    for (index, (_, w, _, glue, _)) in laid.iter().enumerate() {
+    for (index, (_, w, _, glue, _, _)) in laid.iter().enumerate() {
         let gap = if current.is_empty() || *glue {
             0.0
         } else {
@@ -4073,6 +4087,24 @@ fn layout_karaoke_row(
     if !current.is_empty() || rows.is_empty() {
         rows.push(current);
     }
+    // Read order: reverse each maximal run of right-to-left words so a
+    // Hebrew phrase inside a Latin line reads correctly. Word indices
+    // ride along, so the karaoke wipe still follows provider timing.
+    for row in &mut rows {
+        let mut start = 0;
+        while start < row.len() {
+            if laid[row[start]].5 {
+                let mut end = start;
+                while end + 1 < row.len() && laid[row[end + 1]].5 {
+                    end += 1;
+                }
+                row[start..=end].reverse();
+                start = end + 1;
+            } else {
+                start += 1;
+            }
+        }
+    }
     let mut heights: Vec<f32> = Vec::new();
     let mut ungrown = 0.0f32;
     for (row_index, row) in rows.iter().enumerate() {
@@ -4080,7 +4112,7 @@ fn layout_karaoke_row(
         let mut row_height = 0.0f32;
         let mut row_ungrown = 0.0f32;
         for (position, index) in row.iter().enumerate() {
-            let (galley, w, word_ungrown, _, word_index) = &laid[*index];
+            let (galley, w, word_ungrown, _, word_index, _) = &laid[*index];
             row_height = row_height.max(galley.size().y);
             row_ungrown = row_ungrown.max(*word_ungrown);
             let pitch = if position + 1 < row.len() {
@@ -6500,6 +6532,86 @@ mod tests {
                 content.right()
             );
         }
+    }
+
+    /// A line that starts with Latin can still hold a Hebrew phrase: the
+    /// whole line is shaped as one so the phrase's words read right to
+    /// left instead of in logical order.
+    #[test]
+    fn a_mixed_line_reverses_its_rtl_run() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rows = super::layout_word_rows(
+                ui.painter(),
+                "Hello שלום עולם world",
+                crate::theme::bold(32.0),
+                egui::Color32::WHITE,
+                2000.0,
+                1.0,
+                1.0,
+            );
+            // Reordering moves runs without changing glyph order, so
+            // reading order is the glyphs' x positions.
+            let row = &rows.words[0].0.rows[0];
+            let x_of = |needle: &str| {
+                let first = needle.chars().next().expect("needle");
+                row.row
+                    .glyphs
+                    .iter()
+                    .filter(|glyph| glyph.chr == first)
+                    .map(|glyph| glyph.pos.x)
+                    .fold(f32::INFINITY, f32::min)
+            };
+            let hello = x_of("עולם");
+            let world = x_of("שלום");
+            assert!(
+                hello < world,
+                "the Hebrew run was not reversed: world word at {world}, hello word at {hello}"
+            );
+        });
+        output.textures_delta.clear();
+    }
+
+    /// Karaoke keeps per-word timing while a Hebrew run inside a Latin
+    /// line paints in reading order.
+    #[test]
+    fn karaoke_reverses_only_the_rtl_run() {
+        use crate::lyrics::{KaraokeLine, KaraokeWord};
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let words = ["Hello", "שלום", "עולם", "world"]
+                .iter()
+                .map(|text| KaraokeWord {
+                    text: (*text).to_string(),
+                    duration_ms: 500,
+                })
+                .collect();
+            let line = KaraokeLine {
+                at_ms: 0,
+                end_at_ms: Some(2000),
+                words,
+                ..KaraokeLine::default()
+            };
+            let rows = super::layout_karaoke_row(
+                ui.painter(),
+                &line,
+                None,
+                2000.0,
+                32.0,
+                1.0,
+                egui::Color32::GRAY,
+                1.0,
+            );
+            assert_eq!(
+                rows.word_indices,
+                vec![0, 2, 1, 3],
+                "the Hebrew run was not reversed: {:?}",
+                rows.word_indices
+            );
+        });
+        output.textures_delta.clear();
     }
 
     /// Right-to-left text wraps into several rows, and each row follows
