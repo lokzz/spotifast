@@ -44,6 +44,17 @@ const MAX_PENDING_ALBUM_TYPES: usize = 50;
 const AUDIOBOOK_BATCH: usize = 50;
 /// How long resolving a radio station and its songs may take.
 const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a lyric side request (access token, tempo, Spotify's lyric
+/// JSON) may gate the answer before it is skipped: the sweep's own lyric
+/// result must never wait on one of these.
+const LYRICS_SIDE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Runs `future` for at most `limit`, giving `None` when it does not
+/// finish in time. Side requests on the lyric path use it so a hung
+/// endpoint can never hold the answer.
+async fn within<T>(limit: Duration, future: impl std::future::Future<Output = T>) -> Option<T> {
+    tokio::time::timeout(limit, future).await.ok()
+}
 
 /// The songs in `folder` and its subfolders by the `spotify:local:` URIs
 /// they play for, found exactly as the player finds them, so the songs a
@@ -5108,7 +5119,11 @@ impl Worker {
                 if !response.status().is_success() {
                     return Err(());
                 }
-                let json: serde_json::Value = response.json().await.map_err(|_| ())?;
+                let json: serde_json::Value =
+                    tokio::time::timeout(std::time::Duration::from_secs(15), response.json())
+                        .await
+                        .map_err(|_| ())?
+                        .map_err(|_| ())?;
                 musixmatch_user_token(&json).ok_or(())
             }
             .await;
@@ -5165,13 +5180,12 @@ impl Worker {
             // logged; a failed mint simply leaves the provider to
             // answer "needs Spotify credentials" as a miss.
             let spotify_token = match (&http, request.server.enabled, &engine) {
-                (Ok(_), true, Some(engine)) => engine
-                    .session()
-                    .login5()
-                    .auth_token()
-                    .await
-                    .ok()
-                    .map(|token| token.access_token),
+                (Ok(_), true, Some(engine)) => {
+                    within(LYRICS_SIDE_TIMEOUT, engine.session().login5().auth_token())
+                        .await
+                        .and_then(Result::ok)
+                        .map(|token| token.access_token)
+                }
                 _ => None,
             };
             let outcome = match (&http, request.server.enabled) {
@@ -5231,7 +5245,10 @@ impl Worker {
                 None
             } else {
                 match &engine {
-                    Some(engine) => engine.audio_tempo(&request.uri).await.ok().flatten(),
+                    Some(engine) => within(LYRICS_SIDE_TIMEOUT, engine.audio_tempo(&request.uri))
+                        .await
+                        .and_then(Result::ok)
+                        .flatten(),
                     None => None,
                 }
             };
@@ -7745,14 +7762,18 @@ async fn spotify_lyrics(
     let Some(engine) = engine else {
         return found_before();
     };
-    match engine.lyrics_json(uri).await {
-        Ok(json) => {
+    match within(LYRICS_SIDE_TIMEOUT, engine.lyrics_json(uri)).await {
+        Some(Ok(json)) => {
             let found = json.as_ref().and_then(crate::lyrics::from_spotify);
             crate::lyrics::store(&path, &found);
             found
         }
-        Err(error) => {
+        Some(Err(error)) => {
             log::debug!("spotify lyrics unavailable: {error:#}");
+            found_before()
+        }
+        None => {
+            log::debug!("spotify lyrics timed out");
             found_before()
         }
     }
@@ -11313,6 +11334,16 @@ mod cover_routing_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A hung side request on the lyric path is dropped at its limit
+    /// instead of holding the answer forever; a ready one passes through.
+    #[cfg(feature = "full-tests")]
+    #[tokio::test]
+    async fn a_hung_side_request_is_bounded() {
+        let hung = std::future::pending::<()>();
+        assert!(within(Duration::from_millis(10), hung).await.is_none());
+        assert_eq!(within(Duration::from_secs(1), async { 7 }).await, Some(7));
+    }
 
     #[cfg(feature = "full-tests")]
     #[tokio::test]
