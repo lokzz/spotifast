@@ -7346,6 +7346,63 @@ mod tests {
         );
     }
 
+    /// Ruby readings belong to the wrapped row that holds their segment:
+    /// the second row's reading starts at that row's own edge, not offset
+    /// by the width of the first row.
+    #[test]
+    fn wrapped_ruby_readings_stay_with_their_own_row() {
+        use crate::lyrics_view::RubySeg;
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let segments = vec![
+                RubySeg {
+                    text: "日本語の長い行です".to_string(),
+                    reading: Some("にほんご".to_string()),
+                },
+                RubySeg {
+                    text: "もう一つの長い行です".to_string(),
+                    reading: Some("もうひとつ".to_string()),
+                },
+            ];
+            let rows = super::layout_ruby_rows(
+                ui.painter(),
+                &segments,
+                &crate::theme::bold(32.0),
+                &crate::theme::regular(14.4),
+                egui::Color32::WHITE,
+                120.0,
+                1.0,
+                1.0,
+            );
+            assert!(
+                rows.row_widths.len() >= 2,
+                "did not wrap: {:?}",
+                rows.row_widths
+            );
+            let rows_with_readings: Vec<usize> = rows.ruby.iter().map(|(row, ..)| *row).collect();
+            assert!(
+                rows_with_readings.len() >= 2,
+                "not every segment kept a reading: {rows_with_readings:?} over {:?}",
+                rows.row_widths
+            );
+            assert!(
+                rows_with_readings.iter().any(|row| *row > 0),
+                "the second segment's reading did not move to a later row"
+            );
+            for (row, offset, seg_width, _) in &rows.ruby {
+                let row_width = rows.row_widths[*row];
+                assert!(
+                    *offset >= 0.0 && offset + seg_width <= row_width + 0.5,
+                    "reading on row {row} at {offset}..{} outside the row's {row_width}px",
+                    offset + seg_width
+                );
+            }
+            assert!(rows.ruby_heights.iter().any(|height| *height > 0.0));
+        });
+        output.textures_delta.clear();
+    }
+
     /// A sentence with no spaces in it (a Japanese lyric, a long URL)
     /// cannot rely on word wrapping: it is cut at character boundaries so
     /// every drawn row stays inside the lyric column, at the default and
