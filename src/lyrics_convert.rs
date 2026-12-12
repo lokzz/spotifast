@@ -407,6 +407,15 @@ fn readings_of(c: char) -> String {
     }
 }
 
+/// Caches a fallible construction: the first attempt wins, a failure is
+/// remembered as `None`, and callers degrade instead of panicking.
+fn cached<T>(
+    slot: &'static OnceLock<Option<T>>,
+    init: impl FnOnce() -> Option<T>,
+) -> Option<&'static T> {
+    slot.get_or_init(init).as_ref()
+}
+
 fn opencc_for(language: &str, target: ConvertTarget) -> Option<&'static ferrous_opencc::OpenCC> {
     use ferrous_opencc::config::BuiltinConfig;
     let config = match (language, target) {
@@ -416,19 +425,20 @@ fn opencc_for(language: &str, target: ConvertTarget) -> Option<&'static ferrous_
         ("zh-hant", ConvertTarget::Hk) => BuiltinConfig::T2hk,
         _ => return None,
     };
-    static S2TW: OnceLock<ferrous_opencc::OpenCC> = OnceLock::new();
-    static S2HK: OnceLock<ferrous_opencc::OpenCC> = OnceLock::new();
-    static TW2S: OnceLock<ferrous_opencc::OpenCC> = OnceLock::new();
-    static T2HK: OnceLock<ferrous_opencc::OpenCC> = OnceLock::new();
+    static S2TW: OnceLock<Option<ferrous_opencc::OpenCC>> = OnceLock::new();
+    static S2HK: OnceLock<Option<ferrous_opencc::OpenCC>> = OnceLock::new();
+    static TW2S: OnceLock<Option<ferrous_opencc::OpenCC>> = OnceLock::new();
+    static T2HK: OnceLock<Option<ferrous_opencc::OpenCC>> = OnceLock::new();
     let slot = match config {
         BuiltinConfig::S2tw => &S2TW,
         BuiltinConfig::S2hk => &S2HK,
         BuiltinConfig::Tw2s => &TW2S,
         _ => &T2HK,
     };
-    Some(slot.get_or_init(|| {
-        ferrous_opencc::OpenCC::from_config(config).expect("builtin OpenCC config loads")
-    }))
+    // A failed construction is remembered as None and conversions pass the
+    // text through: an OpenCC failure must degrade, never abort the app
+    // (release builds panic = "abort").
+    cached(slot, || ferrous_opencc::OpenCC::from_config(config).ok())
 }
 
 #[cfg(test)]
@@ -443,6 +453,18 @@ mod tests {
                 ..SlotLine::default()
             })
             .collect()
+    }
+
+    #[test]
+    fn a_failed_opencc_construction_degrades_to_no_conversion() {
+        static SLOT: OnceLock<Option<u8>> = OnceLock::new();
+        assert_eq!(cached(&SLOT, || None), None);
+        // The failure stays cached: a later good init does not replace it
+        // and nothing panics.
+        assert_eq!(cached(&SLOT, || Some(7)), None);
+        // The real conversions still load.
+        assert!(opencc_for("zh-hans", ConvertTarget::Tw).is_some());
+        assert!(opencc_for("ja", ConvertTarget::Tw).is_none());
     }
 
     #[test]
