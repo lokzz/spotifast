@@ -3520,9 +3520,10 @@ impl App {
                             "token".to_string(),
                             token,
                         ));
+                        self.toast(gettext(self.locale, "Token refreshed"));
                     }
                     Err(()) => {
-                        self.toast(gettext(self.locale, "Failed to refresh token"));
+                        self.toast_error(gettext(self.locale, "Failed to refresh token"));
                     }
                 },
                 Event::PlaylistCache {
