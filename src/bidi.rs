@@ -67,6 +67,22 @@ pub fn layout(
         job.wrap.overflow_character = overflow;
         return painter.layout_job(job);
     }
+    layout_rows(painter, text, font, color, wrap_width, max_rows, overflow)
+}
+
+/// Lays `text` out row by row regardless of direction: rows are packed
+/// here (whole words, and an over-wide word split at safe boundaries when
+/// no overflow mark is asked for) and joined into one job, so the drawn
+/// rows never run past `wrap_width`.
+pub fn layout_rows(
+    painter: &Painter,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    wrap_width: f32,
+    max_rows: usize,
+    overflow: Option<char>,
+) -> Arc<Galley> {
     // The rows are found here, whole words at a time, and each becomes a
     // paragraph of its own, so a paragraph's first row still holds its first
     // words and the cut lands where it is read last. Measuring words is the
@@ -112,6 +128,31 @@ fn break_rows(
         }
         for word in paragraph.split_whitespace() {
             let word_width = width(word);
+            // Without an overflow mark and with no row cap, a word wider
+            // than the column is broken at safe character boundaries
+            // instead of being drawn past the edge (callers that truncate
+            // or cap rows keep their existing behaviour).
+            if overflow.is_none() && max_rows == usize::MAX && word_width > wrap_width {
+                if !row.0.is_empty() {
+                    if rows.len() + 1 >= max_rows {
+                        cut = true;
+                        break 'paragraphs;
+                    }
+                    rows.push(std::mem::take(&mut row));
+                }
+                for piece in break_word(word, wrap_width, &width) {
+                    if !row.0.is_empty() {
+                        if rows.len() + 1 >= max_rows {
+                            cut = true;
+                            break 'paragraphs;
+                        }
+                        rows.push(std::mem::take(&mut row));
+                    }
+                    row.0.push_str(&piece);
+                    row.1 = width(&row.0);
+                }
+                continue;
+            }
             if !row.0.is_empty() && row.1 + space + word_width > wrap_width {
                 if rows.len() + 1 >= max_rows {
                     cut = true;
@@ -170,6 +211,38 @@ fn break_rows(
         }
     }
     rows.into_iter().map(|(text, _)| text).collect()
+}
+
+/// Splits one word into pieces that each fit `wrap_width`, cutting only at
+/// safe boundaries. A single boundary unit wider than the column is kept
+/// on its own so the loop always advances.
+fn break_word(word: &str, wrap_width: f32, width: &impl Fn(&str) -> f32) -> Vec<String> {
+    let mut ends = cuts(word);
+    ends.push(word.len());
+    let mut pieces = Vec::new();
+    let mut start = 0usize;
+    while start < word.len() {
+        let candidates: Vec<usize> = ends.iter().copied().filter(|end| *end > start).collect();
+        let Some(&first) = candidates.first() else {
+            break;
+        };
+        let mut chosen = first;
+        if width(&word[start..first]) <= wrap_width {
+            let (mut fits, mut over) = (0usize, candidates.len() - 1);
+            while over - fits > 1 {
+                let middle = (fits + over) / 2;
+                if width(&word[start..candidates[middle]]) <= wrap_width {
+                    fits = middle;
+                } else {
+                    over = middle;
+                }
+            }
+            chosen = candidates[fits];
+        }
+        pieces.push(word[start..chosen].to_string());
+        start = chosen;
+    }
+    pieces
 }
 
 /// Where `word` can be cut, as byte offsets from its start up to but not
@@ -264,6 +337,18 @@ mod tests {
             break_rows("abc", 0.5, 1, Some(ELLIPSIS), by_character),
             ["\u{2026}"]
         );
+    }
+
+    /// Without an overflow mark the over-wide word is cut into rows of its
+    /// own instead of being drawn past the edge (the right-to-left lyrics
+    /// path asks for this; labels that truncate keep their ellipsis).
+    #[test]
+    fn a_long_word_wraps_without_an_overflow_mark() {
+        let rows = break_rows("ab abcdefghij cd", 5.0, usize::MAX, None, by_character);
+        assert!(rows.len() > 1, "{rows:?}");
+        for row in &rows {
+            assert!(by_character(row) <= 5.0, "row {row:?} past the column");
+        }
     }
 
     #[test]

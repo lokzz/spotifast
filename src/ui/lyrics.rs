@@ -132,7 +132,9 @@ fn content_left_margin(width: f32) -> f32 {
 /// its width. The config cluster does not move with it.
 fn content_right_margin(width: f32) -> f32 {
     let margin = content_margin(width);
-    (margin * 0.62).clamp(20.0, margin)
+    // Never invert the clamp at a viewport narrower than the 20px floor
+    // (a very small window): the right margin stays within [<=20, margin].
+    (margin * 0.62).clamp(margin.min(20.0), margin)
 }
 
 /// One row's slot height in every lyrics list (centred stack, scrolling
@@ -1303,12 +1305,12 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                             // reference's disabled select options, never
                             // panel rows of their own.
                             let current = ordered[0];
-                            let current_label = provider_row_label(current, true);
+                            let current_label = provider_row_label(current, true, locale);
                             let mut options: Vec<(String, String)> = ordered
                                 .iter()
                                 .map(|result| {
                                     (
-                                        provider_row_label(result, false),
+                                        provider_row_label(result, false, locale),
                                         result.source_id.clone().unwrap_or_default(),
                                     )
                                 })
@@ -1402,19 +1404,23 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     }
 }
 
-fn provider_row_label(result: &FetchedLyrics, current: bool) -> String {
+fn provider_row_label(
+    result: &FetchedLyrics,
+    current: bool,
+    locale: crate::i18n::Locale,
+) -> String {
     let name = result
         .source_name
         .as_deref()
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| result.source_id.as_deref().unwrap_or("?"));
     let name = if result.fallback {
-        format!("Fallback ({name})")
+        gettext(locale, "Fallback ({name})").replace("{name}", name)
     } else {
         name.to_string()
     };
     if current {
-        format!("{name} (current)")
+        gettext(locale, "{name} (current)").replace("{name}", &name)
     } else {
         name
     }
@@ -1454,7 +1460,7 @@ fn provider_display_name(app: &App, id: &str) -> String {
         .results
         .iter()
         .find(|result| result.source_id.as_deref() == Some(id))
-        .map(|result| provider_row_label(result, false))
+        .map(|result| provider_row_label(result, false, app.locale))
         .unwrap_or_else(|| id.to_string())
 }
 
@@ -1981,9 +1987,9 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     } else {
         match &app.lyrics_server_meta {
             Some(meta) if !meta.server_version.is_empty() => {
-                format!("connected ({})", meta.server_version)
+                gettext(locale, "connected ({version})").replace("{version}", &meta.server_version)
             }
-            Some(_) => "connected".to_string(),
+            Some(_) => gettext(locale, "connected").into_owned(),
             None => gettext(locale, "not checked yet").to_string(),
         }
     };
@@ -3045,11 +3051,26 @@ fn render_body(
                     "Couldn't fetch the lyrics: {error}",
                 )
                 .replace("{error}", error);
-                ui.add_space(8.0);
-                theme::text(ui, message, theme::regular(13.0), palette.text);
-                ui.add_space(8.0);
-                if theme::pill_button(ui, palette, &gettext(app.locale, "Try again"), false)
-                    .clicked()
+                // Centred like the loading and no-lyrics states, not
+                // pinned to the top-left of the view.
+                let column = Rect::from_center_size(
+                    viewport.center(),
+                    vec2((viewport.width() * 0.6).min(560.0), 200.0),
+                );
+                let mut child = ui.new_child(
+                    UiBuilder::new()
+                        .max_rect(column)
+                        .layout(Layout::top_down(Align::Center)),
+                );
+                theme::text(&mut child, message, theme::regular(13.0), palette.text);
+                child.add_space(12.0);
+                if theme::pill_button(
+                    &mut child,
+                    palette,
+                    &gettext(app.locale, "Try again"),
+                    false,
+                )
+                .clicked()
                 {
                     app.actions.push(Action::RetryLyrics);
                 }
@@ -3373,6 +3394,46 @@ fn converted_for(
 
 // ---- row layout -------------------------------------------------------------
 
+/// Splits `text` into pieces that each fit `wrap` (in the units `measure`
+/// returns), cutting at character boundaries. A single character wider
+/// than the column stays on its own piece rather than looping forever.
+fn chunk_text(text: &str, wrap: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
+    let starts: Vec<usize> = text.char_indices().map(|(index, _)| index).collect();
+    let total = text.len();
+    let mut chunks = Vec::new();
+    let mut begin = 0usize;
+    while begin < starts.len() {
+        let end_of = |end_char: usize| {
+            if end_char < starts.len() {
+                starts[end_char]
+            } else {
+                total
+            }
+        };
+        if measure(&text[starts[begin]..]) <= wrap {
+            chunks.push(text[starts[begin]..].to_string());
+            break;
+        }
+        let (mut fits, mut over) = (begin + 1, starts.len());
+        if measure(&text[starts[begin]..end_of(fits)]) > wrap {
+            chunks.push(text[starts[begin]..end_of(fits)].to_string());
+            begin = fits;
+            continue;
+        }
+        while over - fits > 1 {
+            let middle = (fits + over) / 2;
+            if measure(&text[starts[begin]..end_of(middle)]) <= wrap {
+                fits = middle;
+            } else {
+                over = middle;
+            }
+        }
+        chunks.push(text[starts[begin]..end_of(fits)].to_string());
+        begin = fits;
+    }
+    chunks
+}
+
 /// Words laid out as rows: per-word galleys with pitch widths (glyph
 /// width plus the scaled space after the word, except at row ends),
 /// the width of each wrapped sub-row, and the total height. All in
@@ -3436,7 +3497,11 @@ fn layout_word_rows(
     char_spacing: f32,
 ) -> WordRows {
     if crate::bidi::is_rtl(text) {
-        let laid = crate::bidi::layout(painter, text, font, color, wrap, usize::MAX, None);
+        // The multiplier is charged into the wrap width: every glyph
+        // advance scales, so a layout wrapped at the plain width would
+        // paint wider than the column at any spacing above 1.0.
+        let spaced_wrap = wrap.max(1.0) / crate::settings::clamp_lyrics_char_spacing(char_spacing);
+        let laid = crate::bidi::layout(painter, text, font, color, spaced_wrap, usize::MAX, None);
         let ungrown_height = laid.size().y;
         let galley = scaled(char_spaced(laid, char_spacing), scale);
         let width = galley.size().x;
@@ -3454,36 +3519,58 @@ fn layout_word_rows(
         .x;
     let advance = char_space_advance(space_unscaled * scale, char_spacing);
     let wrap_scaled = wrap.max(1.0) * scale;
-    // First pass: scaled word widths and row breaks.
-    let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32, f32)> = Vec::new();
+    // First pass: scaled word widths and row breaks. A token wider than
+    // the column (a Japanese sentence with no spaces, a long URL) is cut
+    // at character boundaries into glued pieces: each piece is its own
+    // row-sized unit, with no inter-word space charged between the
+    // pieces of one token. Without this the token stays on one row and
+    // paints past the lyric column.
+    let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32, f32, bool)> = Vec::new();
     for token in text.split_whitespace() {
-        let unscaled = char_spaced(
-            crate::bidi::layout_line(painter, token.to_string(), font.clone(), color),
-            char_spacing,
-        );
-        let ungrown_height = unscaled.size().y;
-        let galley = scaled(unscaled, scale);
-        laid.push((galley.clone(), galley.size().x, ungrown_height));
+        let laid_out = |piece: &str| {
+            let unscaled = char_spaced(
+                crate::bidi::layout_line(painter, piece.to_string(), font.clone(), color),
+                char_spacing,
+            );
+            let ungrown_height = unscaled.size().y;
+            let galley = scaled(unscaled, scale);
+            (galley.clone(), galley.size().x, ungrown_height)
+        };
+        let measure = |piece: &str| laid_out(piece).1;
+        let whole = laid_out(token);
+        if whole.1 <= wrap_scaled {
+            laid.push((whole.0, whole.1, whole.2, false));
+            continue;
+        }
+        for (piece, chunk) in chunk_text(token, wrap_scaled, measure).iter().enumerate() {
+            let (galley, width, ungrown_height) = laid_out(chunk);
+            laid.push((galley, width, ungrown_height, piece > 0));
+        }
     }
     let mut rows: Vec<Vec<usize>> = Vec::new();
     let mut current: Vec<usize> = Vec::new();
     let mut current_width = 0.0f32;
-    for (index, (_, w, _)) in laid.iter().enumerate() {
-        if !current.is_empty() && current_width + advance + w > wrap_scaled {
+    for (index, (_, w, _, glue)) in laid.iter().enumerate() {
+        let gap = if current.is_empty() || *glue {
+            0.0
+        } else {
+            advance
+        };
+        if !current.is_empty() && current_width + gap + w > wrap_scaled {
             rows.push(std::mem::take(&mut current));
             current_width = 0.0;
+            current_width += w;
+            current.push(index);
+            continue;
         }
-        if !current.is_empty() {
-            current_width += advance;
-        }
-        current_width += w;
+        current_width += gap + w;
         current.push(index);
     }
     if !current.is_empty() || rows.is_empty() {
         rows.push(current);
     }
     // Second pass: pitch widths (advance after every word but the
-    // row's last), row widths, heights.
+    // row's last, none before a glued continuation), row widths, heights.
     let mut words: Vec<(std::sync::Arc<egui::Galley>, f32, usize)> = Vec::new();
     let mut row_widths: Vec<f32> = Vec::new();
     let mut height = 0.0f32;
@@ -3493,11 +3580,12 @@ fn layout_word_rows(
         let mut row_height = 0.0f32;
         let mut row_ungrown = 0.0f32;
         for (position, index) in row.iter().enumerate() {
-            let (galley, w, ungrown) = &laid[*index];
+            let (galley, w, ungrown, _) = &laid[*index];
             row_height = row_height.max(galley.size().y);
             row_ungrown = row_ungrown.max(*ungrown);
             let pitch = if position + 1 < row.len() {
-                w + advance
+                let next_glue = laid[row[position + 1]].3;
+                w + if next_glue { 0.0 } else { advance }
             } else {
                 *w
             };
@@ -3527,6 +3615,10 @@ struct RowVisual {
     /// Main/karaoke words: (galley, pitch width incl. the scaled space
     /// after the word except at row ends, sub-row index).
     words: Vec<(std::sync::Arc<egui::Galley>, f32, usize)>,
+    /// Karaoke only: the provider word each painted piece comes from
+    /// (split pieces share their word's index), so wiping follows the
+    /// right word even after empty words were dropped from the layout.
+    word_indices: Vec<usize>,
     /// Main sub-row widths, for alignment.
     word_row_widths: Vec<f32>,
     /// Whether words run right to left.
@@ -3555,6 +3647,7 @@ impl RowVisual {
             ruby: Vec::new(),
             ruby_height: 0.0,
             words: Vec::new(),
+            word_indices: Vec::new(),
             word_row_widths: Vec::new(),
             rtl: false,
             karaoke_words: false,
@@ -3614,12 +3707,18 @@ fn layout_text_row(
         RichText::Plain(_) => (None, Vec::new(), 0.0),
         RichText::Ruby(segments) => {
             let joined: String = segments.iter().map(|seg| seg.text.as_str()).collect();
-            let galley = crate::bidi::layout(
+            // Same charge as the RTL path: the single ruby galley gets
+            // per-glyph spacing after it is laid out, so the wrap width
+            // is divided by the multiplier to keep the drawn row inside
+            // the column.
+            let spaced_wrap =
+                wrap.max(1.0) / crate::settings::clamp_lyrics_char_spacing(char_spacing);
+            let galley = crate::bidi::layout_rows(
                 painter,
                 &joined,
                 font.clone(),
                 main_color,
-                wrap,
+                spaced_wrap,
                 usize::MAX,
                 None,
             );
@@ -3724,32 +3823,51 @@ fn layout_karaoke_row(
         .size()
         .x;
     let advance = char_space_advance(space_unscaled * scale, char_spacing);
-    let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32, f32)> = Vec::new();
-    for word in &line.words {
+    let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32, f32, bool, usize)> = Vec::new();
+    for (word_index, word) in line.words.iter().enumerate() {
         let text = word.text.trim_end_matches(' ');
         if text.is_empty() {
             continue;
         }
-        let unscaled = char_spaced(
-            crate::bidi::layout_line(painter, text.to_string(), font.clone(), Color32::WHITE),
-            char_spacing,
-        );
-        let ungrown_height = unscaled.size().y;
-        let galley = scaled(unscaled, scale);
-        laid.push((galley.clone(), galley.size().x, ungrown_height));
+        let laid_out = |piece: &str| {
+            let unscaled = char_spaced(
+                crate::bidi::layout_line(painter, piece.to_string(), font.clone(), Color32::WHITE),
+                char_spacing,
+            );
+            let ungrown_height = unscaled.size().y;
+            let galley = scaled(unscaled, scale);
+            (galley.clone(), galley.size().x, ungrown_height)
+        };
+        let measure = |piece: &str| laid_out(piece).1;
+        let whole = laid_out(text);
+        if whole.1 <= wrap {
+            laid.push((whole.0, whole.1, whole.2, false, word_index));
+            continue;
+        }
+        // A word wider than the column is cut at character boundaries;
+        // every piece keeps the word's index so the wipe still follows
+        // the provider's timing.
+        for (piece, chunk) in chunk_text(text, wrap, measure).iter().enumerate() {
+            let (galley, width, ungrown_height) = laid_out(chunk);
+            laid.push((galley, width, ungrown_height, piece > 0, word_index));
+        }
     }
     let mut rows: Vec<Vec<usize>> = Vec::new();
     let mut current: Vec<usize> = Vec::new();
     let mut current_width = 0.0f32;
-    for (index, (_, w, _)) in laid.iter().enumerate() {
-        if !current.is_empty() && current_width + advance + w > wrap {
+    for (index, (_, w, _, glue, _)) in laid.iter().enumerate() {
+        let gap = if current.is_empty() || *glue {
+            0.0
+        } else {
+            advance
+        };
+        if !current.is_empty() && current_width + gap + w > wrap {
             rows.push(std::mem::take(&mut current));
-            current_width = 0.0;
+            current_width = *w;
+            current.push(index);
+            continue;
         }
-        if !current.is_empty() {
-            current_width += advance;
-        }
-        current_width += w;
+        current_width += gap + w;
         current.push(index);
     }
     if !current.is_empty() || rows.is_empty() {
@@ -3762,16 +3880,18 @@ fn layout_karaoke_row(
         let mut row_height = 0.0f32;
         let mut row_ungrown = 0.0f32;
         for (position, index) in row.iter().enumerate() {
-            let (galley, w, word_ungrown) = &laid[*index];
+            let (galley, w, word_ungrown, _, word_index) = &laid[*index];
             row_height = row_height.max(galley.size().y);
             row_ungrown = row_ungrown.max(*word_ungrown);
             let pitch = if position + 1 < row.len() {
-                w + advance
+                let next_glue = laid[row[position + 1]].3;
+                w + if next_glue { 0.0 } else { advance }
             } else {
                 *w
             };
             row_width += pitch;
             visual.words.push((galley.clone(), pitch, row_index));
+            visual.word_indices.push(*word_index);
         }
         heights.push(row_height);
         ungrown += row_ungrown;
@@ -3852,6 +3972,7 @@ fn paint_row(
         cursor_y += paint_word_rows(
             painter,
             &visual.words,
+            &visual.word_indices,
             &visual.word_row_widths,
             content,
             cursor_y,
@@ -3866,6 +3987,7 @@ fn paint_row(
         cursor_y += paint_word_rows(
             painter,
             &stacked.words,
+            &[],
             &stacked.row_widths,
             content,
             cursor_y,
@@ -3880,6 +4002,7 @@ fn paint_row(
         paint_word_rows(
             painter,
             &below.words,
+            &[],
             &below.row_widths,
             content,
             cursor_y,
@@ -3897,6 +4020,7 @@ fn paint_row(
 fn paint_word_rows(
     painter: &egui::Painter,
     words: &[(std::sync::Arc<egui::Galley>, f32, usize)],
+    word_indices: &[usize],
     row_widths: &[f32],
     content: Rect,
     y: f32,
@@ -3942,7 +4066,7 @@ fn paint_word_rows(
             Some(color) => painter.galley_with_override_text_color(
                 pos2(x, y_off),
                 galley.clone(),
-                color(index),
+                color(word_indices.get(index).copied().unwrap_or(index)),
             ),
             None => painter.galley(pos2(x, y_off), galley.clone(), fallback),
         }
@@ -6588,6 +6712,118 @@ mod tests {
             text_centre(&after, "Current").is_some(),
             "popover closed after picking a dropdown option"
         );
+    }
+
+    /// A sentence with no spaces in it (a Japanese lyric, a long URL)
+    /// cannot rely on word wrapping: it is cut at character boundaries so
+    /// every drawn row stays inside the lyric column, at the default and
+    /// at an extreme character spacing.
+    #[test]
+    fn an_unbroken_sentence_wraps_inside_the_column() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let column = 300.0f32;
+            let font = crate::theme::bold(32.0);
+            let latin =
+                "Loremipsumdolorsitametconsecteturadipiscingelitseddoeiusmodtempor".repeat(2);
+            for spacing in [1.0f32, 3.0] {
+                let rows = super::layout_word_rows(
+                    ui.painter(),
+                    &latin,
+                    font.clone(),
+                    egui::Color32::WHITE,
+                    column,
+                    1.0,
+                    spacing,
+                );
+                assert!(
+                    rows.row_widths.len() > 1,
+                    "the unbroken sentence did not wrap at spacing {spacing}"
+                );
+                for width in &rows.row_widths {
+                    assert!(
+                        *width <= column + 0.5,
+                        "row {width}px past the {column}px column at spacing {spacing}"
+                    );
+                }
+            }
+            let japanese = "君の名前を呼んでいる声が聞こえる".repeat(4);
+            let rows = super::layout_word_rows(
+                ui.painter(),
+                &japanese,
+                font,
+                egui::Color32::WHITE,
+                column,
+                1.0,
+                1.0,
+            );
+            assert!(
+                rows.row_widths.len() > 1,
+                "the Japanese sentence did not wrap"
+            );
+            for width in &rows.row_widths {
+                assert!(*width <= column + 0.5, "row {width}px past the column");
+            }
+        });
+        output.textures_delta.clear();
+    }
+
+    /// A karaoke word wider than the column is cut into pieces that wrap,
+    /// and every piece keeps its provider word index; dropping empty words
+    /// from the layout no longer shifts the wipe's colour by one.
+    #[test]
+    fn karaoke_words_split_without_losing_their_timing_index() {
+        use crate::lyrics::{KaraokeLine, KaraokeWord};
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let line = KaraokeLine {
+                at_ms: 0,
+                end_at_ms: Some(4000),
+                words: vec![
+                    KaraokeWord {
+                        text: "first ".to_string(),
+                        duration_ms: 1000,
+                    },
+                    KaraokeWord {
+                        text: "".to_string(),
+                        duration_ms: 1000,
+                    },
+                    KaraokeWord {
+                        text: "Supercalifragilisticexpialidociousandsomemoreletters".to_string(),
+                        duration_ms: 1000,
+                    },
+                ],
+                ..KaraokeLine::default()
+            };
+            let rows = super::layout_karaoke_row(
+                ui.painter(),
+                &line,
+                None,
+                200.0,
+                32.0,
+                1.0,
+                egui::Color32::GRAY,
+                1.0,
+            );
+            assert!(rows.word_row_widths.len() > 2, "the long word did not wrap");
+            for width in &rows.word_row_widths {
+                assert!(*width <= 200.5, "row {width}px past the column");
+            }
+            assert!(
+                rows.word_indices.iter().all(|index| *index != 1),
+                "an empty word was laid out: {:?}",
+                rows.word_indices
+            );
+            assert!(
+                rows.word_indices.contains(&2),
+                "the long word lost its provider index: {:?}",
+                rows.word_indices
+            );
+            assert_eq!(rows.word_indices[0], 0);
+        });
+        output.textures_delta.clear();
     }
 
     /// A tempo change while a transition runs (the track-tempo override)
