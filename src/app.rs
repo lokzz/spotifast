@@ -866,6 +866,10 @@ pub struct App {
     /// the first line), so it moves once per change; `None` until it has
     /// positioned itself at all for this track.
     pub lyrics_line_shown: Option<Option<usize>>,
+    /// A surface that just closed reported its line after the reset: the
+    /// report belongs to the old view and must not block the returning one
+    /// from positioning itself.
+    pub lyrics_line_ignore: bool,
     pub show_devices: bool,
     pub toasts: Vec<Toast>,
     pub actions: Vec<Action>,
@@ -1733,6 +1737,7 @@ impl App {
             lyrics_overlay_base: Instant::now(),
             lyrics_following: true,
             lyrics_line_shown: None,
+            lyrics_line_ignore: false,
             show_devices: false,
             toasts: Vec::new(),
             actions: Vec::new(),
@@ -14283,6 +14288,10 @@ impl App {
             self.lyrics_fullscreen_restoring = Some(was_fullscreen);
             self.lyrics_fullscreen_seen = false;
             self.lyrics_line_shown = None;
+            // The closing surface may report its line later in this same
+            // action batch; ignore it so the returning panel still sees the
+            // reset and positions itself.
+            self.lyrics_line_ignore = true;
             if std::mem::take(&mut self.skin_return) {
                 self.milkdrop_backdrop = self.settings.lyrics_milkdrop;
                 self.keep_skin = true;
@@ -15569,6 +15578,7 @@ impl App {
                     self.show_friends_panel = false;
                     self.lyrics_following = true;
                     self.lyrics_line_shown = None;
+                    self.lyrics_line_ignore = true;
                     self.request_lyrics();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
                 } else if !fullscreen {
@@ -15576,6 +15586,12 @@ impl App {
                 }
             }
             Action::LyricsLineShown(line) => {
+                // A line reported by a surface we just left is stale: drop
+                // it so the reset still lets the returning panel position.
+                if self.lyrics_line_ignore {
+                    self.lyrics_line_ignore = false;
+                    return;
+                }
                 // The view reports the active line it centred on; a change
                 // starts the 0.0s handoff timer's fade.
                 if self.lyrics_line_shown != Some(line) {
@@ -17108,6 +17124,8 @@ impl App {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
         self.pixels_per_point = ctx.pixels_per_point();
+        // The stale-report guard covers one action batch only.
+        self.lyrics_line_ignore = false;
         self.refresh_frame_now();
         self.apply_theme(ctx);
         let autoscroll_on = crate::autoscroll::enabled(self.settings.middle_click_autoscroll);
@@ -31932,6 +31950,24 @@ mod tests {
         assert_eq!(
             app.lyrics_line_shown, None,
             "the fullscreen line cannot stop the returning panel from positioning itself"
+        );
+        // The panel's own first frame then positions itself and reports the
+        // line it centred on.
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(760.0, 520.0),
+                )),
+                ..Default::default()
+            },
+            |ui| app.frame_ui(ui),
+        );
+        output.textures_delta.clear();
+        assert_eq!(
+            app.lyrics_line_shown,
+            Some(Some(7)),
+            "the returning panel did not report the line it positioned on"
         );
         app.backend.shutdown();
     }
