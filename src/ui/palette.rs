@@ -36,9 +36,9 @@ const WIDTH: Span = Span {
     max: 920.0,
 };
 const HEIGHT: Span = Span {
-    fraction: 0.72,
-    min: 380.0,
-    max: 660.0,
+    fraction: 0.792,
+    min: 418.0,
+    max: 726.0,
 };
 /// The box's fixed distance from the window's top; it is centred across.
 const TOP_OFFSET: f32 = 64.0;
@@ -756,7 +756,9 @@ mod tests {
 
         let narrow = geometry(window(400.0, 500.0));
         assert_eq!(narrow.width(), WIDTH.min);
-        assert_eq!(narrow.height(), HEIGHT.min);
+        // The floor is taller than this window can hold under its top
+        // offset and bottom margin, so the window wins.
+        assert!(near(narrow.height(), 500.0 - TOP_OFFSET - WINDOW_MARGIN));
         assert!(near(narrow.center().x, 200.0));
         assert!(narrow.bottom() <= 500.0 - WINDOW_MARGIN + 0.01);
 
