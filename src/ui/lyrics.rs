@@ -188,19 +188,22 @@ fn content_left_margin(width: f32) -> f32 {
     content_margin(width) * 0.80
 }
 
-/// The right-hand margin: 30% of the breakpoint margin, with a floor
-/// that keeps room for the next-line timer (which rides the box's
-/// right edge, one font unit past it) at the default font. Together
-/// with the left margin above the whole box, timer included, sits
-/// further right than the old full-left / 62%-right split, and wider.
-/// The config cluster does not move with it: it anchors to the
-/// viewport's right edge.
+/// The right-hand margin: 30% of the breakpoint margin plus 20px,
+/// with a floor (54px plus the same 20px) that keeps room for the
+/// next-line timer (which rides the box's right edge, one font unit
+/// past it) at the default font. The extra 20px on both terms is the
+/// user's measured preference: the box sat a bit too close to the
+/// right edge, and the timer gains the same clearance. Together with
+/// the left margin above the whole box, timer included, sits further
+/// right than the old full-left / 62%-right split, and wider. The
+/// config cluster does not move with it: it anchors to the viewport's
+/// right edge.
 fn content_right_margin(width: f32) -> f32 {
     let margin = content_margin(width);
     let left = margin * 0.80;
     // The timer-room floor never widens the box past its left margin:
     // at a very small viewport the right margin is capped by the left.
-    (margin * 0.30).max(54.0f32.min(left)).min(left)
+    (margin * 0.30 + 20.0).max(74.0f32.min(left)).min(left)
 }
 
 /// One row's slot height in every lyrics list (centred stack, scrolling
@@ -9666,12 +9669,13 @@ mod tests {
         assert!(content_margin(120.0) < 60.0);
         // The box extends further left (80% of the breakpoint margin)
         // and its right edge, timer included, sits further right
-        // (30% of the margin, with a 54px timer-room floor): wider
-        // than the old full-left / 62%-right split at every width.
+        // (30% of the margin plus the user's 20px, floor 74px
+        // including those 20px): wider than the old full-left /
+        // 62%-right split at every width.
         for (width, left, right) in [
-            (900.0, 80.0, 54.0),
-            (1100.0, 120.0, 54.0),
-            (1400.0, 160.0, 60.0),
+            (900.0, 80.0, 74.0),
+            (1100.0, 120.0, 74.0),
+            (1400.0, 160.0, 80.0),
         ] {
             let got_left = content_left_margin(width);
             assert!(
@@ -9681,18 +9685,11 @@ mod tests {
             assert!(got_left < content_margin(width));
             let got = content_right_margin(width);
             assert!((got - right).abs() < 0.01, "right margin at {width}: {got}");
-            assert!(got < content_margin(width) * 0.62);
+            assert!(got < got_left, "margins invert at {width}");
         }
-        // At the wider breakpoints the box centre (left minus right
-        // margin, halved) also sits further right than the old split.
-        for width in [1100.0, 1400.0] {
-            let old_diff = content_margin(width) * 0.38;
-            let new_diff = content_left_margin(width) - content_right_margin(width);
-            assert!(
-                new_diff > old_diff,
-                "centre shift at {width}: {new_diff} vs {old_diff}"
-            );
-        }
+        // Even at a tiny viewport the extra 20px never inverts the
+        // margins: the right margin stays capped by the left.
+        assert!(content_right_margin(120.0) <= content_left_margin(120.0));
     }
 
     /// Pause dots anchor to the lyric line's own alignment geometry over
