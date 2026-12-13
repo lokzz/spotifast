@@ -4510,6 +4510,51 @@ fn paint_word_rows(
     fallback: Color32,
     placement: Placement,
 ) -> f32 {
+    // A grown line is laid out wrapped at width*scale (see
+    // `layout_word_rows`), so a full row paints wider than the column:
+    // right-aligned it runs past the column's left edge, centre-aligned
+    // past both. Cap the painted block at the column width by one fit
+    // factor over every word, pitch, row width and reading, so painted
+    // rows always fit the column while layout breaks (and the slot
+    // heights taken from the ungrown layout) never move. At or under
+    // the column width the factor is 1 and painting is unchanged.
+    let widest = row_widths.iter().copied().fold(0.0f32, f32::max);
+    let fit = if widest > content.width() && widest > 0.0 && content.width() > 0.0 {
+        content.width() / widest
+    } else {
+        1.0
+    };
+    let fitted: Option<(
+        Vec<(std::sync::Arc<egui::Galley>, f32, usize)>,
+        Vec<f32>,
+        Vec<(usize, f32, f32, std::sync::Arc<egui::Galley>)>,
+    )> = (fit < 1.0).then(|| {
+        (
+            words
+                .iter()
+                .map(|(galley, pitch, sub)| (scaled(galley.clone(), fit), pitch * fit, *sub))
+                .collect(),
+            row_widths.iter().map(|width| width * fit).collect(),
+            ruby.iter()
+                .map(|(row, offset, seg_width, galley)| {
+                    (
+                        *row,
+                        offset * fit,
+                        seg_width * fit,
+                        scaled(galley.clone(), fit),
+                    )
+                })
+                .collect(),
+        )
+    });
+    let (words, row_widths, ruby) = match &fitted {
+        Some((fitted_words, fitted_widths, fitted_ruby)) => (
+            fitted_words.as_slice(),
+            fitted_widths.as_slice(),
+            fitted_ruby.as_slice(),
+        ),
+        None => (words, row_widths, ruby),
+    };
     // Sub-row heights are the tallest word in each.
     let mut subrow_heights: Vec<f32> = Vec::new();
     for (galley, _, sub) in words {
@@ -4592,6 +4637,21 @@ fn paint_aligned_galley(
     fallback: Color32,
     placement: Placement,
 ) {
+    // Same fit cap as `paint_word_rows`: a galley wider than the
+    // column (a grown line) paints scaled down to fit instead of
+    // running past the alignment edge.
+    let widest = galley
+        .rows
+        .iter()
+        .map(|placed| placed.row.size.x)
+        .fold(0.0f32, f32::max);
+    let fitted;
+    let galley = if widest > content.width() && widest > 0.0 && content.width() > 0.0 {
+        fitted = scaled(galley.clone(), content.width() / widest);
+        &fitted
+    } else {
+        galley
+    };
     if galley.rows.len() <= 1 {
         let x = aligned_x(content, galley.size().x, alignment);
         paint_galley(
@@ -8693,6 +8753,93 @@ mod tests {
             }
         });
         output.textures_delta.clear();
+    }
+
+    /// Painted bounds stay inside the column for a long English line and
+    /// a spaceless Japanese sentence at every alignment, at narrow and
+    /// wide columns, quiet and grown: a grown line lays out wrapped at
+    /// width*scale, so without the paint fit cap its full rows paint
+    /// past the column's left edge under right alignment (the reported
+    /// clipping into the sidebar).
+    #[test]
+    fn long_lines_paint_inside_the_column_at_every_alignment_and_growth() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let english = "Streetlights blinking down the river road through every little town where the river bends and the willow trees are standing in the water";
+        let japanese = "\u{541b}\u{306e}\u{540d}\u{524d}\u{3092}\u{547c}\u{3093}\u{3067}\u{3044}\u{308b}\u{58f0}\u{304c}\u{805e}\u{3053}\u{3048}\u{308b}\u{305f}\u{3073}\u{306b}\u{80f8}\u{306e}\u{5965}\u{3067}\u{4f55}\u{304b}\u{304c}\u{9707}\u{3048}\u{3066}\u{6b62}\u{307e}\u{3089}\u{306a}\u{304f}\u{306a}\u{308b}\u{3088}\u{3046}\u{306a}\u{6c17}\u{304c}\u{3057}\u{3066}\u{306a}\u{3089}\u{306a}\u{3044}";
+        for width in [260.0f32, 700.0] {
+            for text in [english, japanese] {
+                for scale in [1.0f32, ACTIVE_GROWTH] {
+                    for alignment in [egui::Align::Min, egui::Align::Center, egui::Align::Max] {
+                        let content = egui::Rect::from_min_size(
+                            egui::pos2(100.0, 20.0),
+                            egui::vec2(width, 400.0),
+                        );
+                        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                            let rows = super::layout_word_rows(
+                                ui.painter(),
+                                text,
+                                crate::theme::bold(32.0),
+                                egui::Color32::WHITE,
+                                width,
+                                scale,
+                                1.0,
+                            );
+                            assert!(
+                                rows.row_widths.len() > 1,
+                                "line did not wrap at width {width}: {:?}",
+                                rows.row_widths
+                            );
+                            super::paint_word_rows(
+                                ui.painter(),
+                                &rows.words,
+                                &[],
+                                &rows.row_widths,
+                                &rows.ruby,
+                                &rows.ruby_heights,
+                                content,
+                                content.top(),
+                                alignment,
+                                false,
+                                None,
+                                egui::Color32::WHITE,
+                                super::Placement::Snapped,
+                            );
+                        });
+                        output.textures_delta.clear();
+                        fn collect(shape: &egui::epaint::Shape, spans: &mut Vec<egui::Rect>) {
+                            match shape {
+                                egui::Shape::Text(text) => {
+                                    spans.push(text.galley.rect.translate(text.pos.to_vec2()));
+                                }
+                                egui::Shape::Vec(inner) => {
+                                    for shape in inner {
+                                        collect(shape, spans);
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        let mut spans = Vec::new();
+                        for clipped in &output.shapes {
+                            collect(&clipped.shape, &mut spans);
+                        }
+                        assert!(
+                            !spans.is_empty(),
+                            "nothing painted at width {width}, scale {scale}, {alignment:?}"
+                        );
+                        for span in &spans {
+                            assert!(
+                                span.left() >= content.left() - 2.0
+                                    && span.right() <= content.right() + 2.0,
+                                "painted row {span:?} outside column {content:?} \
+                                 at width {width}, scale {scale}, {alignment:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// A karaoke word wider than the column is cut into pieces that wrap,
