@@ -159,9 +159,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 theme::section_title(ui, &palette, &gettext(locale, "Best bet"));
                 ui.add_space(2.0);
                 let focused = app.quick_search.nav.focus == Focus::BestBet;
-                let response = best_bet_row(ui, app, best, focused);
+                let (response, art) = best_bet_row(ui, app, best, focused);
                 if response.clicked() {
-                    activate_best(app, best, false);
+                    // The cover plays; the rest of the card opens.
+                    let play = matches!(best, BestBet::Track(_))
+                        && response
+                            .interact_pointer_pos()
+                            .is_some_and(|pos| art.contains(pos));
+                    activate_best(app, best, play);
                 }
                 if let BestBet::Track(track) = best {
                     song_context_menu(app, track, &response);
@@ -398,10 +403,15 @@ fn columns(
                         for (index, track) in tracks.iter().take(shown_tracks).enumerate() {
                             let focused = app.quick_search.nav.focus == Focus::Songs
                                 && app.quick_search.nav.song == index;
-                            if track_row(ui, app, track, focused).clicked() {
+                            let (response, art) = track_row(ui, app, track, focused);
+                            if response.clicked() {
                                 app.quick_search.nav.focus = Focus::Songs;
                                 app.quick_search.nav.song = index;
-                                activate_track(app, track, false);
+                                // The cover plays; the rest of the row opens.
+                                let play = response
+                                    .interact_pointer_pos()
+                                    .is_some_and(|pos| art.contains(pos));
+                                activate_track(app, track, play);
                             }
                         }
                         if songs_width < quick_search::SONGS_NEED_WIDTH
@@ -450,7 +460,7 @@ fn columns(
                         for (index, artist) in artists.iter().enumerate() {
                             let focused = app.quick_search.nav.focus == Focus::Artists
                                 && app.quick_search.nav.artist == index;
-                            if artist_row(ui, app, artist, focused).clicked() {
+                            if artist_row(ui, app, artist, focused).0.clicked() {
                                 app.quick_search.nav.focus = Focus::Artists;
                                 app.quick_search.nav.artist = index;
                                 activate_artist(app, artist);
@@ -496,8 +506,14 @@ fn column_title(ui: &mut egui::Ui, palette: &theme::Palette, label: &str) {
     ui.add_space(2.0);
 }
 
-/// The full-width card above the lists.
-fn best_bet_row(ui: &mut egui::Ui, app: &App, best: &BestBet, focused: bool) -> egui::Response {
+/// The full-width card above the lists, with its cover's rect so a click
+/// on a track's cover can play instead of opening.
+fn best_bet_row(
+    ui: &mut egui::Ui,
+    app: &App,
+    best: &BestBet,
+    focused: bool,
+) -> (egui::Response, Rect) {
     let palette = app.palette;
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 68.0), Sense::click());
     paint_focus(ui, &palette, rect, focused, response.hovered());
@@ -528,6 +544,9 @@ fn best_bet_row(ui: &mut egui::Ui, app: &App, best: &BestBet, focused: bool) -> 
         fallback,
         Some(app.backend.art()),
     );
+    if matches!(best, BestBet::Track(_)) {
+        paint_cover_play_hover(ui, art, 6.0, response.interact_pointer_pos());
+    }
     let left = art.right() + 12.0;
     let text_width = (rect.right() - left - 10.0).max(0.0);
     let title = widgets::ellipsized(ui, &title, theme::bold(15.0), palette.text, text_width, 1);
@@ -548,7 +567,24 @@ fn best_bet_row(ui: &mut egui::Ui, app: &App, best: &BestBet, focused: bool) -> 
     if focused {
         response.scroll_to_me(None);
     }
-    response
+    (response, art)
+}
+
+/// A play glyph over a song's cover while the pointer rests on it, so the
+/// cover reads as the play control it is.
+fn paint_cover_play_hover(ui: &egui::Ui, art: Rect, radius: f32, pointer: Option<egui::Pos2>) {
+    if !pointer.is_some_and(|pos| art.contains(pos)) {
+        return;
+    }
+    ui.painter().rect_filled(
+        art,
+        CornerRadius::same(radius.min(127.0) as u8),
+        Color32::from_black_alpha(110),
+    );
+    let size = (art.width() * 0.5).clamp(12.0, 32.0);
+    Icon::Play
+        .image(Color32::WHITE, size)
+        .paint_at(ui, Rect::from_center_size(art.center(), vec2(size, size)));
 }
 
 /// A song's length as the row shows it: `m:ss`, and nothing when the
@@ -557,11 +593,16 @@ fn duration_label(duration_ms: u32) -> Option<String> {
     (duration_ms > 0).then(|| crate::util::format_duration_ms(duration_ms))
 }
 
-fn track_row(ui: &mut egui::Ui, app: &mut App, track: &Track, focused: bool) -> egui::Response {
+fn track_row(
+    ui: &mut egui::Ui,
+    app: &mut App,
+    track: &Track,
+    focused: bool,
+) -> (egui::Response, Rect) {
     let subtitle = track.artist_names();
     let url = track.image(64).map(str::to_string);
     let duration = duration_label(track.duration_ms);
-    let response = row(
+    let (response, art) = row(
         ui,
         app,
         &track.name,
@@ -569,10 +610,11 @@ fn track_row(ui: &mut egui::Ui, app: &mut App, track: &Track, focused: bool) -> 
         url.as_deref(),
         Icon::Music,
         duration.as_deref(),
+        true,
         focused,
     );
     song_context_menu(app, track, &response);
-    response
+    (response, art)
 }
 
 /// The ordinary song menu, as a playlist or queue row offers it. Entries
@@ -594,7 +636,12 @@ fn song_context_menu(app: &mut App, track: &Track, response: &egui::Response) {
     }
 }
 
-fn artist_row(ui: &mut egui::Ui, app: &App, artist: &Artist, focused: bool) -> egui::Response {
+fn artist_row(
+    ui: &mut egui::Ui,
+    app: &App,
+    artist: &Artist,
+    focused: bool,
+) -> (egui::Response, Rect) {
     let subtitle = gettext(app.locale, "Artist");
     let url = pick_image(&artist.images, 64).map(str::to_string);
     row(
@@ -605,6 +652,7 @@ fn artist_row(ui: &mut egui::Ui, app: &App, artist: &Artist, focused: bool) -> e
         url.as_deref(),
         Icon::Music,
         None,
+        false,
         focused,
     )
 }
@@ -617,8 +665,9 @@ fn row(
     art_url: Option<&str>,
     fallback: Icon,
     trailing: Option<&str>,
+    play_cover: bool,
     focused: bool,
-) -> egui::Response {
+) -> (egui::Response, Rect) {
     let palette = app.palette;
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
@@ -636,6 +685,9 @@ fn row(
         fallback,
         Some(app.backend.art()),
     );
+    if play_cover {
+        paint_cover_play_hover(ui, art, 4.0, response.interact_pointer_pos());
+    }
     let left = art.right() + 10.0;
     let right = rect.right() - 4.0;
     // A trailing label (a song's duration) keeps the text clear of it.
@@ -679,7 +731,7 @@ fn row(
     if focused {
         response.scroll_to_me(None);
     }
-    response
+    (response, art)
 }
 
 fn paint_focus(ui: &egui::Ui, palette: &theme::Palette, rect: Rect, focused: bool, hovered: bool) {
@@ -955,6 +1007,7 @@ mod tests {
                                 None,
                                 Icon::Music,
                                 None,
+                                false,
                                 false,
                             );
                         }
