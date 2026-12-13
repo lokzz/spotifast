@@ -48,6 +48,8 @@ const WINDOW_MARGIN: f32 = 24.0;
 const PADDING: f32 = 16.0;
 /// The gap between the songs and the artists columns.
 const COLUMN_GAP: f32 = 18.0;
+/// The songs column's share of the room the two columns split.
+const SONGS_FRACTION: f32 = 0.60;
 /// A row's art, and the room around it.
 const ROW_HEIGHT: f32 = 44.0;
 const ROW_ART: f32 = 34.0;
@@ -83,7 +85,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         .and_then(|results| quick_search::best_bet(&app.quick_search.query, results));
     let tracks = track_count(results.as_ref());
     let artists = artist_count(results.as_ref());
-    let songs_width = ((width - COLUMN_GAP) * 0.70).max(0.0);
+    let songs_width = songs_column_width(width);
     let folded = songs_width < quick_search::SONGS_NEED_WIDTH && !app.quick_search.expanded;
     let shown_tracks = if folded {
         tracks.min(quick_search::FOLDED_SONGS)
@@ -205,6 +207,12 @@ fn geometry(window: Rect) -> Rect {
         pos2(window.center().x - width / 2.0, window.top() + TOP_OFFSET),
         vec2(width, height),
     )
+}
+
+/// The songs column's width inside a palette `width` wide: its share of
+/// the room left after the gap between the columns.
+fn songs_column_width(width: f32) -> f32 {
+    ((width - COLUMN_GAP) * SONGS_FRACTION).max(0.0)
 }
 
 fn track_count(results: Option<&SearchResults>) -> usize {
@@ -349,7 +357,7 @@ fn keyboard(
     }
 }
 
-/// Both columns under the best bet, songs taking seven tenths of the room.
+/// Both columns under the best bet, songs taking six tenths of the room.
 /// Each list scrolls inside the fixed box, so its height comes from the box
 /// and never from how many results there are.
 fn columns(
@@ -711,6 +719,16 @@ mod tests {
         let tiny = geometry(window(400.0, 300.0));
         assert!(near(tiny.height(), 300.0 - TOP_OFFSET - WINDOW_MARGIN));
         assert!(tiny.bottom() <= 300.0);
+    }
+
+    #[test]
+    fn the_songs_column_takes_sixty_percent_of_the_split() {
+        assert!(near(
+            songs_column_width(1000.0),
+            (1000.0 - COLUMN_GAP) * 0.60
+        ));
+        assert!(songs_column_width(1000.0) > songs_column_width(500.0));
+        assert_eq!(songs_column_width(COLUMN_GAP), 0.0);
     }
 
     fn test_app() -> App {
