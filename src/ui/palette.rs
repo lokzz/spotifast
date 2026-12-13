@@ -150,7 +150,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             if let Some(error) = app.quick_search.error.clone() {
                 widgets::error_row(ui, app, &error, None);
             } else if app.quick_search.pending {
-                widgets::loading_row(ui, &palette, locale);
+                centered_loading(ui, &palette, locale);
             }
             ui.add_space(6.0);
             if let Some(best) = &best {
@@ -444,6 +444,18 @@ fn columns(
                     });
             },
         );
+    });
+}
+
+/// The loading spinner and text, centred in the block where the empty
+/// prompt sits, instead of left-aligned under the field.
+fn centered_loading(ui: &mut egui::Ui, palette: &theme::Palette, locale: crate::i18n::Locale) {
+    ui.add_space(48.0);
+    ui.vertical_centered(|ui| {
+        ui.horizontal(|ui| {
+            theme::spinner(ui, 18.0, palette.accent);
+            theme::subtle(ui, palette, &gettext(locale, "Loading…"));
+        });
     });
 }
 
