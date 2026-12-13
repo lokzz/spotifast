@@ -835,6 +835,10 @@ pub struct App {
     /// The live prefetch session (uri, generation), if one was sent and
     /// not yet promoted: the next painting request for that uri joins it.
     pub lyrics_prefetch_session: Option<(String, u64)>,
+    /// The uri last handed to a prefetch, kept after its session settled:
+    /// evaluating the same next track again issues nothing (the
+    /// reference's `nextTrackUri`, `index.js:1820`).
+    lyrics_next_prefetch_uri: Option<String>,
     /// The overlay session the current track's painting request paints
     /// into. Usually the newest generation, but a request that joined a
     /// live prefetch keeps the prefetch's session, so "searching" and
@@ -1726,6 +1730,7 @@ impl App {
             lyrics_handoff: None,
             lyrics_final_generation: 0,
             lyrics_prefetch_session: None,
+            lyrics_next_prefetch_uri: None,
             lyrics_active_session: None,
             lyrics_request_session: None,
             lyrics_find_all_session: None,
@@ -5405,6 +5410,10 @@ impl App {
                 now_ms,
             );
         }
+        // The counter always advances to name this request's answer, but
+        // a join keeps the prefetch's session generation untouched: no
+        // second sweep, no bump of the running session (`fetch.js:585-588`
+        // joins the live session and returns it).
         self.lyrics_generation += 1;
         let generation = self.lyrics_generation;
         if !prefetch {
@@ -5653,9 +5662,39 @@ impl App {
         );
     }
 
-    /// Warms the lyric server's cache for the next queued track, so
-    /// skipping to it finds its words already stored there. Only the
-    /// server warms; a failed prefetch asks nothing of the fallback.
+    /// The track a prefetch warms: the reference takes the head of its
+    /// queued/next-up list (`index.js:1818`). Our queue list excludes the
+    /// playing track in the Spotify shape and includes it in ours, so the
+    /// next track is the item after the playing one when it is listed,
+    /// else the head of the list.
+    fn next_queued_track<'a>(
+        queue: &'a Queue,
+        now_uri: &str,
+    ) -> Option<&'a crate::api::models::Track> {
+        let after = queue
+            .queue
+            .iter()
+            .position(|item| item.uri() == now_uri)
+            .and_then(|index| queue.queue.get(index + 1))
+            .or_else(|| queue.queue.first());
+        match after {
+            Some(PlayableItem::Track(track)) => Some(track),
+            _ => None,
+        }
+    }
+
+    /// Warms the next queued track ahead of its `songChange`, through the
+    /// same entry point a live request uses (`index.js:1822-1829`):
+    /// `reason: "prefetch"`, `paint: false` (our `prefetch` flag,
+    /// `fetch.js:61`), low priority. Rust has no sweep priority queue to
+    /// carry `priority: "low"` (`index.js:1828`): the prefetch is its own
+    /// worker task and a live request joining it simply attaches, so
+    /// nothing queues behind it. Evaluated on every queue change (the
+    /// reference's `onQueueChange`, `index.js:1780`); the controller
+    /// decides join/cache/no-op, and an already-issued next track is a
+    /// no-op here (`nextTrackUri`, `index.js:1820`). Only the server
+    /// warms in this client; a failed prefetch asks nothing of the
+    /// fallback.
     fn prefetch_next_lyrics(&mut self, now: &NowPlaying) {
         if !self.settings.lyrics_server_enabled {
             return;
@@ -5663,15 +5702,16 @@ impl App {
         let Loadable::Loaded(queue) = &self.queue else {
             return;
         };
-        let Some(index) = queue.queue.iter().position(|item| item.uri() == now.uri) else {
-            return;
-        };
-        let Some(PlayableItem::Track(track)) = queue.queue.get(index + 1) else {
+        let Some(track) = Self::next_queued_track(queue, &now.uri) else {
             return;
         };
         if track.uri.is_empty() || track.uri == now.uri {
             return;
         }
+        if self.lyrics_next_prefetch_uri.as_deref() == Some(track.uri.as_str()) {
+            return;
+        }
+        self.lyrics_next_prefetch_uri = Some(track.uri.clone());
         let query = crate::lyrics::Query {
             artist: track
                 .artists
@@ -5807,11 +5847,6 @@ impl App {
         let Some(now) = self.now_playing() else {
             return;
         };
-        if self.lyrics_uri.as_deref() == Some(now.uri.as_str())
-            && !matches!(self.lyrics, Loadable::NotLoaded | Loadable::Failed(_))
-        {
-            return;
-        }
         // The reference's triggers (`index.js`): the first track shown is
         // `pageOpen`, a different track is `songChange`, and asking again
         // for the same track is `retry`.
@@ -5829,6 +5864,16 @@ impl App {
             self.lyrics_following = true;
             self.lyrics_line_shown = None;
             self.lyrics_handoff = None;
+        }
+        // Prefetch evaluation runs on every queue change, track change or
+        // not (`index.js:1815-1833`): the next track warms ahead even when
+        // this one is already answered, and the dedup inside makes repeat
+        // evaluations free.
+        self.prefetch_next_lyrics(&now);
+        if self.lyrics_uri.as_deref() == Some(now.uri.as_str())
+            && !matches!(self.lyrics, Loadable::NotLoaded | Loadable::Failed(_))
+        {
+            return;
         }
         if now.is_episode || self.offline {
             self.lyrics = Loadable::Loaded(None);
@@ -5910,7 +5955,6 @@ impl App {
             false,
             reason,
         );
-        self.prefetch_next_lyrics(&now);
     }
 
     /// Pushes the Winamp window's always-on-top level to the live window.
@@ -10059,6 +10103,12 @@ impl App {
                 }
                 self.queue = Loadable::from_result(result);
                 self.reconcile_pending_queue();
+                // A queue arrival is the reference's `onQueueChange`
+                // (`index.js:1780`): evaluate the prefetch even when the
+                // playing track did not change (order may have moved).
+                if let Some(now) = self.now_playing() {
+                    self.prefetch_next_lyrics(&now);
+                }
                 if let Some(queue) = self.queue.get() {
                     let uris: Vec<String> = queue
                         .queue
@@ -19359,6 +19409,86 @@ mod tests {
         assert_eq!(app.take_lyrics_promotion("spotify:track:other"), None);
         assert_eq!(app.take_lyrics_promotion("spotify:track:next"), Some(42));
         assert_eq!(app.take_lyrics_promotion("spotify:track:next"), None);
+        app.backend.shutdown();
+    }
+
+    /// The prefetch trigger (`index.js:1815-1833`): the next queued track
+    /// is issued once per queue position, ahead of its song change, in
+    /// both queue shapes (the playing track listed or not).
+    #[test]
+    fn the_next_track_is_prefetched_once_per_queue_position() {
+        use crate::api::models::{Queue, Track};
+        let queued = |uri: &str| {
+            PlayableItem::Track(Track {
+                uri: uri.to_string(),
+                name: uri.to_string(),
+                ..Default::default()
+            })
+        };
+        // Spotify shape: the list excludes the playing track, its head is
+        // next. Ours includes it: the item after it is next.
+        let spotify_shape = Queue {
+            currently_playing: Some(queued("spotify:track:now")),
+            queue: vec![queued("spotify:track:next"), queued("spotify:track:later")],
+        };
+        assert_eq!(
+            App::next_queued_track(&spotify_shape, "spotify:track:now")
+                .map(|track| track.uri.as_str()),
+            Some("spotify:track:next")
+        );
+        let listed_shape = Queue {
+            currently_playing: None,
+            queue: vec![
+                queued("spotify:track:now"),
+                queued("spotify:track:next"),
+                queued("spotify:track:later"),
+            ],
+        };
+        assert_eq!(
+            App::next_queued_track(&listed_shape, "spotify:track:now")
+                .map(|track| track.uri.as_str()),
+            Some("spotify:track:next")
+        );
+
+        let mut app = test_app("lyrics-prefetch-issue");
+        app.settings.lyrics_server_enabled = true;
+        app.queue = Loadable::Loaded(spotify_shape);
+        let now = NowPlaying {
+            local: false,
+            device_name: None,
+            device_kind: None,
+            uri: "spotify:track:now".into(),
+            id: None,
+            title: "Now".into(),
+            artists: Vec::new(),
+            subtitle: String::new(),
+            album_name: String::new(),
+            album_id: None,
+            show_id: None,
+            art_url: None,
+            art_small: None,
+            duration_ms: 200_000,
+            position_ms: 0,
+            playing: true,
+            loading: false,
+            shuffle: false,
+            repeat: RepeatMode::Off,
+            volume_percent: 50,
+            can_control: true,
+            can_set_volume: true,
+            is_episode: false,
+            resuming: false,
+        };
+        app.prefetch_next_lyrics(&now);
+        assert_eq!(app.lyrics_generation, 1, "one prefetch issued");
+        assert_eq!(
+            app.lyrics_prefetch_session,
+            Some(("spotify:track:next".to_string(), 1))
+        );
+        // Evaluating the same queue position again issues nothing: no
+        // second sweep for the same next track.
+        app.prefetch_next_lyrics(&now);
+        assert_eq!(app.lyrics_generation, 1, "deduped by nextTrackUri");
         app.backend.shutdown();
     }
 

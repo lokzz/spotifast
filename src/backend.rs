@@ -5190,7 +5190,28 @@ impl Worker {
                 .lyrics_sessions
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if sessions.join(&request.uri, request.promote_session, waiter) {
+            // Promotion relabels synchronously at the join, as the
+            // reference's `_join` does (`fetch.js:114-122`): the overlay
+            // shows `(~~prefetch~~ songChange)` from this moment, not
+            // only when the sweep ends. Later joins of an already-live
+            // session keep its reason, matching `_join`'s paint guard.
+            let promotes = request.promote_session.is_some_and(|promoted| {
+                !request.prefetch && sessions.is_first_waiter(&request.uri, promoted)
+            });
+            if sessions.join(&request.uri, request.promote_session, waiter.clone()) {
+                if promotes {
+                    if let Some(promoted) = request.promote_session {
+                        let _ = self.events.send(Event::LyricsProgress {
+                            uri: request.uri.clone(),
+                            generation: promoted,
+                            event: crate::lyrics_view::LyricsSweepEvent::ReasonChanged {
+                                session: promoted,
+                                reason: waiter.reason,
+                            },
+                        });
+                        self.waker.wake();
+                    }
+                }
                 return;
             }
         }
@@ -7060,6 +7081,16 @@ impl LiveLyricsSessions {
         self.by_uri
             .get(uri)
             .is_some_and(|live| live.session == session)
+    }
+
+    /// Whether no painting request is attached to this session yet: the
+    /// first join promotes a `paint:false` prefetch (`fetch.js:114`), so
+    /// it is the join that relabels the session.
+    fn is_first_waiter(&self, uri: &str, session: u64) -> bool {
+        match self.by_uri.get(uri) {
+            Some(live) if live.session == session => live.waiters.is_empty(),
+            _ => false,
+        }
     }
 
     /// The painting requests currently attached to this session, without
@@ -12312,7 +12343,15 @@ mod tests {
         };
         let mut live = LiveLyricsSessions::default();
         live.start("spotify:track:next", 42);
+        assert!(
+            live.is_first_waiter("spotify:track:next", 42),
+            "the first join is the promotion that relabels the session"
+        );
         assert!(live.join("spotify:track:next", Some(42), waiter.clone()));
+        assert!(
+            !live.is_first_waiter("spotify:track:next", 42),
+            "later joins keep the promoted reason"
+        );
         assert!(
             live.join("spotify:track:next", Some(42), waiter.clone()),
             "the same generation joins once"
