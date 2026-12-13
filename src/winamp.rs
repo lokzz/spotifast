@@ -144,6 +144,9 @@ pub struct WinampState {
     /// What the demo types in the Settings filter.
     #[cfg(feature = "demo")]
     pub demo_settings_filter: Option<String>,
+    /// The lyrics menu or settings modal the demo opens for a capture.
+    #[cfg(feature = "demo")]
+    pub demo_lyrics_menu: Option<String>,
     /// Count down instead of up; clicking the time toggles it.
     pub time_remaining: bool,
     /// The balance while its thumb is held, for the marquee to report.
@@ -299,6 +302,8 @@ impl WinampState {
             previews: crate::skin_previews::SkinPreviews::default(),
             #[cfg(feature = "demo")]
             demo_settings_filter: None,
+            #[cfg(feature = "demo")]
+            demo_lyrics_menu: None,
             time_remaining: false,
             balance_preview: None,
             open_presets: false,

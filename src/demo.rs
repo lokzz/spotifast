@@ -966,6 +966,91 @@ fn demo_friends() -> Vec<crate::session_reads::FriendActivity> {
     ]
 }
 
+/// Stored lyrics results for the menu captures: Musixmatch shown (with a
+/// Chinese translation advertised, so the Conversions button shows) and
+/// LRCLIB behind it, both synced.
+#[cfg(feature = "demo")]
+fn demo_seed_lyrics_results(app: &mut App) {
+    app.lyrics_uri = app.now_playing().map(|now| now.uri);
+    app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+    app.lyrics_following = true;
+    let legacy = sample_lyrics();
+    let mut results = Vec::new();
+    if let Some(mut shown) =
+        crate::lyrics::FetchedLyrics::from_legacy(&legacy, "musixmatch", "Musixmatch")
+    {
+        shown.translation_available = vec!["zh".to_string()];
+        results.push(shown);
+    }
+    if let Some(held) = crate::lyrics::FetchedLyrics::from_legacy(&legacy, "lrclib", "LRCLIB") {
+        results.push(held);
+    }
+    app.lyrics_track.results = results;
+    app.lyrics_track.displayed_id = Some("musixmatch".to_string());
+    app.lyrics_track.explicit_mode = Some(crate::lyrics::LyricsMode::Synced);
+    app.open(Page::Lyrics);
+}
+
+/// A small server roster for the settings-modal capture: Musixmatch with
+/// its token field and a select, then two plain providers.
+#[cfg(feature = "demo")]
+fn demo_seed_roster(app: &mut App) {
+    use crate::lyrics_server::{RosterConfigItem, RosterProvider};
+    app.lyrics_roster = vec![
+        RosterProvider {
+            id: "musixmatch".to_string(),
+            display_name: "Musixmatch".to_string(),
+            desc: "Fully compatible with Spotify. Requires a token that can be retrieved from the official Musixmatch app.".to_string(),
+            transport: vec!["CORS".to_string()],
+            config: vec![
+                RosterConfigItem {
+                    key: "token".to_string(),
+                    label: "User token".to_string(),
+                    kind: "secret".to_string(),
+                    required: false,
+                    generated: true,
+                    default: None,
+                    options: Vec::new(),
+                    hint: Some("Place your musixmatch token here".to_string()),
+                },
+                RosterConfigItem {
+                    key: "fetch-mode".to_string(),
+                    label: "Fetch mode".to_string(),
+                    kind: "select".to_string(),
+                    required: false,
+                    generated: false,
+                    default: Some(serde_json::Value::String("fast".to_string())),
+                    options: vec!["fast".to_string(), "quality".to_string(), "full".to_string()],
+                    hint: None,
+                },
+            ],
+        },
+        RosterProvider {
+            id: "spotify".to_string(),
+            display_name: "Spotify".to_string(),
+            desc: "Lyrics sourced from official Spotify API.".to_string(),
+            transport: vec!["DIRECT".to_string()],
+            config: Vec::new(),
+        },
+        RosterProvider {
+            id: "lrclib".to_string(),
+            display_name: "lrclib".to_string(),
+            desc: "Lyrics sourced from lrclib.net. Supports both synced and unsynced lyrics.".to_string(),
+            transport: vec!["DIRECT".to_string()],
+            config: vec![RosterConfigItem {
+                key: "api-key".to_string(),
+                label: "API key".to_string(),
+                kind: "text".to_string(),
+                required: false,
+                generated: false,
+                default: None,
+                options: Vec::new(),
+                hint: None,
+            }],
+        },
+    ];
+}
+
 /// Applies `--demo-page` and `--demo-show`.
 /// Makes the displayed song this computer's playback, with that song's own
 /// metadata, so the player bar draws the same as without it.
@@ -2035,6 +2120,30 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                         ascending: false,
                     },
                 );
+            }
+            // The lyric-server settings modal (and its Alignment dropdown)
+            // open for a capture. The short variant leaves the roster
+            // empty, so the panel shrink-wraps its content.
+            "lyrics-settings-modal"
+            | "lyrics-settings-modal-short"
+            | "lyrics-settings-dropdown" => {
+                demo_seed_lyrics_results(app);
+                if surface != "lyrics-settings-modal-short" {
+                    demo_seed_roster(app);
+                }
+                app.winamp.demo_lyrics_menu = Some(surface.to_string());
+            }
+            // Each bottom-right cluster menu open for a capture, with
+            // stored results to pick between.
+            "lyrics-providers-menu"
+            | "lyrics-adjustments-menu"
+            | "lyrics-conversions-menu"
+            | "lyrics-debug-menu" => {
+                demo_seed_lyrics_results(app);
+                if surface == "lyrics-debug-menu" {
+                    app.settings.lyrics_debug_button = true;
+                }
+                app.winamp.demo_lyrics_menu = Some(surface.to_string());
             }
             "lyrics" | "lyrics-fullscreen" => {
                 app.lyrics_uri = app.now_playing().map(|now| now.uri);

@@ -910,7 +910,7 @@ fn config_cluster(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, vi
     // Right-to-left layout: the last button added sits left-most. The
     // reference cluster runs debug, translation, providers, adjustments
     // left to right (final_v4 index.js), with our settings gear last.
-    server_menu(app, &mut cluster, palette);
+    server_menu(app, &mut cluster, palette, viewport);
     adjustments_menu(app, &mut cluster, palette);
     providers_menu(app, &mut cluster, palette);
     if translation_button_shows(app) {
@@ -1153,6 +1153,21 @@ fn panel_stepper_locked(ui: &mut egui::Ui, palette: &theme::Palette, readout: &s
     );
 }
 
+/// Whether the demo asked for this menu or modal to open for a capture
+/// (`--demo-show lyrics-providers-menu` and friends). Never in a normal
+/// build: the flag only exists under the demo feature.
+fn demo_lyrics_menu(app: &App, name: &str) -> bool {
+    #[cfg(feature = "demo")]
+    {
+        app.winamp.demo_lyrics_menu.as_deref() == Some(name)
+    }
+    #[cfg(not(feature = "demo"))]
+    {
+        let _ = (app, name);
+        false
+    }
+}
+
 /// Whether a `panel_popup_dropdown` popup was open as of the previous
 /// pass. The fastframe popover's outside-click check only knows its
 /// own overlay registry — an egui ComboBox popup lives in egui's popup
@@ -1204,6 +1219,16 @@ fn panel_popup_dropdown(
         .ctx()
         .data_mut(|data| data.get_temp::<bool>(state_id))
         .unwrap_or(false);
+    // The demo's settings-dropdown capture asks for this one by name
+    // (preset in server_menu); in a normal build the temp is never set.
+    if ui
+        .ctx()
+        .data(|data| data.get_temp::<String>(egui::Id::unique("lyrics-demo-open-dropdown")))
+        .as_deref()
+        == Some(id)
+    {
+        open = true;
+    }
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
     response
         .clone()
@@ -1330,6 +1355,7 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let mut find_all = false;
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-providers-menu"))
+        .default_open(demo_lyrics_menu(app, "lyrics-providers-menu"))
         .close_on_click_outside(!dropdown_popup_was_open(ui.ctx()))
         .placement(fastframe_ui::PopoverPlacement::TopEnd)
         .show_beside(
@@ -1602,6 +1628,7 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
     let mut new_convert: Option<bool> = None;
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-translation-menu"))
+        .default_open(demo_lyrics_menu(app, "lyrics-conversions-menu"))
         .close_on_click_outside(!dropdown_popup_was_open(ui.ctx()))
         .placement(fastframe_ui::PopoverPlacement::TopEnd)
         .show_beside(
@@ -1866,6 +1893,7 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
     let mut new_tempo: Option<f32> = None;
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-adjustments-menu"))
+        .default_open(demo_lyrics_menu(app, "lyrics-adjustments-menu"))
         .close_on_click_outside(true)
         .placement(fastframe_ui::PopoverPlacement::TopEnd)
         .show_beside(
@@ -2033,7 +2061,7 @@ fn modal_switch(ui: &mut egui::Ui, palette: &theme::Palette, checked: bool) -> b
 /// width-constrained so nothing reaches past the window edge. Sections
 /// follow the dump: Options, Providers, Provider Server, Proxy Services,
 /// Debug; rows only exist where the corresponding surface is ported.
-fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
+fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewport: Rect) {
     let locale = app.locale;
     let id = ui.make_persistent_id("lyrics-server-modal-open");
     let mut open = ui
@@ -2048,6 +2076,13 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     );
     if response.clicked() {
         open = !open;
+    }
+    // The demo's modal captures open it without a click.
+    if demo_lyrics_menu(app, "lyrics-settings-modal")
+        || demo_lyrics_menu(app, "lyrics-settings-modal-short")
+        || demo_lyrics_menu(app, "lyrics-settings-dropdown")
+    {
+        open = true;
     }
     if !open {
         ui.ctx().data_mut(|data| data.insert_temp(id, false));
@@ -2113,18 +2148,33 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let mut new_debug: Option<bool> = None;
 
     let ctx = ui.ctx().clone();
-    let viewport = ctx.viewport_rect();
+    // The demo's dropdown capture presets the Alignment popup open.
+    #[cfg(feature = "demo")]
+    if demo_lyrics_menu(app, "lyrics-settings-dropdown") {
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique("lyrics-demo-open-dropdown"),
+                "modal-alignment".to_string(),
+            )
+        });
+    }
     // A real modal: its backdrop dims the whole app (overlay blocks and
     // every button included, exactly as the Ctrl+K palette dims), the
     // panel sits topmost, and a click on the backdrop (or Esc) closes it.
+    // `viewport` is the lyrics body's room (above the player bar), not
+    // the whole window: the panel centres on it and fits it with ~20px
+    // to spare top and bottom, so its bottom edge never reaches into
+    // the player bar.
     let panel_width = 620.0f32.min((viewport.width() - 48.0).max(280.0));
     // Panel height arithmetic: the whole panel (frame padding, title
-    // row, scroll viewport) fits the window minus ~20px top and
-    // bottom. The scroll viewport fills what the panel has left
-    // exactly — its bottom edge is the panel's bottom padding, with
-    // no reserved strip and no dead space — and the panel
-    // shrink-wraps when the (measured, previous-frame) content is
-    // shorter than the cap.
+    // row, scroll viewport) fits the body viewport minus ~20px top
+    // and bottom. The scroll viewport's height is the measured
+    // content height capped there, so the panel's bottom edge is the
+    // last row plus the frame's bottom padding: no reserved strip
+    // and no dead space, at any content height or window size. The
+    // measurement comes from the previous frame because a modal
+    // Area's sizing pass would otherwise shrink the scroll viewport
+    // to the area's measured size instead of the cap.
     let cap_scroll = (viewport.height() - 40.0 - 76.0).max(160.0);
     let measured_id = id.with("content-height");
     let measured = ctx
@@ -2132,8 +2182,9 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
         .unwrap_or(cap_scroll);
     let panel_max_height = measured.min(cap_scroll);
     let mut measured_now: Option<f32> = None;
+    let modal_offset = viewport.center() - ctx.content_rect().center();
     let modal_area =
-        egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0));
+        egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, modal_offset);
     let modal = egui::Modal::new(id)
         .area(modal_area)
         .backdrop_color(Color32::from_black_alpha(if palette.dark {
@@ -2156,6 +2207,12 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
         )
         .show(&ctx, |ui| {
                     ui.set_width(panel_width);
+                    // The title row and its space are 36pt: this makes
+                    // the panel exactly the scroll cap plus its title
+                    // block, and it is also what makes the modal Area's
+                    // sizing pass measure the panel at the cap instead
+                    // of its default height (without it the scroll
+                    // viewport stops at the measured area height).
                     ui.set_min_height(panel_max_height + 36.0);
                     ui.horizontal(|ui| {
                         theme::text(
@@ -2917,6 +2974,7 @@ fn debug_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let mut new_debug: Option<bool> = None;
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-debug-menu"))
+        .default_open(demo_lyrics_menu(app, "lyrics-debug-menu"))
         .close_on_click_outside(true)
         .placement(fastframe_ui::PopoverPlacement::TopEnd)
         .show_beside(
