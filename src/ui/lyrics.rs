@@ -3178,9 +3178,10 @@ fn render_body(
     salt: &'static str,
 ) -> (Option<LyricsMode>, Option<FetchedLyrics>) {
     let Some(now) = app.now_playing() else {
-        widgets::empty_state(
+        centred_state(
             ui,
             palette,
+            viewport,
             Icon::Mic,
             &gettext(app.locale, "Nothing playing"),
             &gettext(app.locale, "Play a song to see its lyrics."),
@@ -3223,27 +3224,7 @@ fn render_body(
                     "Couldn't fetch the lyrics: {error}",
                 )
                 .replace("{error}", error);
-                // Centred like the loading and no-lyrics states, not
-                // pinned to the top-left of the view.
-                let column = Rect::from_center_size(
-                    viewport.center(),
-                    vec2((viewport.width() * 0.6).min(560.0), 200.0),
-                );
-                let mut child = ui.new_child(
-                    UiBuilder::new()
-                        .max_rect(column)
-                        .layout(Layout::top_down(Align::Center)),
-                );
-                theme::text(&mut child, message, theme::regular(13.0), palette.text);
-                child.add_space(12.0);
-                if theme::pill_button(
-                    &mut child,
-                    palette,
-                    &gettext(app.locale, "Try again"),
-                    false,
-                )
-                .clicked()
-                {
+                if centred_error(ui, palette, app.locale, viewport, &message) {
                     app.actions.push(Action::RetryLyrics);
                 }
             }
@@ -3458,6 +3439,53 @@ fn centred_no_lyrics(
         &gettext(locale, "No lyrics"),
         &gettext(locale, "No lyrics found for this track."),
     );
+}
+
+/// The fetch-failure state: the message (one line, cut with an
+/// ellipsis past the column width, as `theme::text` cut it) over a
+/// Try again pill, the whole block centred vertically in the lyrics
+/// area by its measured height. Returns whether retry was clicked.
+fn centred_error(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: crate::i18n::Locale,
+    viewport: Rect,
+    message: &str,
+) -> bool {
+    let column_width = (viewport.width() * 0.6).min(560.0);
+    let galley = crate::bidi::layout(
+        ui.painter(),
+        message,
+        theme::regular(13.0),
+        palette.text,
+        column_width,
+        1,
+        Some(crate::bidi::ELLIPSIS),
+    );
+    let (message_w, message_h) = (galley.size().x, galley.size().y);
+    // The pill row's height at this size; the 12px gap rides with it in
+    // the measured block, so the block centres on what is painted.
+    const RETRY_ROW: f32 = 32.0;
+    let block_h = message_h + 12.0 + RETRY_ROW;
+    let top = viewport.center().y - block_h / 2.0;
+    ui.painter().galley(
+        pos2(viewport.center().x - message_w / 2.0, top),
+        galley,
+        palette.text,
+    );
+    let retry_rect = Rect::from_min_size(
+        pos2(
+            viewport.center().x - column_width / 2.0,
+            top + message_h + 12.0,
+        ),
+        vec2(column_width, RETRY_ROW),
+    );
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .max_rect(retry_rect)
+            .layout(Layout::top_down(Align::Center)),
+    );
+    theme::pill_button(&mut child, palette, &gettext(locale, "Try again"), false).clicked()
 }
 
 /// The `(• _ • )` face for a mode no stored result fills, centred in
@@ -6386,6 +6414,73 @@ mod tests {
                     }
                 );
             }
+        }
+    }
+
+    /// The fetch-failure block centres by its measured height: the
+    /// message paints just above the viewport centre (the retry pill
+    /// below it takes the rest of the block), never anchored toward
+    /// the top of a tall column.
+    #[test]
+    fn painted_error_state_centres_by_its_measured_height() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let palette = crate::theme::Palette::dark();
+        for viewport in [
+            egui::Rect::from_min_size(egui::pos2(0.0, 90.0), egui::vec2(900.0, 600.0)),
+            egui::Rect::from_min_size(egui::pos2(260.0, 120.0), egui::vec2(700.0, 500.0)),
+        ] {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    super::centred_error(
+                        ui,
+                        &palette,
+                        crate::i18n::Locale::English,
+                        viewport,
+                        "Couldn't fetch the lyrics: Connection interrupted",
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            fn collect(shape: &egui::epaint::Shape, texts: &mut Vec<egui::Rect>) {
+                match shape {
+                    egui::Shape::Text(text) => {
+                        if text.galley.text().starts_with("Couldn't") {
+                            texts.push(text.galley.rect.translate(text.pos.to_vec2()));
+                        }
+                    }
+                    egui::Shape::Vec(inner) => {
+                        for shape in inner {
+                            collect(shape, texts);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut messages = Vec::new();
+            for clipped in &output.shapes {
+                collect(&clipped.shape, &mut messages);
+            }
+            let message = messages.first().expect("error message painted").to_owned();
+            let centre = viewport.center();
+            assert!(
+                (message.center().x - centre.x).abs() < 3.0,
+                "message off-centre horizontally: {message:?} in {viewport:?}"
+            );
+            // The block (message + gap + pill row) is centred, so the
+            // message alone sits only the gap-and-pill half above the
+            // centre, not a tall column's worth.
+            assert!(
+                message.top() >= centre.y - 45.0 && message.bottom() <= centre.y + 5.0,
+                "message {message:?} not just above the centre {centre} in {viewport:?}"
+            );
         }
     }
 
