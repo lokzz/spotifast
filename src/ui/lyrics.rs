@@ -6744,6 +6744,14 @@ mod tests {
             "the miss marker is not centred on its 18px line: ink {red_min}..{red_max} vs row {}",
             top("netease")
         );
+        // Both marks use the one 12px box: their ink spans the same
+        // height, so a hit and a miss read at equal size.
+        let green_span = green_max - green_min;
+        let red_span = red_max - red_min;
+        assert!(
+            (green_span - red_span).abs() < 0.01,
+            "the hit mark ({green_span}px of ink) and the miss mark ({red_span}px) are not the same size"
+        );
         for glyph in ['\u{2713}', '\u{2717}', '\u{231b}'] {
             assert!(
                 !texts.iter().any(|text| text.contains(glyph)),
