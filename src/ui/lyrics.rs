@@ -8464,6 +8464,7 @@ mod tests {
             // No persistent line steps down (or jumps at all) between
             // consecutive frames, across the whole approach, the
             // next-up window and the swap.
+            let mut d7_max_down = 0.0f32;
             for pair in frames.windows(2) {
                 let (prev_pos, prev) = &pair[0];
                 let (pos, lines) = &pair[1];
@@ -8472,6 +8473,12 @@ mod tests {
                         continue;
                     };
                     let step_down = top - prev_top;
+                    // D7 window: the last 350ms before the swap,
+                    // while the next-line timer reads 0.3s down to
+                    // 0.0s — the window the user reported a jump in.
+                    if *pos >= swap_ms - 350 && *pos <= swap_ms {
+                        d7_max_down = d7_max_down.max(step_down);
+                    }
                     assert!(
                         step_down <= 0.15,
                         "range [{before}, {after}] line {index} moved DOWN {step_down:.2}px \
@@ -8489,6 +8496,11 @@ mod tests {
                     );
                 }
             }
+            assert!(
+                d7_max_down <= 0.15,
+                "D7 range [{before}, {after}]: a line stepped down {d7_max_down:.2}px \
+                 in the last 0.35s before the swap (timer reading 0.3s to 0.0s)"
+            );
             // The swap frame itself is continuous for every line
             // painted on both sides of it.
             let before_swap = frames
