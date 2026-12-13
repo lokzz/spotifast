@@ -166,6 +166,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 if let BestBet::Track(track) = best {
                     song_context_menu(app, track, &response);
                 }
+                ui.add_space(8.0);
+                divider(ui, &palette);
                 ui.add_space(10.0);
             }
             let list_height = ui.available_height().max(0.0);
@@ -421,7 +423,12 @@ fn columns(
                     });
             },
         );
-        ui.add_space(COLUMN_GAP);
+        let (gap_rect, _) = ui.allocate_exact_size(vec2(COLUMN_GAP, height), Sense::hover());
+        ui.painter().vline(
+            gap_rect.center().x,
+            gap_rect.y_range(),
+            Stroke::new(1.0, palette.outline),
+        );
         ui.allocate_ui_with_layout(
             vec2(artists_width, height),
             egui::Layout::top_down(egui::Align::Min),
@@ -465,6 +472,16 @@ fn centered_loading(ui: &mut egui::Ui, palette: &theme::Palette, locale: crate::
             theme::subtle(ui, palette, &gettext(locale, "Loading…"));
         });
     });
+}
+
+/// A hairline across the palette, in the frame's outline colour.
+fn divider(ui: &mut egui::Ui, palette: &theme::Palette) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().hline(
+        rect.x_range(),
+        rect.center().y,
+        Stroke::new(1.0, palette.outline),
+    );
 }
 
 fn column_title(ui: &mut egui::Ui, palette: &theme::Palette, label: &str) {
