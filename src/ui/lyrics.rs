@@ -9826,11 +9826,13 @@ mod tests {
         use crate::app::{App, AppOptions};
         use crate::paths::AppDirs;
 
-        /// A word's painted position on the physical grid: x and y.
+        /// A word's painted position on the physical grid: x, y, and
+        /// its glyph-cell height (which grows with the line).
         #[derive(Clone, Copy, Debug)]
         struct Spot {
             x: f32,
             y: f32,
+            h: f32,
         }
 
         fn painted_tops(before: u32, after: u32) -> Vec<(u32, Vec<(&'static str, Spot)>)> {
@@ -9905,19 +9907,24 @@ mod tests {
                                 return;
                             };
                             let mut lo = f32::INFINITY;
+                            let mut hi = f32::NEG_INFINITY;
                             for placed in &text.galley.rows {
                                 for glyph in &placed.row.glyphs {
                                     let y = text.pos.y + placed.pos.y + glyph.pos.y;
                                     lo = lo.min(y);
+                                    hi = hi.max(y + glyph.size().y);
                                 }
                             }
                             if lo.is_finite() {
                                 let painted = transform * egui::pos2(text.pos.x, lo);
+                                let painted_bottom = transform * egui::pos2(text.pos.x, hi);
+                                let height = painted_bottom.y - painted.y;
                                 match found.iter_mut().find(|(other, _)| *other == name) {
                                     Some((_, current)) => {
                                         *current = Spot {
                                             x: painted.x.min(current.x),
                                             y: painted.y.min(current.y),
+                                            h: height.max(current.h),
                                         };
                                     }
                                     None => found.push((
@@ -9925,6 +9932,7 @@ mod tests {
                                         Spot {
                                             x: painted.x,
                                             y: painted.y,
+                                            h: height,
                                         },
                                     )),
                                 }
@@ -9961,7 +9969,7 @@ mod tests {
             let at = |position: u32, name: &str| -> Option<Spot> {
                 frames
                     .iter()
-                    .min_by_key(|(pos, _)| i64::from(*pos) - i64::from(position))
+                    .min_by_key(|(pos, _)| (i64::from(*pos) - i64::from(position)).abs())
                     .filter(|(pos, _)| pos.abs_diff(position) <= 8)
                     .and_then(|(_, spots)| spots.iter().find(|(n, _)| *n == name))
                     .map(|(_, spot)| *spot)
@@ -9991,21 +9999,29 @@ mod tests {
             }
             // D6: the growing line's own words slide by fractions of a pixel,
             // never stalling while its ink height changes.
-            let mut spacing: Vec<f32> = Vec::new();
+            // (word gap, the growing word's glyph height) per frame.
+            let mut spacing: Vec<(f32, f32)> = Vec::new();
             for step in 0..=(1_100u32 / 16) {
                 let position = 65_000 + step * 16;
                 if let (Some(a), Some(b)) = (at(position, "left"), at(position, "city")) {
-                    spacing.push(b.x - a.x);
+                    spacing.push((b.x - a.x, b.h));
                 }
             }
-            let mut distinct = spacing.clone();
+            let gaps: Vec<f32> = spacing.iter().map(|(gap, _)| *gap).collect();
+            let mut distinct = gaps.clone();
             distinct.sort_by(|a, b| a.partial_cmp(b).unwrap());
             distinct.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+            // A stall is a frame whose gap holds still while the
+            // growing word's height is still changing. The settled
+            // plateau after the growth completes (the line waits at
+            // 1.05 for the swap, height constant) is not a stall.
             let stalls = spacing
                 .windows(2)
-                .filter(|pair| (pair[1] - pair[0]).abs() < 1e-4)
+                .filter(|pair| {
+                    (pair[1].0 - pair[0].0).abs() < 1e-4 && (pair[1].1 - pair[0].1).abs() >= 1e-4
+                })
                 .count();
-            let max_step = spacing
+            let max_step = gaps
                 .windows(2)
                 .map(|pair| (pair[1] - pair[0]).abs())
                 .fold(0.0f32, f32::max);
