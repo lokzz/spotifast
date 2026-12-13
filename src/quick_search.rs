@@ -108,6 +108,9 @@ pub struct State {
     pub focus_before: Option<egui::Id>,
     pub nav: Nav,
     pub expanded: bool,
+    /// A song row's context menu was drawn this frame, so the palette's
+    /// keys stood down for it. Reset as the palette draws each frame.
+    pub menu_open: bool,
 }
 
 impl State {
@@ -135,6 +138,7 @@ impl State {
     /// Closes but keeps the query and results for a quick reopen.
     pub fn close(&mut self, now: Instant) {
         self.open = false;
+        self.menu_open = false;
         self.closed_at = Some(now);
         self.pending = false;
         self.typed_at = None;

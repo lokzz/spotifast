@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use egui::{Color32, CornerRadius, Frame, Key, Margin, Modifiers, Rect, Sense, Stroke, pos2, vec2};
 
-use crate::api::models::{Artist, SearchResults, Track, pick_image};
+use crate::api::models::{Artist, PlayableItem, SearchResults, Track, pick_image};
 use crate::app::App;
 use crate::i18n::gettext;
 use crate::model::{Action, Page};
@@ -96,6 +96,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if !app.quick_search.open {
         return;
     }
+    app.quick_search.menu_open = false;
 
     let field_id = egui::Id::unique("quick-search-field");
     let id = egui::Id::unique("quick-search");
@@ -156,8 +157,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 theme::section_title(ui, &palette, &gettext(locale, "Best bet"));
                 ui.add_space(2.0);
                 let focused = app.quick_search.nav.focus == Focus::BestBet;
-                if best_bet_row(ui, app, best, focused).clicked() {
+                let response = best_bet_row(ui, app, best, focused);
+                if response.clicked() {
                     activate_best(app, best, false);
+                }
+                if let BestBet::Track(track) = best {
+                    song_context_menu(app, track, &response);
                 }
                 ui.add_space(10.0);
             }
@@ -243,6 +248,11 @@ fn keyboard(
     songs: usize,
     artists: usize,
 ) {
+    // A song's context menu owns the keyboard while it is up: its playlist
+    // filter takes letters and Enter, and Escape closes the menu first.
+    if app.quick_search.menu_open {
+        return;
+    }
     let focus = app.quick_search.nav.focus;
     // A letter typed while a row has focus belongs in the field, so take the
     // events before the field draws and append them there.
@@ -504,10 +514,10 @@ fn best_bet_row(ui: &mut egui::Ui, app: &App, best: &BestBet, focused: bool) -> 
     response
 }
 
-fn track_row(ui: &mut egui::Ui, app: &App, track: &Track, focused: bool) -> egui::Response {
+fn track_row(ui: &mut egui::Ui, app: &mut App, track: &Track, focused: bool) -> egui::Response {
     let subtitle = track.artist_names();
     let url = track.image(64).map(str::to_string);
-    row(
+    let response = row(
         ui,
         app,
         &track.name,
@@ -515,7 +525,28 @@ fn track_row(ui: &mut egui::Ui, app: &App, track: &Track, focused: bool) -> egui
         url.as_deref(),
         Icon::Music,
         focused,
-    )
+    );
+    song_context_menu(app, track, &response);
+    response
+}
+
+/// The ordinary song menu, as a playlist or queue row offers it. Entries
+/// that navigate away close the palette behind them, as activating a row
+/// does; queueing and playlist additions leave it up.
+fn song_context_menu(app: &mut App, track: &Track, response: &egui::Response) {
+    let before = app.actions.len();
+    let shown = fastframe_ui::Menu::new().show_context(response, |ui| {
+        widgets::item_menu(ui, app, &PlayableItem::Track(track.clone()), None, None);
+    });
+    if shown.is_some() {
+        app.quick_search.menu_open = true;
+    }
+    if app.actions[before..]
+        .iter()
+        .any(|action| matches!(action, Action::Open(_) | Action::OpenSongRadio { .. }))
+    {
+        app.actions.push(Action::CloseQuickSearch);
+    }
 }
 
 fn artist_row(ui: &mut egui::Ui, app: &App, artist: &Artist, focused: bool) -> egui::Response {
@@ -694,6 +725,82 @@ mod tests {
                 autostart: false,
             },
         )
+    }
+
+    /// A song row carries the ordinary song menu: right-clicking it offers
+    /// adding the song to the queue and to a playlist.
+    #[test]
+    fn a_song_rows_menu_carries_add_to_queue_and_playlist() {
+        fn texts(shape: &egui::epaint::Shape, found: &mut Vec<String>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => found.push(text.galley.text().to_owned()),
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| texts(shape, found));
+                }
+                _ => {}
+            }
+        }
+        fn click(pos: egui::Pos2, button: egui::PointerButton) -> Vec<egui::Event> {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        }
+        let mut app = test_app();
+        app.backend.shutdown();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let track = Track {
+            name: "Song".into(),
+            uri: "spotify:track:menu".into(),
+            artists: vec![crate::api::models::ArtistRef {
+                name: "Artist".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut found = Vec::new();
+        // The first frame lays the row out to hit-test against; the click
+        // lands on the next, and the menu paints after that.
+        for events in [
+            vec![],
+            click(pos2(120.0, 22.0), egui::PointerButton::Secondary),
+            vec![],
+            vec![],
+        ] {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(760.0, 620.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    track_row(ui, &mut app, &track, false);
+                },
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .for_each(|clipped| texts(&clipped.shape, &mut found));
+        }
+        for label in ["Add to queue", "Add to playlist"] {
+            assert!(
+                found.iter().any(|text| text == label),
+                "the palette song menu is missing {label}: {found:?}"
+            );
+        }
     }
 
     /// A palette row's subtitle ends a fixed inset above its art's bottom
