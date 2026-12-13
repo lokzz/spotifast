@@ -1585,9 +1585,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     app.remote = None;
                 }
             }
-            "lyrics-overlay" => {
+            "lyrics-overlay" | "lyrics-prefetch" => {
                 // A fetch block as the overlay paints it, for captures of
                 // its text metrics: one found row, one miss, one searching.
+                // `lyrics-prefetch` opens it as the prefetch it is issued
+                // as, before any song change joins it.
                 app.open(Page::Lyrics);
                 app.lyrics_uri = app.now_playing().map(|now| now.uri);
                 app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
@@ -1599,7 +1601,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                         session,
                         kind: crate::lyrics_view::OverlaySessionKind::Live,
                         queue_size: 3,
-                        reason: crate::lyrics_view::FetchReason::SongChange,
+                        reason: if surface == "lyrics-prefetch" {
+                            crate::lyrics_view::FetchReason::Prefetch
+                        } else {
+                            crate::lyrics_view::FetchReason::SongChange
+                        },
                         title: app.now_playing().map(|now| now.title).unwrap_or_default(),
                         artist: app
                             .now_playing()
@@ -1660,6 +1666,79 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     },
                     0,
                 );
+            }
+            "lyrics-prefetch-promote" => {
+                // Use after `lyrics-prefetch`: the song change joins the
+                // prefetch, so its header strikes `prefetch` through and
+                // shows `songChange` (the reference's reason transition).
+                app.lyrics_overlay.apply(
+                    &crate::lyrics_view::LyricsSweepEvent::ReasonChanged {
+                        session: 9001,
+                        reason: crate::lyrics_view::FetchReason::SongChange,
+                    },
+                    0,
+                );
+            }
+            "lyrics-prefetch-end" => {
+                // Use after `lyrics-prefetch-promote`: settle the joined
+                // session and run its removal sequence to the end, so the
+                // capture shows the overlay gone.
+                app.lyrics_overlay.apply(
+                    &crate::lyrics_view::LyricsSweepEvent::Settled {
+                        session: 9001,
+                        found_ids: vec!["lrclib".to_string()],
+                    },
+                    0,
+                );
+                for step in 0..120 {
+                    app.lyrics_overlay.tick(step * 250);
+                }
+            }
+            "lyrics-cached" | "lyrics-cached-gone" => {
+                // A cache hit's block: it says done! [cached] and runs its
+                // own spawn/hold/despawn timeline with no settle event.
+                // `lyrics-cached-gone` additionally runs that timeline to
+                // the end, so the capture shows it vanished.
+                app.open(Page::Lyrics);
+                app.lyrics_uri = app.now_playing().map(|now| now.uri);
+                app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+                app.lyrics_following = false;
+                let session = 9002;
+                app.lyrics_overlay.apply(
+                    &crate::lyrics_view::LyricsSweepEvent::SessionStarted {
+                        session,
+                        kind: crate::lyrics_view::OverlaySessionKind::CacheHit,
+                        queue_size: 2,
+                        reason: crate::lyrics_view::FetchReason::SongChange,
+                        title: app.now_playing().map(|now| now.title).unwrap_or_default(),
+                        artist: app
+                            .now_playing()
+                            .map(|now| now.subtitle)
+                            .unwrap_or_default(),
+                    },
+                    0,
+                );
+                app.lyrics_overlay.apply(
+                    &crate::lyrics_view::LyricsSweepEvent::StoredRow {
+                        session,
+                        id: "lrclib".to_string(),
+                        slots: vec![crate::lyrics::LyricsMode::Synced],
+                    },
+                    0,
+                );
+                app.lyrics_overlay.apply(
+                    &crate::lyrics_view::LyricsSweepEvent::MissRow {
+                        session,
+                        id: "netease".to_string(),
+                        reason: "no-content".to_string(),
+                    },
+                    0,
+                );
+                if surface == "lyrics-cached-gone" {
+                    for step in 0..120 {
+                        app.lyrics_overlay.tick(step * 250);
+                    }
+                }
             }
             "devices" => app.show_devices = true,
             // Home while Spotify has yet to answer for its shelves.

@@ -5329,6 +5329,20 @@ impl Worker {
                         }
                     }
                 }
+            } else {
+                // An unpromoted prefetch whose sweep fell back to nothing:
+                // no fallback leg runs for it, so this task owes the
+                // session its one END (`fetch.js:326` `FETCH END!` via
+                // `_checkSettled`), or the live block waits forever. Every
+                // other path settles exactly once: the sweep translator
+                // on a completed stream, the fallback leg when it runs.
+                // A cached answer needs no END at all: its block converts
+                // to the cached timeline, which never waits for one
+                // (`OverlayManager.js:187`).
+                pump.progress(crate::lyrics_view::LyricsSweepEvent::Settled {
+                    session,
+                    found_ids: Vec::new(),
+                });
             }
             // The measured tempo rides along for the animation tempo; a
             // failed ask simply leaves the fallback period in place. A
@@ -7566,6 +7580,11 @@ async fn run_server_sweep(
         }
     };
     if seeded_fills {
+        // The cached answer: the cache block converts any live block
+        // already opened for this session and then runs its own
+        // spawn/hold/despawn timeline (`OverlayManager.js:404-435`).
+        // No `Settled` follows, by design: a cached block never receives
+        // an end event (`OverlayManager.js:187`).
         finish_cache(pump, &stored);
         return LyricsFetchOutcome::Done(stored);
     }

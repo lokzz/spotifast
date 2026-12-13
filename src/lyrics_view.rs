@@ -1122,7 +1122,32 @@ impl OverlayManager {
                 title,
                 artist,
             } => {
-                if self.blocks.iter().any(|block| block.session == *session) {
+                if let Some(block) = self.block_mut(*session) {
+                    // A cache answer arriving for a session already opened
+                    // live (its queue was known before the seed check)
+                    // converts the block in place: the reference emits
+                    // exactly one of `session-started` / `cache-hit` per
+                    // session (`fetch.js:183-192` vs `:270-279`), and a
+                    // cached block then runs its own scripted timeline
+                    // with no settle event at all (`OverlayManager.js:187`
+                    // `end()` returns immediately for cached blocks).
+                    // Leaving the live block to wait for that settle is
+                    // what stranded the overlay on screen. Conversion is
+                    // only sound before any row exists; the seed check
+                    // runs before the first row either way.
+                    if *kind == OverlaySessionKind::CacheHit
+                        && block.kind != OverlaySessionKind::CacheHit
+                        && block.phase == OverlayPhase::Fetching
+                        && block.rows.is_empty()
+                        && !block.cancelled
+                    {
+                        block.kind = OverlaySessionKind::CacheHit;
+                        block.queue_size = *queue_size;
+                        block.title = title.clone();
+                        block.artist = artist.clone();
+                        block.phase = OverlayPhase::CachedSpawn;
+                        block.phase_at_ms = now_ms;
+                    }
                     return;
                 }
                 // A non-first live block waits an extra 250 ms before it
@@ -1209,7 +1234,7 @@ impl OverlayManager {
                 }
             }
             LyricsSweepEvent::Try { session, id } => {
-                if let Some(block) = self.block_mut(*session) {
+                if let Some(block) = self.rows_block_mut(*session) {
                     block.ensure_row(id, now_ms);
                 }
             }
@@ -1220,7 +1245,7 @@ impl OverlayManager {
                 total,
                 name,
             } => {
-                if let Some(block) = self.block_mut(*session) {
+                if let Some(block) = self.rows_block_mut(*session) {
                     block.ensure_row(id, now_ms);
                     if let Some(row) = block.row_mut(id) {
                         row.stage_n = *n;
@@ -1231,7 +1256,7 @@ impl OverlayManager {
             }
             LyricsSweepEvent::StoredRow { session, id, slots }
             | LyricsSweepEvent::LateRow { session, id, slots } => {
-                if let Some(block) = self.block_mut(*session) {
+                if let Some(block) = self.rows_block_mut(*session) {
                     block.ensure_row(id, now_ms);
                     if let Some(row) = block.row_mut(id) {
                         row.status = OverlayRowStatus::Found;
@@ -1240,7 +1265,7 @@ impl OverlayManager {
                 }
             }
             LyricsSweepEvent::MissRow { session, id, .. } => {
-                if let Some(block) = self.block_mut(*session) {
+                if let Some(block) = self.rows_block_mut(*session) {
                     block.ensure_row(id, now_ms);
                     if let Some(row) = block.row_mut(id)
                         && row.status == OverlayRowStatus::Searching
@@ -1253,11 +1278,26 @@ impl OverlayManager {
             LyricsSweepEvent::Parked { session, id } => {
                 // No handler in the reference either: the row stays
                 // searching (hourglass) until a late outcome lands.
-                if let Some(block) = self.block_mut(*session) {
+                if let Some(block) = self.rows_block_mut(*session) {
                     block.ensure_row(id, now_ms);
                 }
             }
         }
+    }
+
+    /// The block row events may still land in: a live fetch, or a cached
+    /// block still spawning its rows. Once a live block settles (the one
+    /// `Settled`/`FETCH END!`, `fetch.js:326`) or a cached block leaves
+    /// spawn, it is closed: late rows cannot resurrect it or strand a
+    /// row the removal sequence already passed.
+    fn rows_block_mut(&mut self, session: u64) -> Option<&mut OverlayBlock> {
+        self.blocks.iter_mut().find(|block| {
+            block.session == session
+                && matches!(
+                    block.phase,
+                    OverlayPhase::Fetching | OverlayPhase::CachedSpawn
+                )
+        })
     }
 
     fn block_mut(&mut self, session: u64) -> Option<&mut OverlayBlock> {
@@ -2126,6 +2166,97 @@ mod tests {
         assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
         manager.tick(6150);
         assert!(manager.blocks.is_empty());
+    }
+
+    #[test]
+    fn a_cached_answer_converts_the_live_block_and_vanishes_without_an_end() {
+        // The reported stuck overlay: the queue was known, so the session
+        // opened live, then the disk seed answered. The cache start
+        // converts that block to the cached timeline, which despawns on
+        // its own — no Settled ever arrives (`OverlayManager.js:187`).
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(21, OverlaySessionKind::Live, 3), 0);
+        manager.apply(&started(21, OverlaySessionKind::CacheHit, 2), 100);
+        assert_eq!(manager.blocks[0].kind, OverlaySessionKind::CacheHit);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedSpawn);
+        manager.apply(
+            &LyricsSweepEvent::StoredRow {
+                session: 21,
+                id: "a".to_string(),
+                slots: vec![LyricsMode::Synced],
+            },
+            110,
+        );
+        manager.apply(
+            &LyricsSweepEvent::MissRow {
+                session: 21,
+                id: "b".to_string(),
+                reason: "no-content".to_string(),
+            },
+            120,
+        );
+        for step in 0..60 {
+            manager.tick(200 + step * 250);
+        }
+        assert!(
+            manager.blocks.is_empty(),
+            "the cached block never vanished without an end event"
+        );
+    }
+
+    #[test]
+    fn a_settled_block_ignores_a_second_end_and_late_rows() {
+        // One code, one END (`fetch.js:413`): after the settle the block
+        // is closed, so a duplicate settle and stray rows change nothing,
+        // and the removal sequence still takes it off screen.
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(22, OverlaySessionKind::Live, 1), 0);
+        manager.apply(
+            &LyricsSweepEvent::Try {
+                session: 22,
+                id: "a".to_string(),
+            },
+            10,
+        );
+        manager.apply(
+            &LyricsSweepEvent::Settled {
+                session: 22,
+                found_ids: vec![],
+            },
+            20,
+        );
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::Done);
+        manager.apply(
+            &LyricsSweepEvent::Settled {
+                session: 22,
+                found_ids: vec!["a".to_string()],
+            },
+            30,
+        );
+        manager.apply(
+            &LyricsSweepEvent::StoredRow {
+                session: 22,
+                id: "a".to_string(),
+                slots: vec![LyricsMode::Synced],
+            },
+            40,
+        );
+        manager.apply(
+            &LyricsSweepEvent::Try {
+                session: 22,
+                id: "late".to_string(),
+            },
+            50,
+        );
+        let block = &manager.blocks[0];
+        assert_eq!(block.phase, OverlayPhase::Done);
+        assert_eq!(block.rows.len(), 1, "a late try resurrected a row");
+        assert_eq!(block.rows[0].status, OverlayRowStatus::Miss);
+        assert_eq!(block.found_count, 0);
+        for step in 0..40 {
+            manager.tick(100 + step * 250);
+        }
+        assert!(manager.blocks.is_empty(), "the settled block never left");
     }
 
     #[test]
