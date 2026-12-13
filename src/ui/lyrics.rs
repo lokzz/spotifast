@@ -125,8 +125,9 @@ enum Placement {
     /// Round the shape's origin onto the pixel grid and leave it there.
     Snapped,
     /// Round it for the glyphs, then move the finished shape by the
-    /// rounded-off fraction (used while a line is moving: growing, or
-    /// gliding with the stack).
+    /// rounded-off fraction. Every centred-stack row paints this
+    /// way, moving or settled: toggling back to `Snapped` at rest
+    /// stepped each row by its own remainder at every swap.
     Continuous,
 }
 
@@ -5039,9 +5040,6 @@ fn centred_stack(
         pause: bool,
         main_color: Color32,
         in_range: bool,
-        /// The row's growth is still animating: its words move by fractions
-        /// of a pixel per frame, so it paints off the pixel grid.
-        growing: bool,
     }
     let painter = ui.painter().clone();
     let mut prepared: Vec<Prepared> = Vec::new();
@@ -5057,13 +5055,19 @@ fn centred_stack(
             // line entering or leaving the range has somewhere to be
             // while it fades, exactly as the reference keeps an extra
             // padding line in its DOM. It is painted invisible.
+            // Its growth still animates (toward the quiet 1.0): a
+            // line that was active at 1.1 until the swap frame must
+            // shrink while it fades, not teleport to 1.0 in one
+            // frame — the reference transitions its transform into
+            // the padding look the same way.
+            let grown = grown_for(index).0;
             let visual = match row {
                 TimedRow::Text(line) => layout_text_row(
                     &painter,
                     line,
                     content.width(),
                     font_size,
-                    1.0,
+                    grown,
                     colours.quiet,
                     colours.quiet,
                     colours.quiet,
@@ -5075,7 +5079,7 @@ fn centred_stack(
                     below.as_deref(),
                     content.width(),
                     font_size,
-                    1.0,
+                    grown,
                     colours.quiet,
                     char_spacing,
                 ),
@@ -5091,7 +5095,6 @@ fn centred_stack(
                 pause: row.pause(),
                 main_color: colours.quiet,
                 in_range: false,
-                growing: false,
             });
             continue;
         }
@@ -5103,11 +5106,10 @@ fn centred_stack(
                 pause: true,
                 main_color: colours.quiet,
                 in_range: true,
-                growing: false,
             });
             continue;
         }
-        let (grown, growing) = grown_for(index);
+        let grown = grown_for(index).0;
         let lit = lit_for(index, active_look);
         let nextup_id = ui.make_persistent_id(("lyric-nextup", salt, uri, karaoke, index));
         recorded.borrow_mut().push(nextup_id);
@@ -5160,7 +5162,6 @@ fn centred_stack(
             pause: row.pause(),
             main_color,
             in_range: true,
-            growing,
         });
     }
     let heights: Vec<f32> = prepared.iter().map(|row| row.slot_height).collect();
@@ -5241,10 +5242,6 @@ fn centred_stack(
         (now_s - anim.started_s) * 1000.0,
         anim.duration_ms,
     );
-    // The stack glides by fractions of a pixel per frame too; while it does,
-    // every row on screen is moving, not just the one that grows.
-    let gliding =
-        (now_s - anim.started_s) * 1000.0 < anim.duration_ms && (anim.to - anim.from).abs() > 0.01;
     if (now_s - anim.started_s) * 1000.0 < anim.duration_ms {
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
@@ -5387,11 +5384,17 @@ fn centred_stack(
                 alignment,
                 Some(&word_color),
                 fallback,
-                if item.growing || gliding {
-                    Placement::Continuous
-                } else {
-                    Placement::Snapped
-                },
+                // Always continuous here, never snapped at rest:
+                // toggling between the snapped grid and the ideal
+                // position stepped every row by its own sub-pixel
+                // remainder at the swap frame (and again when a
+                // growth ended), in different directions per row —
+                // the visible settle-twitch on every line change.
+                // The reference's transformed text never snaps
+                // either; a fractional remainder at rest resamples
+                // the glyphs by under half a pixel, which reads far
+                // better than a whole-stack twitch per swap.
+                Placement::Continuous,
             );
         }
         // The timers ride the row's right edge.
@@ -5513,10 +5516,16 @@ fn paint_timer_alpha(
         theme::regular(font_size * 0.72),
         Color32::WHITE,
     );
-    painter.galley_with_override_text_color(
+    // Through the same continuous placement as the rows it rides:
+    // painted directly, the timer snapped to the pixel grid while
+    // its line glided smoothly beside it.
+    paint_galley(
+        painter,
+        Placement::Continuous,
         pos2(x, centre_y - galley.size().y / 2.0),
         galley,
-        color.gamma_multiply(alpha.clamp(0.0, 1.0)),
+        Color32::WHITE,
+        Some(color.gamma_multiply(alpha.clamp(0.0, 1.0))),
     );
 }
 
@@ -7940,8 +7949,10 @@ mod tests {
     /// that growth into whole-pixel steps: the words stalled, then jumped up
     /// to two pixels in one frame, and their spacing repeated itself for
     /// frames at a time. The paint now keeps the rounded-off fraction on the
-    /// finished shape, so every frame of the growth moves every word, and the
-    /// settled line goes back onto the grid for crisp text.
+    /// finished shape, so every frame of the growth moves every word, and
+    /// the settled line keeps painting at its ideal place by translation
+    /// alone (toggling back to the grid at rest stepped every row by its
+    /// remainder at the swap — see `centred_stack`).
     ///
     /// Frame-stepping harness at the user's interface zoom (1.1, so a physical
     /// pixel is 0.909 points), 60 frames a second across the swap.
@@ -8231,18 +8242,336 @@ mod tests {
             "growing line ink: {} distinct heights, max frame step {max_height_step:.3}px",
             distinct_heights.len()
         );
-        // At rest the line is back on the pixel grid: crisp text.
+        // At rest the line paints at its ideal position: the snapped
+        // origin shifted back by translation only (never a scale, and
+        // never more than half a pixel from the grid it snapped to).
         let settled = frames.last().expect("the harness ran");
         for (_, x, transform) in &settled.words {
             assert_eq!(
-                *transform,
-                egui::emath::TSTransform::IDENTITY,
-                "a settled line must paint on the pixel grid, not resampled"
+                transform.scaling, 1.0,
+                "a settled word must paint by translation only"
             );
+            let painted = (*transform * egui::pos2(*x, 0.0)).x;
             let grid = egui::emath::GuiRounding::round_to_pixels(*x, ppp);
             assert!(
-                (grid - *x).abs() < 1e-3,
-                "a settled word must sit on the pixel grid: {x} vs {grid}"
+                (painted - grid).abs() <= 0.5 / ppp + 1e-3,
+                "a settled word paints within half a pixel of the grid: {painted} vs {grid}"
+            );
+        }
+    }
+
+    /// Sliding-window frame harness through the live `timed_rows` entry
+    /// (the one `render_body` paints), over a ten-line song under the
+    /// app's own row construction (leading pause row, then
+    /// `process_pause_lines`), so the [2, 3] window really slides
+    /// mid-song: the line4 -> line5 swap at 15s drops a line out of
+    /// the visible range and re-anchors every window-relative top —
+    /// the path the four-line harness above cannot reach, because
+    /// its window never slides. Painted ink tops come from the
+    /// tessellation mesh plus the shape's after-tessellation
+    /// transform (what is actually drawn), at 50ms steps and the
+    /// user's 1.1 zoom: no persistent line may step down between
+    /// consecutive frames (growth moves an ink top by hundredths of
+    /// a pixel per frame, hence the tolerance), the swap frame must
+    /// be continuous, the new active line must glide up through
+    /// intermediate positions, and the outgoing line must fade as
+    /// the bonus line instead of vanishing.
+    #[test]
+    fn centred_stack_slides_its_window_without_a_downward_frame() {
+        use super::{RowColours, TimedRow};
+        use crate::app::{App, AppOptions};
+        use crate::lyrics_view::{ComposedLine, MakePause as _, RichText};
+        use crate::paths::AppDirs;
+
+        let names: Vec<String> = (0..10).map(|index| format!("word{index}word")).collect();
+        /// (line, painted ink top, strongest painted alpha) per frame.
+        type Frame = Vec<(usize, f32, u8)>;
+
+        fn frames_for(
+            names: &[String],
+            before: u32,
+            after: u32,
+            swap_line: usize,
+        ) -> Vec<(u32, Frame)> {
+            let root = std::env::temp_dir().join(format!(
+                "spotifast-slide-harness-{}-{before}-{after}-{swap_line}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            let waker = crate::backend::Waker::default();
+            let mut app = App::new(
+                &waker,
+                AppDirs {
+                    config: root.join("config"),
+                    state: root.join("state"),
+                    cache: root.join("cache"),
+                },
+                crate::settings::Settings::default(),
+                AppOptions {
+                    media_controls: false,
+                    restore_sign_in: false,
+                    tray: false,
+                    autostart: false,
+                },
+            );
+            app.reveal_theme_changes = false;
+            app.settings.lyrics_lines_before = before;
+            app.settings.lyrics_lines_after = after;
+            app.settings.lyrics_centred_stack = true;
+            // The app's synced row construction (render_body): a
+            // leading pause row over the composed lines, then
+            // process_pause_lines.
+            let composed: Vec<ComposedLine> = names
+                .iter()
+                .enumerate()
+                .map(|(index, text)| ComposedLine {
+                    main: RichText::plain(text.clone()),
+                    stacked: None,
+                    below: None,
+                    at_ms: Some(index as u32 * 3000),
+                    end_at_ms: None,
+                })
+                .collect();
+            let mut with_leading = vec![ComposedLine::pause_at(0, 0)];
+            with_leading.extend(composed);
+            let composed_rows = crate::lyrics_view::process_pause_lines(&with_leading);
+            let colours = RowColours {
+                active: egui::Color32::WHITE,
+                quiet: egui::Color32::GRAY,
+                next_up: egui::Color32::LIGHT_GRAY,
+            };
+            let viewport =
+                egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            ctx.set_pixels_per_point(1.1);
+            let swap_ms = swap_line as u32 * 3000;
+            let mut frames: Vec<(u32, Frame)> = Vec::new();
+            for position in (swap_ms - 1500..=swap_ms + 1600).step_by(50) {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(viewport),
+                        time: Some(f64::from(position) / 1000.0),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        // Built fresh per frame, as render_body builds it.
+                        let rows: Vec<TimedRow> =
+                            composed_rows.iter().cloned().map(TimedRow::Text).collect();
+                        super::timed_rows(
+                            &mut app,
+                            ui,
+                            &crate::theme::Palette::dark(),
+                            viewport,
+                            "slide-harness",
+                            "spotify:track:slide",
+                            rows,
+                            position,
+                            32.0,
+                            &colours,
+                            false,
+                            true,
+                        );
+                    },
+                );
+                output.textures_delta.clear();
+                fn collect(
+                    shape: &egui::Shape,
+                    transform: egui::emath::TSTransform,
+                    names: &[String],
+                    per_line: &mut Frame,
+                ) {
+                    let egui::Shape::Text(text) = shape else {
+                        if let egui::Shape::Vec(inner) = shape {
+                            for shape in inner {
+                                collect(shape, transform, names, per_line);
+                            }
+                        }
+                        return;
+                    };
+                    let Some(index) = names.iter().position(|name| text.galley.job.text == *name)
+                    else {
+                        return;
+                    };
+                    let mut lo = f32::INFINITY;
+                    let mut alpha = text.override_text_color.unwrap_or(text.fallback_color).a();
+                    for placed in &text.galley.rows {
+                        for vertex in &placed.row.visuals.mesh.vertices {
+                            // Painter opacity arrives as the shape's
+                            // opacity factor at tessellation time.
+                            let effective = (f32::from(vertex.color.a()) * text.opacity_factor)
+                                .round()
+                                .clamp(0.0, 255.0)
+                                as u8;
+                            alpha = alpha.max(effective);
+                            let painted = transform
+                                * (text.pos + placed.pos.to_vec2() + vertex.pos.to_vec2());
+                            lo = lo.min(painted.y);
+                        }
+                    }
+                    if !lo.is_finite() {
+                        return;
+                    }
+                    match per_line.iter_mut().find(|(i, _, _)| *i == index) {
+                        Some((_, old_lo, old_alpha)) => {
+                            *old_lo = old_lo.min(lo);
+                            *old_alpha = (*old_alpha).max(alpha);
+                        }
+                        None => per_line.push((index, lo, alpha)),
+                    }
+                }
+                let mut bounds: Frame = Vec::new();
+                for clipped in &output.shapes {
+                    collect(
+                        &clipped.shape,
+                        clipped.transform_after_tessellation,
+                        names,
+                        &mut bounds,
+                    );
+                }
+                bounds.sort_by_key(|(index, _, _)| *index);
+                frames.push((position, bounds));
+            }
+            app.backend.shutdown();
+            frames
+        }
+
+        let top_at = |frames: &[(u32, Frame)], position: u32, line: usize| {
+            frames
+                .iter()
+                .find(|(pos, _)| *pos == position)
+                .and_then(|(_, lines)| lines.iter().find(|(i, _, _)| *i == line))
+                .map(|(_, top, _)| *top)
+        };
+        let alpha_at = |frames: &[(u32, Frame)], position: u32, line: usize| {
+            frames
+                .iter()
+                .find(|(pos, _)| *pos == position)
+                .and_then(|(_, lines)| lines.iter().find(|(i, _, _)| *i == line))
+                .map(|(_, _, alpha)| *alpha)
+        };
+
+        // (before, after, swap line, leaving line, entering line)
+        for (before, after, swap_line, leaving, entering) in
+            [(0u32, 2u32, 0usize, 0usize, 3usize), (2, 3, 4, 2, 8)]
+        {
+            let frames = frames_for(&names, before, after, swap_line + 1);
+            let swap_ms = (swap_line + 1) as u32 * 3000;
+            eprintln!("== slide range [{before}, {after}] swap at {swap_ms}ms ==");
+            for (position, lines) in &frames {
+                eprintln!("pos {position}: {lines:?}");
+            }
+            // No persistent line steps down (or jumps at all) between
+            // consecutive frames, across the whole approach, the
+            // next-up window and the swap.
+            for pair in frames.windows(2) {
+                let (prev_pos, prev) = &pair[0];
+                let (pos, lines) = &pair[1];
+                for (index, top, _) in lines {
+                    let Some((_, prev_top, _)) = prev.iter().find(|(i, _, _)| i == index) else {
+                        continue;
+                    };
+                    let step_down = top - prev_top;
+                    assert!(
+                        step_down <= 0.15,
+                        "range [{before}, {after}] line {index} moved DOWN {step_down:.2}px \
+                         between {prev_pos}ms and {pos}ms ({prev_top:.2} -> {top:.2}); \
+                         frames: {:?}",
+                        frames
+                            .iter()
+                            .map(|(p, l)| (
+                                p,
+                                l.iter()
+                                    .find(|(i, _, _)| i == index)
+                                    .map(|(_, t, _)| (*t).round() as i32)
+                            ))
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
+            // The swap frame itself is continuous for every line
+            // painted on both sides of it.
+            let before_swap = frames
+                .iter()
+                .find(|(pos, _)| *pos == swap_ms - 50)
+                .map(|(_, lines)| lines.clone())
+                .expect("frame before the swap");
+            let at_swap = frames
+                .iter()
+                .find(|(pos, _)| *pos == swap_ms)
+                .map(|(_, lines)| lines.clone())
+                .expect("frame at the swap");
+            for (index, top, _) in &at_swap {
+                let Some((_, prev_top, _)) = before_swap.iter().find(|(i, _, _)| i == index) else {
+                    continue;
+                };
+                assert!(
+                    (top - prev_top).abs() < 1.0,
+                    "range [{before}, {after}] line {index} jumped at the swap: {prev_top:.2} -> {top:.2}"
+                );
+            }
+            // The new active line glides up through intermediate
+            // positions and settles well above its pre-swap place.
+            let new_active = swap_line + 1;
+            let pre =
+                top_at(&frames, swap_ms - 50, new_active).expect("new active line before the swap");
+            let settled =
+                top_at(&frames, swap_ms + 1500, new_active).expect("new active line settled");
+            assert!(
+                pre - settled > 20.0,
+                "range [{before}, {after}] the stack barely moved through the swap: {pre:.2} -> {settled:.2}"
+            );
+            let mut glide: Vec<f32> = (swap_ms..=swap_ms + 600)
+                .step_by(50)
+                .filter_map(|position| top_at(&frames, position, new_active))
+                .collect();
+            glide.dedup_by(|a, b| (*a - *b).abs() < 0.05);
+            assert!(
+                glide.len() >= 4,
+                "range [{before}, {after}] no glide: line {new_active} took only {} positions through the swap ({glide:?})",
+                glide.len()
+            );
+            // Neighbour pitch below the new active line never drifts:
+            // scaling a line cannot move its neighbour.
+            let mut pitch_lo = f32::INFINITY;
+            let mut pitch_hi = f32::NEG_INFINITY;
+            for (_, lines) in &frames {
+                let top = |line: usize| {
+                    lines
+                        .iter()
+                        .find(|(i, _, _)| *i == line)
+                        .map(|(_, top, _)| *top)
+                };
+                if let (Some(a), Some(b)) = (top(new_active), top(new_active + 1)) {
+                    pitch_lo = pitch_lo.min(b - a);
+                    pitch_hi = pitch_hi.max(b - a);
+                }
+            }
+            assert!(
+                pitch_hi - pitch_lo < 1.0,
+                "range [{before}, {after}] pitch below the new active line drifted {:.2}px ({pitch_lo:.2}..{pitch_hi:.2})",
+                pitch_hi - pitch_lo
+            );
+            // The outgoing line fades as the bonus line instead of
+            // vanishing at the swap; the entering line fades in.
+            let out_before =
+                alpha_at(&frames, swap_ms - 50, leaving).expect("outgoing line before the swap");
+            let out_at = alpha_at(&frames, swap_ms, leaving)
+                .expect("outgoing line still painted at the swap (bonus line)");
+            assert!(
+                out_before > 200 && out_at > 180,
+                "range [{before}, {after}] outgoing line {leaving} vanished at the swap: {out_before} -> {out_at}"
+            );
+            let out_after = alpha_at(&frames, swap_ms + 1500, leaving).unwrap_or(0);
+            assert!(
+                out_after < 40,
+                "range [{before}, {after}] outgoing line {leaving} did not fade out: alpha {out_after}"
+            );
+            let entering_alpha = alpha_at(&frames, swap_ms + 100, entering)
+                .expect("entering line painted just after the swap");
+            assert!(
+                entering_alpha < 120,
+                "range [{before}, {after}] entering line {entering} popped in at alpha {entering_alpha}"
             );
         }
     }
@@ -9483,5 +9812,272 @@ mod tests {
     fn a_dark_picture_is_dimmed_less_but_never_left_alone() {
         assert!(super::backdrop_dim(0.1) > super::backdrop_dim(1.0));
         assert!(super::backdrop_dim(0.0) <= 0.32);
+    }
+
+    /// The live path: `App::frame_ui` paints the lyrics page itself (page
+    /// layout, margins, the demo's leading pause row, the settings), not
+    /// `centred_stack` called directly. This records where every lyric
+    /// word's glyphs actually land on the physical grid, at 60 frames a
+    /// second, across a line swap, so a neighbour moving or a downward
+    /// step shows up as measured pixels rather than as an internal value.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn live_lyrics_words_keep_their_place_through_a_swap() {
+        use crate::app::{App, AppOptions};
+        use crate::paths::AppDirs;
+
+        /// A word's painted position on the physical grid: x and y.
+        #[derive(Clone, Copy, Debug)]
+        struct Spot {
+            x: f32,
+            y: f32,
+        }
+
+        fn painted_tops(before: u32, after: u32) -> Vec<(u32, Vec<(&'static str, Spot)>)> {
+            let root = std::env::temp_dir().join(format!(
+                "spotifast-live-swap-{}-{before}-{after}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            let waker = crate::backend::Waker::default();
+            let mut app = App::new(
+                &waker,
+                AppDirs {
+                    config: root.join("config"),
+                    state: root.join("state"),
+                    cache: root.join("cache"),
+                },
+                crate::settings::Settings::default(),
+                AppOptions {
+                    media_controls: false,
+                    restore_sign_in: false,
+                    tray: false,
+                    autostart: false,
+                },
+            );
+            app.reveal_theme_changes = false;
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            crate::demo::populate(&mut app);
+            crate::demo::apply_flags(&mut app, None, Some("lyrics"));
+            app.show_queue_panel = false;
+            app.settings.lyrics_lines_before = before;
+            app.settings.lyrics_lines_after = after;
+            // The demo's own lines, timed 40s, 46.5s, 53s, 59.5s, 66s, 72.5s,
+            // 79s: the swap used here is line 3 -> line 4 at 66s, so the
+            // [2, 3] range really has two lines above the active one.
+            let names = ["Counting", "left", "city", "map", "night"];
+            let mut frames = Vec::new();
+            // 1.5s of the active line's neighbour growing, then the swap,
+            // then 1.5s.
+            for step in 0..=(3_000u32 / 16) {
+                let position = 64_500 + step * 16;
+                if let Some(remote) = &mut app.remote {
+                    remote.state.progress_ms = Some(position);
+                    remote.state.is_playing = false;
+                    remote.received_at = std::time::Instant::now();
+                }
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1_280.0, 800.0),
+                        )),
+                        time: Some(f64::from(position) / 1000.0),
+                        ..Default::default()
+                    },
+                    |ui| app.frame_ui(ui),
+                );
+                output.textures_delta.clear();
+                fn collect(
+                    shape: &egui::epaint::Shape,
+                    transform: egui::emath::TSTransform,
+                    names: &[&'static str],
+                    found: &mut Vec<(&'static str, Spot)>,
+                ) {
+                    match shape {
+                        egui::Shape::Text(text) => {
+                            let Some(name) = names
+                                .iter()
+                                .copied()
+                                .find(|name| text.galley.job.text.trim() == *name)
+                            else {
+                                return;
+                            };
+                            let mut lo = f32::INFINITY;
+                            for placed in &text.galley.rows {
+                                for glyph in &placed.row.glyphs {
+                                    let y = text.pos.y + placed.pos.y + glyph.pos.y;
+                                    lo = lo.min(y);
+                                }
+                            }
+                            if lo.is_finite() {
+                                let painted = transform * egui::pos2(text.pos.x, lo);
+                                match found.iter_mut().find(|(other, _)| *other == name) {
+                                    Some((_, current)) => {
+                                        *current = Spot {
+                                            x: painted.x.min(current.x),
+                                            y: painted.y.min(current.y),
+                                        };
+                                    }
+                                    None => found.push((
+                                        name,
+                                        Spot {
+                                            x: painted.x,
+                                            y: painted.y,
+                                        },
+                                    )),
+                                }
+                            }
+                        }
+                        egui::Shape::Vec(inner) => {
+                            for shape in inner {
+                                collect(shape, transform, names, found);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let mut found = Vec::new();
+                for clipped in &output.shapes {
+                    collect(
+                        &clipped.shape,
+                        clipped.transform_after_tessellation,
+                        &names,
+                        &mut found,
+                    );
+                }
+                frames.push((position, found));
+            }
+            frames
+        }
+
+        for (before, after) in [(0u32, 2u32), (2, 3)] {
+            let frames = painted_tops(before, after);
+            eprintln!("== live range before={before} after={after} ==");
+            for (position, spots) in &frames {
+                eprintln!("{position}: {spots:?}");
+            }
+            let at = |position: u32, name: &str| -> Option<Spot> {
+                frames
+                    .iter()
+                    .min_by_key(|(pos, _)| i64::from(*pos) - i64::from(position))
+                    .filter(|(pos, _)| pos.abs_diff(position) <= 8)
+                    .and_then(|(_, spots)| spots.iter().find(|(n, _)| *n == name))
+                    .map(|(_, spot)| *spot)
+            };
+            // D2: while the next line grows (it pre-scales for the last
+            // second before the swap), the distance between the rows around
+            // it must not change by even a hundredth of a pixel. Measured
+            // between two rows that are not growing, and between a growing
+            // row and a quiet one (a global glide shifts both equally).
+            {
+                let (a, b) = ("Counting", "map");
+                let mut previous: Option<f32> = None;
+                for step in 0..=(1_400u32 / 16) {
+                    let position = 65_000 + step * 16;
+                    let (Some(first), Some(second)) = (at(position, a), at(position, b)) else {
+                        continue;
+                    };
+                    let pitch = second.y - first.y;
+                    if let Some(previous) = previous {
+                        assert!(
+                            (pitch - previous).abs() < 0.01,
+                            "D2 range [{before}, {after}]: the {a}->{b} pitch moved {previous} -> {pitch} at {position}ms while a line grew"
+                        );
+                    }
+                    previous = Some(pitch);
+                }
+            }
+            // D6: the growing line's own words slide by fractions of a pixel,
+            // never stalling while its ink height changes.
+            let mut spacing: Vec<f32> = Vec::new();
+            for step in 0..=(1_100u32 / 16) {
+                let position = 65_000 + step * 16;
+                if let (Some(a), Some(b)) = (at(position, "left"), at(position, "city")) {
+                    spacing.push(b.x - a.x);
+                }
+            }
+            let mut distinct = spacing.clone();
+            distinct.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            distinct.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+            let stalls = spacing
+                .windows(2)
+                .filter(|pair| (pair[1] - pair[0]).abs() < 1e-4)
+                .count();
+            let max_step = spacing
+                .windows(2)
+                .map(|pair| (pair[1] - pair[0]).abs())
+                .fold(0.0f32, f32::max);
+            eprintln!(
+                "D6 range [{before}, {after}]: {} frames, {} distinct word gaps, {stalls} stall frames, max frame step {max_step:.4}",
+                spacing.len(),
+                distinct.len()
+            );
+            assert!(
+                spacing.len() > 40,
+                "D6 range [{before}, {after}]: the harness must see the line grow ({} frames)",
+                spacing.len()
+            );
+            assert!(
+                distinct.len() >= 15 && stalls <= 3 && max_step < 1.0,
+                "D6 range [{before}, {after}]: the growth steps ({stalls} stalled frames, {} distinct gaps, max step {max_step:.3})",
+                distinct.len()
+            );
+            // D7: in the last half second before the swap, when the next-line
+            // timer reads 0.5s down to 0.0s, nothing may jump: the glide is
+            // already running and decelerating, so every frame moves the row
+            // by well under a pixel.
+            let mut steps: Vec<f32> = Vec::new();
+            let mut previous: Option<f32> = None;
+            for step in 0..=(400u32 / 16) {
+                let position = 65_500 + step * 16;
+                if let Some(spot) = at(position, "city") {
+                    if let Some(previous) = previous {
+                        steps.push((spot.y - previous).abs());
+                    }
+                    previous = Some(spot.y);
+                }
+            }
+            let max_jump = steps.iter().copied().fold(0.0f32, f32::max);
+            eprintln!(
+                "D7 range [{before}, {after}]: largest frame step in the last 0.5s {max_jump:.3}px"
+            );
+            assert!(
+                max_jump < 2.0,
+                "D7 range [{before}, {after}]: the lyrics jumped {max_jump:.3}px in one frame just before the swap"
+            );
+            // D3/D4: the swap goes up only, through enough distinct frames to
+            // be a glide rather than a snap, and starts where the row already
+            // was painted.
+            let before_swap = at(65_900, "city").map(|spot| spot.y);
+            let at_swap = at(66_000, "city").map(|spot| spot.y);
+            for name in ["city", "map"] {
+                let mut seen: Vec<f32> = Vec::new();
+                for step in 0..=(1_500u32 / 16) {
+                    let position = 65_900 + step * 16;
+                    if let Some(spot) = at(position, name) {
+                        seen.push(spot.y);
+                    }
+                }
+                assert!(
+                    seen.windows(2).all(|pair| pair[1] <= pair[0] + 0.01),
+                    "D4 range [{before}, {after}]: {name} stepped down through the swap: {seen:?}"
+                );
+                let mut distinct = seen.clone();
+                distinct.dedup_by(|a, b| (*a - *b).abs() < 0.05);
+                assert!(
+                    distinct.len() >= 5,
+                    "D3 range [{before}, {after}]: {name} is not a glide, {} positions: {distinct:?}",
+                    distinct.len()
+                );
+            }
+            if let (Some(before_swap), Some(at_swap)) = (before_swap, at_swap) {
+                assert!(
+                    (at_swap - before_swap).abs() < 1.5,
+                    "D3 range [{before}, {after}]: the swap jumped {before_swap} -> {at_swap} instead of starting in place"
+                );
+            }
+        }
     }
 }
