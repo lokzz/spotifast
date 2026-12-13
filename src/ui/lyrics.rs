@@ -179,21 +179,27 @@ fn content_margin(width: f32) -> f32 {
     margin.min((width / 2.0 - 40.0).max(16.0))
 }
 
-/// The left-hand margin: the full breakpoint margin. The lyric box
-/// sits shifted right (clear of the overlay side); the right margin
-/// below is the narrow one, timer following the box's right edge.
+/// The left-hand margin: 80% of the breakpoint margin, so the lyric
+/// box extends further left than the reference margin (C8). The
+/// right margin below is the narrower one, the timer following the
+/// box's right edge.
 fn content_left_margin(width: f32) -> f32 {
-    content_margin(width)
+    content_margin(width) * 0.80
 }
 
-/// The right-hand margin: narrower than the left, so the whole lyric
-/// box (timer included) shifts right by the difference while keeping
-/// its width. The config cluster does not move with it.
+/// The right-hand margin: 30% of the breakpoint margin, with a floor
+/// that keeps room for the next-line timer (which rides the box's
+/// right edge, one font unit past it) at the default font. Together
+/// with the left margin above the whole box, timer included, sits
+/// further right than the old full-left / 62%-right split, and wider.
+/// The config cluster does not move with it: it anchors to the
+/// viewport's right edge.
 fn content_right_margin(width: f32) -> f32 {
     let margin = content_margin(width);
-    // Never invert the clamp at a viewport narrower than the 20px floor
-    // (a very small window): the right margin stays within [<=20, margin].
-    (margin * 0.62).clamp(margin.min(20.0), margin)
+    let left = margin * 0.80;
+    // The timer-room floor never widens the box past its left margin:
+    // at a very small viewport the right margin is capped by the left.
+    (margin * 0.30).max(54.0f32.min(left)).min(left)
 }
 
 /// One row's slot height in every lyrics list (centred stack, scrolling
@@ -9222,14 +9228,34 @@ mod tests {
         assert_eq!(content_margin(1100.0), 150.0);
         assert_eq!(content_margin(1400.0), 200.0);
         assert!(content_margin(120.0) < 60.0);
-        // The box shifts right as a whole: left margin is the full
-        // breakpoint margin, right margin is the narrow one, and the
-        // total taken from both sides is unchanged.
-        for (width, right) in [(900.0, 62.0), (1100.0, 93.0), (1400.0, 124.0)] {
-            assert_eq!(content_left_margin(width), content_margin(width));
+        // The box extends further left (80% of the breakpoint margin)
+        // and its right edge, timer included, sits further right
+        // (30% of the margin, with a 54px timer-room floor): wider
+        // than the old full-left / 62%-right split at every width.
+        for (width, left, right) in [
+            (900.0, 80.0, 54.0),
+            (1100.0, 120.0, 54.0),
+            (1400.0, 160.0, 60.0),
+        ] {
+            let got_left = content_left_margin(width);
+            assert!(
+                (got_left - left).abs() < 0.01,
+                "left margin at {width}: {got_left}"
+            );
+            assert!(got_left < content_margin(width));
             let got = content_right_margin(width);
             assert!((got - right).abs() < 0.01, "right margin at {width}: {got}");
-            assert!(got < content_margin(width));
+            assert!(got < content_margin(width) * 0.62);
+        }
+        // At the wider breakpoints the box centre (left minus right
+        // margin, halved) also sits further right than the old split.
+        for width in [1100.0, 1400.0] {
+            let old_diff = content_margin(width) * 0.38;
+            let new_diff = content_left_margin(width) - content_right_margin(width);
+            assert!(
+                new_diff > old_diff,
+                "centre shift at {width}: {new_diff} vs {old_diff}"
+            );
         }
     }
 
