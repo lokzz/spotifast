@@ -5758,11 +5758,12 @@ fn overlay_blocks_at(
         return;
     }
     let painter = ui.painter().clone();
-    // The reference overlay's text metrics (OverlayManager.js wrapper):
-    // monospace 14px at line-height 1.5 (21px), independent of the
-    // lyric font size/settings (app zoom still applies through egui).
-    let font = egui::FontId::monospace(14.0);
-    let line_height = 21.0;
+    // The reference overlay's text metrics (OverlayManager.js wrapper),
+    // one step smaller than the reference's 14px: monospace 12px at
+    // line-height 1.5 (18px), independent of the lyric font size/settings.
+    // egui sizes fonts in points, so the interface zoom still scales it.
+    let font = egui::FontId::monospace(12.0);
+    let line_height = 18.0;
     let mut y = viewport.top() + 12.0;
     let x = viewport.left() + 20.0;
     for block in &app.lyrics_overlay.blocks {
@@ -6435,16 +6436,89 @@ mod tests {
             stroke_colors.contains(&egui::Color32::from_rgb(0xf4, 0x43, 0x36)),
             "no red cross stroke painted; strokes: {stroke_colors:?}"
         );
+        // Exact painted measurement (proof, not just the constants): the
+        // rows sit on an 18px line pitch, and each 12px marker is centred
+        // against its own 18px line (3px above the glyph top).
+        let mut row_tops: std::collections::HashMap<String, f32> = std::collections::HashMap::new();
+        let mut green: Option<(f32, f32)> = None;
+        let mut red: Option<(f32, f32)> = None;
+        fn measure(
+            shape: &egui::epaint::Shape,
+            row_tops: &mut std::collections::HashMap<String, f32>,
+            green: &mut Option<(f32, f32)>,
+            red: &mut Option<(f32, f32)>,
+        ) {
+            match shape {
+                egui::Shape::Text(text) => {
+                    for name in ["lrclib", "netease", "slow"] {
+                        if text.galley.job.text.contains(name) {
+                            row_tops.entry(name.to_string()).or_insert(text.pos.y);
+                        }
+                    }
+                }
+                egui::Shape::LineSegment { points, stroke } => {
+                    let slot = if stroke.color == egui::Color32::from_rgb(0x4c, 0xaf, 0x50) {
+                        green
+                    } else if stroke.color == egui::Color32::from_rgb(0xf4, 0x43, 0x36) {
+                        red
+                    } else {
+                        return;
+                    };
+                    for point in points {
+                        let (min, max) = slot.as_ref().copied().unwrap_or((point.y, point.y));
+                        *slot = Some((min.min(point.y), max.max(point.y)));
+                    }
+                }
+                egui::Shape::Vec(inner) => {
+                    for shape in inner {
+                        measure(shape, row_tops, green, red);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for clipped in &output.shapes {
+            measure(&clipped.shape, &mut row_tops, &mut green, &mut red);
+        }
+        let top = |name: &str| {
+            *row_tops
+                .get(name)
+                .unwrap_or_else(|| panic!("row {name} not painted: {row_tops:?}"))
+        };
+        for (upper, lower) in [("lrclib", "netease"), ("netease", "slow")] {
+            assert_eq!(
+                top(lower) - top(upper),
+                18.0,
+                "painted line pitch at {upper}->{lower}"
+            );
+        }
+        let (green_min, green_max) = green.expect("green marker painted");
+        // The marker's ink is drawn inside its 12px box centred on the
+        // line: the check's strokes span y 3..9 of the box, so the ink's
+        // centre must sit on the line's centre (row top + 18/2).
+        let green_centre = (green_min + green_max) / 2.0;
+        assert!(
+            (green_centre - (top("lrclib") + 9.0)).abs() < 0.5,
+            "the marker is not centred on its 18px line: ink {green_min}..{green_max} vs row {}",
+            top("lrclib")
+        );
+        let (red_min, red_max) = red.expect("red marker painted");
+        let red_centre = (red_min + red_max) / 2.0;
+        assert!(
+            (red_centre - (top("netease") + 9.0)).abs() < 0.5,
+            "the miss marker is not centred on its 18px line: ink {red_min}..{red_max} vs row {}",
+            top("netease")
+        );
         for glyph in ['\u{2713}', '\u{2717}', '\u{231b}'] {
             assert!(
                 !texts.iter().any(|text| text.contains(glyph)),
                 "glyph mark {glyph:?} painted as text: {texts:?}"
             );
         }
-        // Element-by-element text audit against the reference: every
-        // overlay text section is monospace 14, header in #ddd, found
-        // row in #ccc with the " / [" slot suffix, miss in #888 with
-        // no reason on the row, searching in #aaa with the verb suffix.
+        // Element-by-element text audit: every overlay text section is
+        // monospace 12, header in #ddd, found row in #ccc with the " / ["
+        // slot suffix, miss in #888 with no reason on the row, searching
+        // in #aaa with the verb suffix.
         let mut sections: Vec<(String, egui::Color32, f32, egui::FontFamily)> = Vec::new();
         fn collect_sections(
             shape: &egui::epaint::Shape,
@@ -6494,7 +6568,7 @@ mod tests {
             egui::Color32::from_rgb(0xdd, 0xdd, 0xdd),
         );
         for (_, _, size, family) in &sections {
-            assert_eq!(*size, 14.0, "overlay text size drifted from 14px");
+            assert_eq!(*size, 12.0, "overlay text size drifted from 12px");
             assert_eq!(*family, egui::FontFamily::Monospace);
         }
     }

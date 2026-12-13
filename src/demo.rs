@@ -1500,6 +1500,67 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     app.remote = None;
                 }
             }
+            "lyrics-overlay" => {
+                // A fetch block as the overlay paints it, for captures of
+                // its text metrics: one found row, one miss, one searching.
+                app.open(Page::Lyrics);
+                app.lyrics_uri = app.now_playing().map(|now| now.uri);
+                app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+                app.lyrics_following = false;
+                let session = 9001;
+                let now = 0;
+                app.lyrics_overlay.apply(
+                    &crate::lyrics_view::LyricsSweepEvent::SessionStarted {
+                        session,
+                        kind: crate::lyrics_view::OverlaySessionKind::Live,
+                        queue_size: 3,
+                        reason: "fetch".to_string(),
+                        title: app.now_playing().map(|now| now.title).unwrap_or_default(),
+                        artist: app
+                            .now_playing()
+                            .map(|now| now.subtitle)
+                            .unwrap_or_default(),
+                    },
+                    now,
+                );
+                app.lyrics_overlay.apply(
+                    &crate::lyrics_view::LyricsSweepEvent::Try {
+                        session,
+                        id: "lrclib".to_string(),
+                    },
+                    now,
+                );
+                app.lyrics_overlay.apply(
+                    &crate::lyrics_view::LyricsSweepEvent::StoredRow {
+                        session,
+                        id: "lrclib".to_string(),
+                        slots: vec![crate::lyrics::LyricsMode::Synced],
+                    },
+                    now,
+                );
+                app.lyrics_overlay.apply(
+                    &crate::lyrics_view::LyricsSweepEvent::Try {
+                        session,
+                        id: "netease".to_string(),
+                    },
+                    now,
+                );
+                app.lyrics_overlay.apply(
+                    &crate::lyrics_view::LyricsSweepEvent::MissRow {
+                        session,
+                        id: "netease".to_string(),
+                        reason: "no match".to_string(),
+                    },
+                    now,
+                );
+                app.lyrics_overlay.apply(
+                    &crate::lyrics_view::LyricsSweepEvent::Try {
+                        session,
+                        id: "musixmatch".to_string(),
+                    },
+                    now,
+                );
+            }
             "devices" => app.show_devices = true,
             // Home while Spotify has yet to answer for its shelves.
             "home-loading" => {
