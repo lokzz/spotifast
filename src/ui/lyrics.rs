@@ -6573,6 +6573,118 @@ mod tests {
         }
     }
 
+    /// The finished footer paints at the bottom of its own block: directly
+    /// under the last provider row, one 18px line below it, with the two
+    /// header lines above the rows in their own order. This is the painted
+    /// geometry the settled capture shows.
+    #[test]
+    fn finished_footer_paints_below_the_blocks_rows() {
+        use crate::app::{App, AppOptions};
+        use crate::lyrics_view::{LyricsSweepEvent, OverlaySessionKind};
+        use crate::paths::AppDirs;
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-overlay-footer-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let waker = crate::backend::Waker::default();
+        let mut app = App::new(
+            &waker,
+            AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            crate::settings::Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        app.reveal_theme_changes = false;
+        app.lyrics_overlay.apply(
+            &LyricsSweepEvent::SessionStarted {
+                session: 11,
+                kind: OverlaySessionKind::Live,
+                queue_size: 1,
+                reason: "test".to_string(),
+                title: "Song".to_string(),
+                artist: "Singer".to_string(),
+            },
+            0,
+        );
+        app.lyrics_overlay.apply(
+            &LyricsSweepEvent::StoredRow {
+                session: 11,
+                id: "lrclib".to_string(),
+                slots: vec![crate::lyrics::LyricsMode::Synced],
+            },
+            0,
+        );
+        app.lyrics_overlay.apply(
+            &LyricsSweepEvent::Settled {
+                session: 11,
+                found_ids: vec!["lrclib".to_string()],
+            },
+            0,
+        );
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let viewport = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 600.0));
+        let palette = crate::theme::Palette::dark();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                super::overlay_blocks_at(&mut app, ui, &palette, viewport, 2000);
+            },
+        );
+        output.textures_delta.clear();
+        let mut tops: std::collections::HashMap<String, f32> = std::collections::HashMap::new();
+        fn collect(shape: &egui::epaint::Shape, tops: &mut std::collections::HashMap<String, f32>) {
+            match shape {
+                egui::Shape::Text(text) => {
+                    for key in ["Fetching providers", "Query:", "lrclib", "Finished!"] {
+                        if text.galley.job.text.contains(key) {
+                            tops.entry(key.to_string()).or_insert(text.pos.y);
+                        }
+                    }
+                }
+                egui::Shape::Vec(inner) => {
+                    for shape in inner {
+                        collect(shape, tops);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut tops);
+        }
+        let top = |key: &str| {
+            *tops
+                .get(key)
+                .unwrap_or_else(|| panic!("{key} not painted: {tops:?}"))
+        };
+        // Header block: fetching line, then the query line, 20px further
+        // (18px line + 2px row gap), then the hit row 20px below that.
+        assert_eq!(top("Query:") - top("Fetching providers"), 20.0);
+        assert_eq!(top("lrclib") - top("Query:"), 20.0);
+        // The footer is the block's last line: one row pitch under the row.
+        assert_eq!(
+            top("Finished!") - top("lrclib"),
+            18.0,
+            "the footer is not at the bottom of its block: {tops:?}"
+        );
+    }
+
     /// Header/footer lines ghost out on deletion like provider rows:
     /// present (fading) through the staggered removal steps, gone only
     /// after the last ghost finishes — never snapped away at a step.

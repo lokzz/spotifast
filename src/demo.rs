@@ -1564,6 +1564,18 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 // real painted size of the 12px overlay text.
                 app.settings.zoom = 1.1;
             }
+            "lyrics-overlay-done" => {
+                // Use after `lyrics-overlay` in the same --demo-show list:
+                // settle that block so captures show the Finished footer
+                // and the staggered row/header removals.
+                app.lyrics_overlay.apply(
+                    &crate::lyrics_view::LyricsSweepEvent::Settled {
+                        session: 9001,
+                        found_ids: vec!["lrclib".to_string()],
+                    },
+                    0,
+                );
+            }
             "devices" => app.show_devices = true,
             // Home while Spotify has yet to answer for its shelves.
             "home-loading" => {
