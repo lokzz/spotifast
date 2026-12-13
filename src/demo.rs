@@ -1560,6 +1560,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     },
                     now,
                 );
+                // The reporter's interface zoom, so the capture shows the
+                // real painted size of the 12px overlay text.
+                app.settings.zoom = 1.1;
             }
             "devices" => app.show_devices = true,
             // Home while Spotify has yet to answer for its shelves.
