@@ -7035,7 +7035,67 @@ mod tests {
         };
         // Just after the footer step (removal + 250ms): footer
         // ghosting but present, query and fetching lines untouched.
+        // Measured against the settled footer: it has slid up and lost
+        // opacity, and keeps moving up and fading as the step runs.
+        let footer_at = |app: &mut App, now: u64| -> Option<(f32, u8)> {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    super::overlay_blocks_at(app, ui, &palette, viewport, now);
+                },
+            );
+            output.textures_delta.clear();
+            let mut found: Option<(f32, u8)> = None;
+            fn collect(shape: &egui::epaint::Shape, found: &mut Option<(f32, u8)>) {
+                match shape {
+                    egui::Shape::Text(text) => {
+                        if text.galley.job.text.contains("Finished!") {
+                            let alpha = text
+                                .galley
+                                .job
+                                .sections
+                                .iter()
+                                .map(|section| section.format.color.a())
+                                .max()
+                                .unwrap_or(0);
+                            found.get_or_insert((text.pos.y, alpha));
+                        }
+                    }
+                    egui::Shape::Vec(inner) => {
+                        for shape in inner {
+                            collect(shape, found);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for clipped in &output.shapes {
+                collect(&clipped.shape, &mut found);
+            }
+            found
+        };
+        app.lyrics_overlay.tick(removal_start);
+        let settled_footer = footer_at(&mut app, removal_start).expect("footer before its step");
         app.lyrics_overlay.tick(removal_start + 310);
+        let ghosting_footer =
+            footer_at(&mut app, removal_start + 310).expect("footer mid-ghost at its step");
+        assert!(
+            ghosting_footer.1 > 180,
+            "the footer snapped away at its removal step instead of ghosting: alpha {}",
+            ghosting_footer.1
+        );
+        assert!(
+            ghosting_footer.0 < settled_footer.0 + 0.5,
+            "the footer jumped down at its removal step: {} -> {}",
+            settled_footer.0,
+            ghosting_footer.0
+        );
         let at_first_step = texts_at(&mut app, removal_start + 310);
         for wanted in ["Finished!", "Query:", "Fetching providers"] {
             assert!(
@@ -7053,6 +7113,23 @@ mod tests {
                 "{wanted} missing mid-ghost: {mid_ghost:?}"
             );
         }
+        // Mid-deletion the footer has slid up towards the line above
+        // and faded towards nothing (the deletion curve's collapse),
+        // not stayed pinned and then vanished.
+        let fading_footer =
+            footer_at(&mut app, removal_start + 700).expect("footer still ghosting mid-deletion");
+        assert!(
+            fading_footer.0 < ghosting_footer.0 - 5.0,
+            "the footer did not slide up through its deletion: {} -> {}",
+            ghosting_footer.0,
+            fading_footer.0
+        );
+        assert!(
+            fading_footer.1 < ghosting_footer.1 - 100,
+            "the footer did not fade through its deletion: alpha {} -> {}",
+            ghosting_footer.1,
+            fading_footer.1
+        );
         // After the last ghost's curve ends the block drops whole.
         let mut end = removal_start + 750 + 1500 + 100;
         loop {
