@@ -6214,7 +6214,7 @@ fn overlay_header_galley(
         if index > 0 {
             append(" ", false);
         }
-        append(reason, index + 1 < history.len());
+        append(reason.as_str(), index + 1 < history.len());
     }
     append(")", false);
     painter.layout_job(job)
@@ -6589,7 +6589,7 @@ mod tests {
                 session: 7,
                 kind: OverlaySessionKind::Live,
                 queue_size: 2,
-                reason: "test".to_string(),
+                reason: crate::lyrics_view::FetchReason::SongChange,
                 title: "Song".to_string(),
                 artist: "Singer".to_string(),
             },
@@ -6852,7 +6852,7 @@ mod tests {
                 session: 11,
                 kind: OverlaySessionKind::Live,
                 queue_size: 1,
-                reason: "test".to_string(),
+                reason: crate::lyrics_view::FetchReason::SongChange,
                 title: "Song".to_string(),
                 artist: "Singer".to_string(),
             },
@@ -6963,7 +6963,7 @@ mod tests {
                 session: 9,
                 kind: OverlaySessionKind::Live,
                 queue_size: 1,
-                reason: "test".to_string(),
+                reason: crate::lyrics_view::FetchReason::SongChange,
                 title: "Song".to_string(),
                 artist: "Singer".to_string(),
             },

@@ -5392,6 +5392,7 @@ impl App {
         slot: Option<crate::lyrics::LyricsMode>,
         stop_on_hit: bool,
         prefetch: bool,
+        reason: crate::lyrics_view::FetchReason,
     ) {
         // A new painting request supersedes a still-running sweep for
         // this track: its overlay block turns cancelled (its deletion
@@ -5451,6 +5452,7 @@ impl App {
             slot,
             stop_on_hit,
             prefetch,
+            reason,
             generation,
             promote_session,
             known_misses,
@@ -5567,6 +5569,7 @@ impl App {
             Some(mode),
             true,
             false,
+            crate::lyrics_view::FetchReason::ModeSwitch,
         );
     }
 
@@ -5641,6 +5644,12 @@ impl App {
             slot,
             !all,
             false,
+            // The reference's standalone find labels (`fetch.js:415`).
+            if all {
+                crate::lyrics_view::FetchReason::RequestAll
+            } else {
+                crate::lyrics_view::FetchReason::RequestOne
+            },
         );
     }
 
@@ -5678,7 +5687,16 @@ impl App {
             duration_ms: track.duration_ms,
         };
         let slot = self.lyrics_track.explicit_mode;
-        self.send_lyrics_request(track.uri.clone(), query, None, None, slot, true, true);
+        self.send_lyrics_request(
+            track.uri.clone(),
+            query,
+            None,
+            None,
+            slot,
+            true,
+            true,
+            crate::lyrics_view::FetchReason::Prefetch,
+        );
     }
 
     /// LRCLIB's outages come in short bursts, so a failure stays "looking"
@@ -5710,7 +5728,7 @@ impl App {
     /// first, then the tried-and-missed providers in stamp order. Used
     /// when no sweep runs (a kept store answering, a drained queue, a
     /// fresh negative cache) so the block still shows what was asked.
-    pub fn spawn_local_cache_block(&mut self) {
+    pub fn spawn_local_cache_block(&mut self, reason: crate::lyrics_view::FetchReason) {
         let mut miss_ids: Vec<String> = Vec::new();
         for miss in &self.lyrics_track.misses {
             if !miss_ids.contains(&miss.id)
@@ -5737,7 +5755,9 @@ impl App {
                 session,
                 kind: OverlaySessionKind::CacheHit,
                 queue_size: total,
-                reason: "cache".to_string(),
+                // The cache block carries the asking request's reason, as
+                // the reference's `cache-hit` event does (`fetch.js:273`).
+                reason,
                 title: now
                     .as_ref()
                     .map(|now| now.title.clone())
@@ -5792,6 +5812,14 @@ impl App {
         {
             return;
         }
+        // The reference's triggers (`index.js`): the first track shown is
+        // `pageOpen`, a different track is `songChange`, and asking again
+        // for the same track is `retry`.
+        let reason = match self.lyrics_uri.as_deref() {
+            None => crate::lyrics_view::FetchReason::PageOpen,
+            Some(uri) if uri == now.uri.as_str() => crate::lyrics_view::FetchReason::Retry,
+            Some(_) => crate::lyrics_view::FetchReason::SongChange,
+        };
         if self.lyrics_uri.as_deref() != Some(now.uri.as_str()) {
             self.stash_lyrics_track();
             self.load_lyrics_track(&now.uri);
@@ -5818,7 +5846,7 @@ impl App {
             if let Some(found) = self.lyrics_displayed_result() {
                 self.lyrics = Loadable::Loaded(Some(found.legacy()));
             }
-            self.spawn_local_cache_block();
+            self.spawn_local_cache_block(reason);
             return;
         }
         let fresh_empty = self.lyrics_track.results.is_empty()
@@ -5837,7 +5865,7 @@ impl App {
         };
         if fresh_empty && untried.as_ref().is_none_or(|queued| queued.is_empty()) {
             self.lyrics = Loadable::Loaded(None);
-            self.spawn_local_cache_block();
+            self.spawn_local_cache_block(reason);
             return;
         }
         if let Some(queued) = &untried
@@ -5849,7 +5877,7 @@ impl App {
             if let Some(found) = self.lyrics_displayed_result() {
                 self.lyrics = Loadable::Loaded(Some(found.legacy()));
             }
-            self.spawn_local_cache_block();
+            self.spawn_local_cache_block(reason);
             return;
         }
         let queue = self.lyrics_sweep_queue();
@@ -5880,6 +5908,7 @@ impl App {
             wanted,
             true,
             false,
+            reason,
         );
         self.prefetch_next_lyrics(&now);
     }
@@ -19058,7 +19087,7 @@ mod tests {
             slot: LyricsMode::Karaoke,
             at: Instant::now(),
         });
-        app.spawn_local_cache_block();
+        app.spawn_local_cache_block(crate::lyrics_view::FetchReason::SongChange);
         assert_eq!(app.lyrics_overlay.blocks.len(), 1);
         let block = &app.lyrics_overlay.blocks[0];
         assert_eq!(block.kind, OverlaySessionKind::CacheHit);
@@ -19292,7 +19321,7 @@ mod tests {
                 session: 3,
                 kind: OverlaySessionKind::Live,
                 queue_size: 1,
-                reason: "fetch".to_string(),
+                reason: crate::lyrics_view::FetchReason::SongChange,
                 title: "Song".to_string(),
                 artist: "Artist".to_string(),
             },
@@ -19347,7 +19376,7 @@ mod tests {
                 session: 4,
                 kind: OverlaySessionKind::Live,
                 queue_size: 2,
-                reason: "prefetch".to_string(),
+                reason: crate::lyrics_view::FetchReason::Prefetch,
                 title: "Song".to_string(),
                 artist: "Artist".to_string(),
             },

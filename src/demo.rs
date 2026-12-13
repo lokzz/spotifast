@@ -1599,7 +1599,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                         session,
                         kind: crate::lyrics_view::OverlaySessionKind::Live,
                         queue_size: 3,
-                        reason: "fetch".to_string(),
+                        reason: crate::lyrics_view::FetchReason::SongChange,
                         title: app.now_playing().map(|now| now.title).unwrap_or_default(),
                         artist: app
                             .now_playing()
@@ -1634,7 +1634,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     &crate::lyrics_view::LyricsSweepEvent::MissRow {
                         session,
                         id: "netease".to_string(),
-                        reason: "no match".to_string(),
+                        reason: "no-content".to_string(),
                     },
                     now,
                 );

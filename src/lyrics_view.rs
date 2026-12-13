@@ -775,6 +775,50 @@ pub enum OverlaySessionKind {
     More,
 }
 
+/// Why a fetch session started, in the reference's vocabulary (`fetch.js`
+/// `request({reason})`, `index.js` call sites): one typed value, never a
+/// string literal at a call site, so the overlay history reads exactly as
+/// the reference renders it, e.g. `(~~prefetch~~ songChange)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FetchReason {
+    /// `index.js:1826`: the next queued track warmed ahead, `paint:false`.
+    Prefetch,
+    /// `index.js:1809`: the playing track changed.
+    SongChange,
+    /// `index.js:1842`: the first track shown when the lyrics mount.
+    PageOpen,
+    /// `index.js:2357`: a tab or lock switch asked for its slot.
+    ModeSwitch,
+    /// `fetch.js:415`: a standalone find-one-more.
+    RequestOne,
+    /// `fetch.js:415`: a standalone find-all.
+    RequestAll,
+    /// `index.js:1899`: asked again after a failure.
+    Retry,
+    /// `index.js:1889`: configuration reload re-asked the current track.
+    Reload,
+    /// `fetch.js:581`: the default when no caller names a reason.
+    #[default]
+    Unknown,
+}
+
+impl FetchReason {
+    /// The reference's wire spelling.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            FetchReason::Prefetch => "prefetch",
+            FetchReason::SongChange => "songChange",
+            FetchReason::PageOpen => "pageOpen",
+            FetchReason::ModeSwitch => "modeSwitch",
+            FetchReason::RequestOne => "request=one",
+            FetchReason::RequestAll => "request=all",
+            FetchReason::Retry => "retry",
+            FetchReason::Reload => "reload",
+            FetchReason::Unknown => "unknown",
+        }
+    }
+}
+
 /// One provider row's state in an overlay block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverlayRowStatus {
@@ -792,7 +836,7 @@ pub enum LyricsSweepEvent {
         session: u64,
         kind: OverlaySessionKind,
         queue_size: usize,
-        reason: String,
+        reason: FetchReason,
         /// The queried track, for the header's second line.
         title: String,
         artist: String,
@@ -843,7 +887,7 @@ pub enum LyricsSweepEvent {
     },
     ReasonChanged {
         session: u64,
-        reason: String,
+        reason: FetchReason,
     },
 }
 
@@ -957,8 +1001,8 @@ pub enum OverlayPhase {
 pub struct OverlayBlock {
     pub session: u64,
     pub kind: OverlaySessionKind,
-    pub reason: String,
-    pub reason_history: Vec<String>,
+    pub reason: FetchReason,
+    pub reason_history: Vec<FetchReason>,
     pub title: String,
     pub artist: String,
     pub queue_size: usize,
@@ -1921,7 +1965,7 @@ mod tests {
             session,
             kind,
             queue_size,
-            reason: "fetch".to_string(),
+            reason: FetchReason::SongChange,
             title: "Song".to_string(),
             artist: "Artist".to_string(),
         }
@@ -2210,6 +2254,49 @@ mod tests {
         );
         assert_eq!(manager.blocks[0].phase, OverlayPhase::Done);
         assert!(manager.blocks[0].cancelled);
+    }
+
+    #[test]
+    fn a_promotion_records_the_reason_history_the_overlay_strikes_through() {
+        // `fetch.js:122` + `OverlayManager.js:204`: a live request joining
+        // a prefetch relabels the one session; the header strikes the old
+        // reason through and keeps the new one plain.
+        let mut manager = OverlayManager::default();
+        manager.apply(
+            &LyricsSweepEvent::SessionStarted {
+                session: 5,
+                kind: OverlaySessionKind::Live,
+                queue_size: 1,
+                reason: FetchReason::Prefetch,
+                title: "Song".to_string(),
+                artist: "Artist".to_string(),
+            },
+            0,
+        );
+        manager.apply(
+            &LyricsSweepEvent::ReasonChanged {
+                session: 5,
+                reason: FetchReason::SongChange,
+            },
+            10,
+        );
+        // A repeat of the current reason changes nothing.
+        manager.apply(
+            &LyricsSweepEvent::ReasonChanged {
+                session: 5,
+                reason: FetchReason::SongChange,
+            },
+            20,
+        );
+        let block = &manager.blocks[0];
+        assert_eq!(block.reason, FetchReason::SongChange);
+        assert_eq!(
+            block.reason_history,
+            [FetchReason::Prefetch, FetchReason::SongChange]
+        );
+        assert_eq!(FetchReason::RequestOne.as_str(), "request=one");
+        assert_eq!(FetchReason::RequestAll.as_str(), "request=all");
+        assert_eq!(FetchReason::Unknown.as_str(), "unknown");
     }
 
     #[test]

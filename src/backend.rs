@@ -1083,8 +1083,12 @@ pub struct LyricsRequest {
     /// Stop the sweep at the first hit filling the wanted slot.
     pub stop_on_hit: bool,
     /// Warm only: results tick the overlay but ingest nothing and answer
-    /// nothing.
+    /// nothing. The reference's `paint:false` (`fetch.js:61`); a painting
+    /// request promoting this session flips it live.
     pub prefetch: bool,
+    /// Why this request started, in the reference's vocabulary: the
+    /// session's overlay reason (`fetch.js:581` `request({reason})`).
+    pub reason: crate::lyrics_view::FetchReason,
     /// The app-side generation of this request: sweep events carry it so
     /// the overlay can key blocks by session.
     pub generation: u64,
@@ -5179,6 +5183,7 @@ impl Worker {
         let waiter = PaintWaiter {
             generation: request.generation,
             slot: request.slot,
+            reason: request.reason,
         };
         {
             let mut sessions = self
@@ -6995,6 +7000,9 @@ fn settle<T>(result: Result<T, session_reads::Failure>) -> Option<ApiResult<T>> 
 struct PaintWaiter {
     generation: u64,
     slot: Option<crate::lyrics::LyricsMode>,
+    /// The joining request's reason: promotion relabels the session with
+    /// it (`fetch.js:122`, `(~~prefetch~~ songChange)`).
+    reason: crate::lyrics_view::FetchReason,
 }
 
 /// One uri's live lyric session: the overlay session its sweep paints
@@ -7401,15 +7409,10 @@ async fn run_server_sweep(
     } else {
         OverlaySessionKind::More
     };
-    let reason = if prefetch {
-        "prefetch"
-    } else if !request.stop_on_hit {
-        "find-all"
-    } else if request.slot.is_some() {
-        "find-more"
-    } else {
-        "fetch"
-    };
+    // The session reason is the caller's (`fetch.js:581`): a prefetch says
+    // `prefetch`, a track change `songChange`, a find `request=one` /
+    // `request=all`. Nothing here invents one.
+    let reason = request.reason;
     // A request that already knows its queue needs nothing from the roster:
     // open the overlay's session before the lookups so its header is up
     // while they run.
@@ -7418,7 +7421,7 @@ async fn run_server_sweep(
             session,
             kind,
             queue_size: queue.len(),
-            reason: reason.to_string(),
+            reason,
             title: request.query.title.clone(),
             artist: request.query.artist.clone(),
         });
@@ -7489,7 +7492,9 @@ async fn run_server_sweep(
             session,
             kind: OverlaySessionKind::CacheHit,
             queue_size: stored.len() + miss_rows.len(),
-            reason: "cache".to_string(),
+            // A cache block carries the session's own reason, exactly as
+            // the reference's `cache-hit` event does (`fetch.js:273`).
+            reason,
             title: request.query.title.clone(),
             artist: request.query.artist.clone(),
         });
@@ -7509,14 +7514,16 @@ async fn run_server_sweep(
         }
     };
     // A prefetch a painting request joined is that request's own fetch:
-    // its block (created below or by the cache block) says "fetch", and
+    // its block takes the joining request's reason (`fetch.js:122`), and
     // the disk seed reaches the track store the sweep would have filled.
     let promoted_now = |pump: &LyricsPump| !pump.paint_waiters().is_empty();
     let promote_paint = |pump: &LyricsPump, stored: &[crate::lyrics::FetchedLyrics]| {
-        pump.progress(LyricsSweepEvent::ReasonChanged {
-            session,
-            reason: "fetch".to_string(),
-        });
+        if let Some(waiter) = pump.paint_waiters().first() {
+            pump.progress(LyricsSweepEvent::ReasonChanged {
+                session,
+                reason: waiter.reason,
+            });
+        }
         for result in stored {
             pump.stored(result.clone(), false, false);
         }
@@ -7536,7 +7543,7 @@ async fn run_server_sweep(
         session,
         kind,
         queue_size: sweep_queue.len(),
-        reason: reason.to_string(),
+        reason,
         title: request.query.title.clone(),
         artist: request.query.artist.clone(),
     });
@@ -7746,7 +7753,10 @@ async fn run_lyrics_fallback(
         session,
         kind: OverlaySessionKind::Live,
         queue_size: 1,
-        reason: "fallback".to_string(),
+        // The data fallback continues the caller's session (the reference
+        // has no fallback leg: its local coordinator is the sweep), so the
+        // block keeps the caller's reason instead of inventing one.
+        reason: request.reason,
         title: request.query.title.clone(),
         artist: request.query.artist.clone(),
     });
@@ -12298,6 +12308,7 @@ mod tests {
         let waiter = PaintWaiter {
             generation: 43,
             slot: Some(LyricsMode::Synced),
+            reason: crate::lyrics_view::FetchReason::SongChange,
         };
         let mut live = LiveLyricsSessions::default();
         live.start("spotify:track:next", 42);
@@ -12340,6 +12351,7 @@ mod tests {
             PaintWaiter {
                 generation: 2,
                 slot: Some(LyricsMode::Synced),
+                reason: crate::lyrics_view::FetchReason::SongChange,
             }
         ));
         live.start("spotify:track:x", 3);
