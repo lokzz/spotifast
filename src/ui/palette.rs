@@ -534,9 +534,16 @@ fn best_bet_row(ui: &mut egui::Ui, app: &App, best: &BestBet, focused: bool) -> 
     response
 }
 
+/// A song's length as the row shows it: `m:ss`, and nothing when the
+/// search answer carried no duration.
+fn duration_label(duration_ms: u32) -> Option<String> {
+    (duration_ms > 0).then(|| crate::util::format_duration_ms(duration_ms))
+}
+
 fn track_row(ui: &mut egui::Ui, app: &mut App, track: &Track, focused: bool) -> egui::Response {
     let subtitle = track.artist_names();
     let url = track.image(64).map(str::to_string);
+    let duration = duration_label(track.duration_ms);
     let response = row(
         ui,
         app,
@@ -544,6 +551,7 @@ fn track_row(ui: &mut egui::Ui, app: &mut App, track: &Track, focused: bool) -> 
         &subtitle,
         url.as_deref(),
         Icon::Music,
+        duration.as_deref(),
         focused,
     );
     song_context_menu(app, track, &response);
@@ -579,6 +587,7 @@ fn artist_row(ui: &mut egui::Ui, app: &App, artist: &Artist, focused: bool) -> e
         &subtitle,
         url.as_deref(),
         Icon::Music,
+        None,
         focused,
     )
 }
@@ -590,6 +599,7 @@ fn row(
     subtitle: &str,
     art_url: Option<&str>,
     fallback: Icon,
+    trailing: Option<&str>,
     focused: bool,
 ) -> egui::Response {
     let palette = app.palette;
@@ -610,7 +620,23 @@ fn row(
         Some(app.backend.art()),
     );
     let left = art.right() + 10.0;
-    let text_width = (rect.right() - left - 4.0).max(0.0);
+    let right = rect.right() - 4.0;
+    // A trailing label (a song's duration) keeps the text clear of it.
+    let trailing_galley = trailing.map(|text| {
+        widgets::ellipsized(
+            ui,
+            text,
+            theme::regular(11.5),
+            palette.secondary,
+            right.max(0.0),
+            1,
+        )
+    });
+    let text_right = match &trailing_galley {
+        Some(galley) => (right - galley.size().x - 8.0).max(left),
+        None => right,
+    };
+    let text_width = (text_right - left).max(0.0);
     let title = widgets::ellipsized(ui, title, theme::medium(13.5), palette.text, text_width, 1);
     ui.painter()
         .galley(pos2(left, rect.top() + ROW_TITLE_Y), title, palette.text);
@@ -626,6 +652,13 @@ fn row(
         widgets::bottom_anchored_top(art.bottom(), ROW_SUBTITLE_INSET, subtitle.size().y);
     ui.painter()
         .galley(pos2(left, subtitle_y), subtitle, palette.secondary);
+    if let Some(galley) = trailing_galley {
+        let pos = pos2(
+            right - galley.size().x,
+            rect.center().y - galley.size().y / 2.0,
+        );
+        ui.painter().galley(pos, galley, palette.secondary);
+    }
     if focused {
         response.scroll_to_me(None);
     }
@@ -729,6 +762,13 @@ mod tests {
         ));
         assert!(songs_column_width(1000.0) > songs_column_width(500.0));
         assert_eq!(songs_column_width(COLUMN_GAP), 0.0);
+    }
+
+    #[test]
+    fn a_songs_duration_is_formatted_for_the_row() {
+        assert_eq!(duration_label(0), None);
+        assert_eq!(duration_label(61_000).as_deref(), Some("1:01"));
+        assert_eq!(duration_label(225_000).as_deref(), Some("3:45"));
     }
 
     fn test_app() -> App {
@@ -888,7 +928,16 @@ mod tests {
                         if best {
                             best_bet_row(ui, &app, &BestBet::Track(track.clone()), false);
                         } else {
-                            row(ui, &app, title, "Probe Artist", None, Icon::Music, false);
+                            row(
+                                ui,
+                                &app,
+                                title,
+                                "Probe Artist",
+                                None,
+                                Icon::Music,
+                                None,
+                                false,
+                            );
                         }
                     };
                     let mut output = ctx.run_ui(
