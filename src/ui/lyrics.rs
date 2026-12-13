@@ -877,14 +877,19 @@ fn cluster_icon_button(
     icon: Icon,
     tip: &str,
 ) -> egui::Response {
-    egui::Frame::new()
+    let shown = egui::Frame::new()
         .fill(palette.surface)
         .corner_radius(6.0)
         .inner_margin(egui::Margin::same(7))
         .show(ui, |ui| {
             theme::icon_button(ui, icon, 16.0, palette.secondary, palette.text, tip)
-        })
-        .inner
+        });
+    // Menus anchor to the visible framed button, not the smaller
+    // icon button inside it: report the frame's rect so a menu's
+    // bottom-right corner lands on the button's right edge.
+    let mut response = shown.inner;
+    response.rect = shown.response.rect;
+    response
 }
 
 /// The bottom-right config cluster: providers, translation, adjustments,
@@ -1024,12 +1029,11 @@ fn titled_panel(
     width: f32,
     rows: impl FnOnce(&mut egui::Ui),
 ) {
-    // No stroke of our own: the hosting Menu's surface already draws
-    // the 1px hairline ring, and a second stroke on the same edge
-    // read as a thick border.
+    // No fill or stroke of our own: the hosting Menu's surface is
+    // the panel (its overlay fill with the 1px hairline ring). A
+    // second fill inside it showed as a second edge a few points in,
+    // which read as a thick border.
     egui::Frame::new()
-        .fill(palette.panel)
-        .corner_radius(8.0)
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
             ui.set_width(width);
