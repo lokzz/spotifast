@@ -393,32 +393,86 @@ pub fn late_adoption(
     }
 }
 
-/// The find-all completion toast: every found provider grouped by the
-/// slots it fills, `[K] a, b · [S] c`. `None` when nothing was found.
-pub fn find_all_toast(found_ids: &[String], results: &[FetchedLyrics]) -> Option<String> {
-    let mut parts: Vec<String> = Vec::new();
-    for mode in LyricsMode::ALL {
-        let ids: Vec<&str> = results
+/// The find-more completion toast's verdict (`index.js:809-848`
+/// `continueSearch`, for both find-one and find-all): announce the
+/// hidden results by display name, grouped under each provider's
+/// highest slot (`coordinator.js` `groupBySlot`). A re-hit of the
+/// already-displayed provider is filtered out first and stays quiet;
+/// nothing found at all is its own message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FindMoreToast {
+    /// `Found lyrics: [S] a, b` — by display name.
+    Found(String),
+    /// Only the displayed provider was re-hit: routine ledger work,
+    /// no news.
+    ReHitQuiet,
+    /// The sweep found nothing.
+    NoneFound,
+}
+
+pub fn find_more_toast(
+    found_ids: &[String],
+    results: &[FetchedLyrics],
+    displayed_id: Option<&str>,
+) -> FindMoreToast {
+    let fresh: Vec<&String> = found_ids
+        .iter()
+        .filter(|id| displayed_id.is_none_or(|shown| !shown.eq_ignore_ascii_case(id)))
+        .collect();
+    let mut buckets: [Vec<String>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    for id in &fresh {
+        let result = results
             .iter()
-            .filter(|result| {
-                result.fills(mode)
-                    && result
-                        .source_id
-                        .as_deref()
-                        .is_some_and(|id| found_ids.iter().any(|found| found == id))
+            .find(|result| {
+                result
+                    .source_id
+                    .as_deref()
+                    .is_some_and(|held| held.eq_ignore_ascii_case(id))
             })
-            .filter_map(|result| result.source_id.as_deref())
-            .collect();
-        if !ids.is_empty() {
-            let letter = match mode {
-                LyricsMode::Karaoke => "K",
-                LyricsMode::Synced => "S",
-                LyricsMode::Unsynced => "U",
-            };
-            parts.push(format!("[{letter}] {}", ids.join(", ")));
-        }
+            .or_else(|| {
+                // The synthetic fallback row settles under "fallback";
+                // its result carries the real provider's id.
+                (id.as_str() == "fallback")
+                    .then(|| results.iter().find(|result| result.fallback))
+                    .flatten()
+            });
+        let Some(result) = result else {
+            continue;
+        };
+        let slot_index = LyricsMode::ALL
+            .iter()
+            .position(|mode| result.fills(*mode));
+        let Some(slot_index) = slot_index else {
+            continue;
+        };
+        let name = result
+            .source_name
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .or(result.source_id.as_deref())
+            .unwrap_or(id.as_str())
+            .to_string();
+        buckets[slot_index].push(name);
     }
-    (!parts.is_empty()).then(|| format!("Found: {}", parts.join(" · ")))
+    let mut parts: Vec<String> = Vec::new();
+    for (mode, bucket) in LyricsMode::ALL.into_iter().zip(buckets) {
+        if bucket.is_empty() {
+            continue;
+        }
+        let letter = match mode {
+            LyricsMode::Karaoke => "K",
+            LyricsMode::Synced => "S",
+            LyricsMode::Unsynced => "U",
+        };
+        parts.push(format!("[{letter}] {}", bucket.join(", ")));
+    }
+    if !parts.is_empty() {
+        FindMoreToast::Found(format!("Found lyrics: {}", parts.join(", ")))
+    } else if !found_ids.is_empty() {
+        FindMoreToast::ReHitQuiet
+    } else {
+        FindMoreToast::NoneFound
+    }
 }
 
 // ---- language detection ----------------------------------------------------
@@ -1758,7 +1812,7 @@ mod tests {
     }
 
     #[test]
-    fn find_all_toast_groups_found_ids_by_slot() {
+    fn find_more_toast_groups_by_highest_slot_and_silences_rehits() {
         let mut kara = FetchedLyrics {
             source_id: Some("musixmatch".to_string()),
             ..FetchedLyrics::default()
@@ -1778,15 +1832,27 @@ mod tests {
             ..FetchedLyrics::default()
         };
         let results = vec![kara, plain];
+        // Each provider announces once, by display name (here the id,
+        // no name stored), under its highest slot.
         assert_eq!(
-            find_all_toast(&["musixmatch".to_string(), "lrclib".to_string()], &results),
-            Some("Found: [K] musixmatch · [S] musixmatch · [U] lrclib".to_string())
+            find_more_toast(
+                &["musixmatch".to_string(), "lrclib".to_string()],
+                &results,
+                None
+            ),
+            FindMoreToast::Found("Found lyrics: [K] musixmatch, [U] lrclib".to_string())
         );
         assert_eq!(
-            find_all_toast(&["lrclib".to_string()], &results),
-            Some("Found: [U] lrclib".to_string())
+            find_more_toast(&["lrclib".to_string()], &results, None),
+            FindMoreToast::Found("Found lyrics: [U] lrclib".to_string())
         );
-        assert_eq!(find_all_toast(&[], &results), None);
+        // A re-hit of the displayed provider is filtered before
+        // announcing, and stays quiet when it is all there was.
+        assert_eq!(
+            find_more_toast(&["musixmatch".to_string()], &results, Some("musixmatch")),
+            FindMoreToast::ReHitQuiet
+        );
+        assert_eq!(find_more_toast(&[], &results, None), FindMoreToast::NoneFound);
     }
 
     #[test]

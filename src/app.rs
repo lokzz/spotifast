@@ -855,6 +855,12 @@ pub struct App {
     /// the click is remembered here instead of dropped. One-shot, taken
     /// at the settle that consumes it.
     lyrics_pending_mode: Option<crate::lyrics::LyricsMode>,
+    /// The find-one sweep session awaiting its settle toast, if any.
+    pub lyrics_find_one_session: Option<u64>,
+    /// Synchronous find-more double-click guard (`index.js:813`): set
+    /// at dispatch, cleared at that session's settle, because the
+    /// overlay block may not exist yet when a second click lands.
+    pub lyrics_find_busy: bool,
     /// The Provider Server roster and versions, once a sweep names them.
     pub lyrics_roster: Vec<crate::lyrics_server::RosterProvider>,
     pub lyrics_server_meta: Option<crate::lyrics_server::Meta>,
@@ -1739,6 +1745,8 @@ impl App {
             lyrics_request_session: None,
             lyrics_find_all_session: None,
             lyrics_pending_mode: None,
+            lyrics_find_one_session: None,
+            lyrics_find_busy: false,
             lyrics_roster: Vec::new(),
             lyrics_server_meta: None,
             lyrics_server_unreachable: false,
@@ -3525,19 +3533,39 @@ impl App {
                     // never uri-gated here. The miss ledger, though, is
                     // the current track's own.
                     use crate::lyrics_view::LyricsSweepEvent;
-                    if let LyricsSweepEvent::Settled { session, .. } = &event {
+                    let mut find_settle: Option<Vec<String>> = None;
+                    if let LyricsSweepEvent::Settled { session, found_ids } = &event {
                         self.finish_lyrics_session(*session);
+                        let was_find = self.lyrics_find_all_session == Some(*session)
+                            || self.lyrics_find_one_session == Some(*session);
+                        if self.lyrics_find_all_session == Some(*session) {
+                            self.lyrics_find_all_session = None;
+                        }
+                        if self.lyrics_find_one_session == Some(*session) {
+                            self.lyrics_find_one_session = None;
+                        }
+                        if was_find {
+                            self.lyrics_find_busy = false;
+                            find_settle = Some(found_ids.clone());
+                        }
                     }
                     if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
-                        if let LyricsSweepEvent::Settled { session, found_ids } = &event
-                            && self.lyrics_find_all_session == Some(*session)
-                        {
-                            self.lyrics_find_all_session = None;
-                            if let Some(message) = crate::lyrics_view::find_all_toast(
+                        if let Some(found_ids) = &find_settle {
+                            match crate::lyrics_view::find_more_toast(
                                 found_ids,
                                 &self.lyrics_track.results,
+                                self.lyrics_track.displayed_id.as_deref(),
                             ) {
-                                self.toast(message);
+                                crate::lyrics_view::FindMoreToast::Found(message) => {
+                                    self.toast(message)
+                                }
+                                crate::lyrics_view::FindMoreToast::ReHitQuiet => {}
+                                crate::lyrics_view::FindMoreToast::NoneFound => {
+                                    self.toast_error(gettext(
+                                        self.locale,
+                                        "No more lyrics found",
+                                    ))
+                                }
                             }
                         }
                         match &event {
@@ -5598,8 +5626,18 @@ impl App {
             self.lyrics_active_session = Some(promote_session.unwrap_or(generation));
             self.lyrics_request_session = Some(generation);
         }
-        if !prefetch && !stop_on_hit {
-            self.lyrics_find_all_session = Some(promote_session.unwrap_or(generation));
+        if !prefetch {
+            match reason {
+                crate::lyrics_view::FetchReason::RequestAll => {
+                    self.lyrics_find_all_session =
+                        Some(promote_session.unwrap_or(generation));
+                }
+                crate::lyrics_view::FetchReason::RequestOne => {
+                    self.lyrics_find_one_session =
+                        Some(promote_session.unwrap_or(generation));
+                }
+                _ => {}
+            }
         }
         let known_misses = if prefetch {
             Vec::new()
@@ -5822,7 +5860,9 @@ impl App {
         let Some(now) = self.now_playing() else {
             return;
         };
-        if self.lyrics_searching() {
+        // Synchronous busy guard (`index.js:813`): two rapid clicks
+        // must not both dispatch before the overlay block exists.
+        if self.lyrics_searching() || self.lyrics_find_busy {
             return;
         }
         let slot = self.lyrics_mode();
@@ -5840,6 +5880,7 @@ impl App {
             return;
         }
         let local_file = self.local_file(&now.uri).map(std::path::Path::to_path_buf);
+        self.lyrics_find_busy = true;
         self.send_lyrics_request(
             now.uri.clone(),
             crate::lyrics::Query {
