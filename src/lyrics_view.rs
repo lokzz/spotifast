@@ -1097,9 +1097,11 @@ pub struct OverlayBlock {
     next_remove_at_ms: u64,
     /// The green/header animation slot is this block's.
     anim_slot: bool,
-    /// Earliest moment this block may take the animation slot (a non-first
-    /// live block waits out its extra 250 ms before queueing).
-    anim_ready_at_ms: u64,
+    /// When this block queued for the animation slot, stamped when its
+    /// reds finished (OverlayManager.js:352-368): a non-first live
+    /// block queues 250 ms late so the first live block can take the
+    /// slot ahead of it.
+    anim_queue_at_ms: Option<u64>,
 }
 
 impl OverlayBlock {
@@ -1244,16 +1246,6 @@ impl OverlayManager {
                     }
                     return;
                 }
-                // A non-first live block waits an extra 250 ms before it
-                // may queue for the animation slot.
-                let anim_ready_at_ms =
-                    if matches!(kind, OverlaySessionKind::Live | OverlaySessionKind::More)
-                        && self.blocks.iter().any(|block| block.created_ms < now_ms)
-                    {
-                        now_ms + 250
-                    } else {
-                        now_ms
-                    };
                 self.blocks.push(OverlayBlock {
                     session: *session,
                     kind: *kind,
@@ -1280,7 +1272,7 @@ impl OverlayManager {
                     remove_every_ms: 0,
                     next_remove_at_ms: 0,
                     anim_slot: false,
-                    anim_ready_at_ms,
+                    anim_queue_at_ms: None,
                 });
             }
             LyricsSweepEvent::ReasonChanged { session, reason } => {
@@ -1442,6 +1434,29 @@ impl OverlayManager {
                 index += 1;
             }
         }
+        // Stamp queue times for blocks whose reds just finished
+        // (OverlayManager.js:352-368): with more than one live block
+        // alive, a non-first live block queues 250 ms late so the
+        // first (creation order) can take the slot ahead of it; the
+        // first live block, and any block when it is the only live
+        // one, queues now. Decided here, at request time, not at
+        // creation: an earlier block may be long gone by then.
+        let first_live = self
+            .blocks
+            .iter()
+            .position(|block| block.kind != OverlaySessionKind::CacheHit);
+        let live_count = self
+            .blocks
+            .iter()
+            .filter(|block| block.kind != OverlaySessionKind::CacheHit)
+            .count();
+        for (index, block) in self.blocks.iter_mut().enumerate() {
+            if block.phase == OverlayPhase::WaitSlot && block.anim_queue_at_ms.is_none() {
+                let delayed = live_count > 1 && first_live != Some(index);
+                block.anim_queue_at_ms =
+                    Some(if delayed { now_ms + 250 } else { now_ms });
+            }
+        }
         // Grant the slot to the oldest ready waiter (after this tick's
         // transitions, so a block reaching the slot starts its hold now).
         if !self.slot_taken() {
@@ -1450,7 +1465,9 @@ impl OverlayManager {
                 let waiting = matches!(
                     block.phase,
                     OverlayPhase::WaitSlot | OverlayPhase::PauseBeforeHits
-                ) && now_ms >= block.anim_ready_at_ms;
+                ) && block
+                    .anim_queue_at_ms
+                    .is_some_and(|queued_at| now_ms >= queued_at);
                 if waiting
                     && oldest.is_none_or(|held| self.blocks[held].created_ms > block.created_ms)
                 {
@@ -2669,6 +2686,42 @@ mod tests {
         );
         assert_eq!(manager.blocks[0].found_count, 1);
         assert_eq!(manager.blocks[0].cancelled_total, 2);
+    }
+
+    #[test]
+    fn a_non_first_live_block_queues_for_the_slot_250ms_late() {
+        // OverlayManager.js:352-368: the delay is decided when the
+        // reds are gone (request time), by live-block order then.
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(41, OverlaySessionKind::Live, 1), 0);
+        manager.apply(&started(42, OverlaySessionKind::Live, 1), 100);
+        manager.apply(
+            &LyricsSweepEvent::StoredRow {
+                session: 42,
+                id: "x".to_string(),
+                slots: vec![LyricsMode::Synced],
+            },
+            200,
+        );
+        manager.apply(
+            &LyricsSweepEvent::Settled {
+                session: 42,
+                found_ids: vec!["x".to_string()],
+            },
+            200,
+        );
+        // Done hold (1250) lapses, no reds: next tick reaches the slot
+        // queue and stamps it 250 ms out, the first live block (41)
+        // still fetching ahead of it.
+        manager.tick(1450);
+        manager.tick(1451);
+        let block = &manager.blocks[1];
+        assert_eq!(block.phase, OverlayPhase::WaitSlot);
+        assert_eq!(block.anim_queue_at_ms, Some(1701));
+        manager.tick(1700);
+        assert_eq!(manager.blocks[1].phase, OverlayPhase::WaitSlot);
+        manager.tick(1701);
+        assert_eq!(manager.blocks[1].phase, OverlayPhase::PauseBeforeHits);
     }
 
     #[test]
