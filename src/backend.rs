@@ -5329,7 +5329,7 @@ impl Worker {
                         &request,
                         &cache_dir,
                         spotify_token.as_deref(),
-                        false,
+                        prefetch,
                         Some(done_state.clone()),
                     )
                     .await
@@ -5352,7 +5352,29 @@ impl Worker {
                 }),
                 LyricsFetchOutcome::Fallback => None,
             };
-            if let (Some(slot), Some(false)) = (pending_at_close, pending_fills)
+            // A promoted warm prefetch likewise runs a body leg
+            // (`fetch.js:209-225`) when the warm answer carries no body
+            // filling a waiter's slot; its deferred done answers go out
+            // after the leg, below.
+            let paint_waiters_now = pump.paint_waiters();
+            let stored_fills_waiters = match &outcome {
+                LyricsFetchOutcome::Done(stored) => paint_waiters_now.iter().all(|waiter| {
+                    match waiter.slot {
+                        Some(slot) => stored.iter().any(|result| result.fills(slot)),
+                        None => !stored.is_empty(),
+                    }
+                }),
+                LyricsFetchOutcome::Fallback => false,
+            };
+            let needs_body_leg = prefetch
+                && !paint_waiters_now.is_empty()
+                && matches!(&outcome, LyricsFetchOutcome::Done(_))
+                && !stored_fills_waiters;
+            let pending_leg_slot = match (pending_at_close, pending_fills) {
+                (Some(slot), Some(false)) => Some(slot),
+                _ => None,
+            };
+            if (pending_leg_slot.is_some() || needs_body_leg)
                 && let Ok(client) = &http
             {
                 let leg_request = LyricsRequest {
@@ -5361,7 +5383,8 @@ impl Worker {
                     local_file: request.local_file.clone(),
                     server: request.server.clone(),
                     queue: request.queue.clone(),
-                    slot: Some(slot),
+                    slot: pending_leg_slot
+                        .or_else(|| paint_waiters_now.first().and_then(|waiter| waiter.slot)),
                     stop_on_hit: true,
                     prefetch: false,
                     reason: request.reason,
@@ -5459,15 +5482,15 @@ impl Worker {
             } else if promoted {
                 match outcome {
                     LyricsFetchOutcome::Done(stored) => {
-                        if pending_at_close.is_some() {
-                            pump.progress(crate::lyrics_view::LyricsSweepEvent::Settled {
-                                session,
-                                found_ids: stored
-                                    .iter()
-                                    .filter_map(|result| result.source_id.clone())
-                                    .collect(),
-                            });
-                        }
+                        // The prefetch sweep held its settle for the
+                        // body leg; the caller-emitted settle is the one.
+                        pump.progress(crate::lyrics_view::LyricsSweepEvent::Settled {
+                            session,
+                            found_ids: stored
+                                .iter()
+                                .filter_map(|result| result.source_id.clone())
+                                .collect(),
+                        });
                         for waiter in &waiters {
                             answers
                                 .push((waiter.generation, Ok(best_fetched(&stored, waiter.slot))));
@@ -7525,6 +7548,10 @@ struct DoneAnswers {
     events: std::sync::mpsc::Sender<Event>,
     uri: String,
     session: u64,
+    /// The session started as a warm-only prefetch: when a painting
+    /// waiter promoted it, its answers wait for the body leg
+    /// (`fetch.js:198-225`).
+    prefetch: bool,
     owner: Option<(u64, Option<crate::lyrics::LyricsMode>)>,
     sessions: Arc<std::sync::Mutex<LiveLyricsSessions>>,
     deferred: Arc<DonePaintState>,
@@ -7562,11 +7589,16 @@ impl DoneAnswers {
         if let Some((generation, slot)) = self.owner {
             send(generation, slot);
         }
+        // A promoted warm prefetch holds every waiter for the body leg:
+        // the warm sweep shipped no bodies to paint from
+        // (`fetch.js:209-225`).
+        let promoted_prefetch = self.prefetch && !waiters.is_empty();
         for waiter in waiters {
-            let defer = matches!(pending, Some(slot) if waiter.slot == Some(slot))
-                && !stored
-                    .iter()
-                    .any(|result| result.fills(pending.unwrap()));
+            let defer = promoted_prefetch
+                || (matches!(pending, Some(slot) if waiter.slot == Some(slot))
+                    && !stored
+                        .iter()
+                        .any(|result| result.fills(pending.unwrap())));
             if defer {
                 self.deferred
                     .deferred
@@ -7946,11 +7978,12 @@ async fn run_server_sweep(
         queue: sweep_queue.clone(),
         slot: wanted.map(|mode| mode.name().to_string()),
         stop_on_hit: request.stop_on_hit,
-        // A prefetch still asks with bodies: results land in the disk
-        // cache, so promoting the session paints from the seed with no
-        // second sweep. Only the local `prefetch` flag suppresses
-        // store/final events (see ingest_stored).
-        prefetch: false,
+        // Server-mode prefetches are warm-only (`fetch.js:198-208`,
+        // `ProviderServer.js:323-337`): the server runs its queue but
+        // ships no bodies. A painting promotion runs a body leg
+        // afterwards, which the server answers from its cache
+        // (`fetch.js:209-225`); the caller owns that leg.
+        prefetch,
         budget_ms: crate::lyrics_server::BUDGET_MS,
         park_ms: crate::lyrics_server::PARK_MS,
         sweep_id: format!("{}-{session}", request.uri.len()),
@@ -7962,6 +7995,7 @@ async fn run_server_sweep(
             events: pump.events.clone(),
             uri: request.uri.clone(),
             session,
+            prefetch,
             owner: (!prefetch).then_some((request.generation, request.slot)),
             sessions: registry.clone(),
             deferred: deferred.clone(),
