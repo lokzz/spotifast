@@ -2732,6 +2732,18 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                         {
                                             continue;
                                         }
+                                        // The Spotify token never gets an
+                                        // entry field here, generated or
+                                        // not: when the session minted one
+                                        // it travels as `auth.spotifyToken`
+                                        // and the sweep body strips any
+                                        // stored values token
+                                        // (`lyrics_server::SweepBody::request_json`),
+                                        // so a typed field would only ever
+                                        // be a second, competing token.
+                                        if provider.id == "spotify" && item.key == "token" {
+                                            continue;
+                                        }
                                         let current = values
                                             .get(&provider.id)
                                             .and_then(|held| held.get(&item.key))
