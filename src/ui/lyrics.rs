@@ -22,7 +22,7 @@ use crate::lyrics_convert::ConvertTarget;
 use crate::lyrics_view::{
     ComposedLine, ConvertedLine, MakePause, RichText, TimedLine, active_line_index,
     adjusted_animation_indices, centred_stack_offset, compose_lines, derive_mode,
-    find_next_line_start, karaoke_below_text, next_line_index, next_up_armed, next_up_glide,
+    find_next_line_start, next_line_index, next_up_armed, next_up_glide,
     next_up_lead_ms, pause_before_timer_text, process_pause_lines, reveal_progress,
     row_transition_seconds, timer_text, window_slice,
 };
@@ -3348,32 +3348,20 @@ fn render_body(
         }
         LyricsMode::Karaoke => {
             let lines = result.karaoke.clone().unwrap_or_default();
-            // Below-row material comes from the synced slot's composition
-            // (converted locally), aligned by time then index.
-            let synced_lines = result.synced.clone().unwrap_or_default();
-            let material = if synced_lines.is_empty() {
-                Vec::new()
-            } else {
-                compose_for(
-                    app,
-                    &result,
-                    LyricsMode::Synced,
-                    &synced_lines,
-                    display_below,
-                )
-            };
+            // No below-row material for karaoke: the reference's
+            // karaoke branch paints the raw karaoke lines, never the
+            // composed (converted/stacked) synced slot (final_v4
+            // index.js karaoke branch), so the synced slot's material
+            // is not carried under the word wipe.
             let processed = process_pause_lines(&lines);
             let mut rows: Vec<TimedRow> = (0..leading_pauses)
                 .map(|_| TimedRow::Kara(KaraokeLine::pause_at(0, 0), None))
                 .collect();
-            rows.extend(processed.iter().enumerate().map(|(index, line)| {
-                let below = if display_below {
-                    karaoke_below_text(&material, line.at_ms, index, &line.plain_text())
-                } else {
-                    None
-                };
-                TimedRow::Kara(line.clone(), below)
-            }));
+            rows.extend(
+                processed
+                    .into_iter()
+                    .map(|line| TimedRow::Kara(line, None)),
+            );
             timed_rows(
                 app,
                 ui,
