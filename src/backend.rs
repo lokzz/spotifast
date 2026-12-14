@@ -5517,25 +5517,21 @@ impl Worker {
                     }
                 }
             } else {
-                // An unpromoted prefetch whose sweep fell back to nothing:
-                // no fallback leg runs for it, so this task owes the
-                // session its one END (`fetch.js:326` `FETCH END!` via
-                // `_checkSettled`), or the live block waits forever. Every
-                // other path settles exactly once: the sweep translator
-                // on a completed stream, the fallback leg when it runs.
-                // A cached answer needs no END at all: its block converts
-                // to the cached timeline, which never waits for one
-                // (`OverlayManager.js:187`), and the cache path already
-                // settled above for the app's session bookkeeping. A
-                // live `Done` settled in the translator. Only the
-                // `Fallback` exits reach here unsettled, so gate on
-                // that: settle is exactly once per session.
-                if matches!(outcome, LyricsFetchOutcome::Fallback) {
-                    pump.progress(crate::lyrics_view::LyricsSweepEvent::Settled {
-                        session,
-                        found_ids: Vec::new(),
-                    });
-                }
+                // An unpromoted prefetch owes its session its one END
+                // (`fetch.js:326` `FETCH END!` via `_checkSettled`), on
+                // `Done` as well as `Fallback`: its sweep ran with
+                // `defer_settle` set (the prefetch flag passed above), so
+                // the translator, cache and prep-failure gates inside the
+                // sweep all held their settle, and no fallback leg runs
+                // for it. Without this the live block strands in Fetching
+                // until the TTL. Exactly once: every path reaching here
+                // had its settle suppressed (a disk-seeded `Done`
+                // included). For that sub-case the block is already
+                // CachedSpawn, so the manager log-ignores this settle
+                // while the app's session bookkeeping consumes it. A body
+                // leg, had one run, used `defer_settle` too and held its
+                // settle as well.
+                settle_unpromoted_prefetch(&pump, &outcome);
             }
             // A prefetch starts no measurement (it paints nothing), but
             // once a painting request joins it, this track IS the
@@ -7496,6 +7492,23 @@ enum LyricsFetchOutcome {
     Fallback,
 }
 
+/// The one settle an unpromoted prefetch session owes its caller: its
+/// sweep ran with `defer_settle` set (the prefetch flag), so every settle
+/// gate inside the sweep held its own, and no fallback leg runs for it.
+fn settle_unpromoted_prefetch(pump: &LyricsPump, outcome: &LyricsFetchOutcome) {
+    let found_ids = match outcome {
+        LyricsFetchOutcome::Done(stored) => stored
+            .iter()
+            .filter_map(|result| result.source_id.clone())
+            .collect(),
+        LyricsFetchOutcome::Fallback => Vec::new(),
+    };
+    pump.progress(crate::lyrics_view::LyricsSweepEvent::Settled {
+        session: pump.session,
+        found_ids,
+    });
+}
+
 /// Which stored result a sweep settles on (`fetch.js:884-915` `_pick`):
 /// the filling result ranked first by the configured provider `order`
 /// (unknown ids last, arrival breaks ties), for the wanted slot (or,
@@ -7999,8 +8012,9 @@ async fn run_server_sweep(
         // overlay ignores `Settled` for a cached block (its phase is not
         // Fetching, and its timeline despawns regardless), but the app
         // ends the session on it (find-all toast, active/request fields,
-        // prefetch record). An unpromoted prefetch settles in its caller
-        // instead, once; a parked slot defers the settle until its leg.
+        // prefetch record). An unpromoted prefetch (`Done` or `Fallback`)
+        // settles in its caller instead, once; a parked slot defers the
+        // settle until its leg.
         if (!prefetch || promoted_now(pump))
             && !defer_settle
             && pump.pending_slot().is_none()
@@ -8022,14 +8036,19 @@ async fn run_server_sweep(
         return LyricsFetchOutcome::Done(stored);
     }
     let sweep_queue: Vec<String> = queue.clone();
-    pump.progress(LyricsSweepEvent::SessionStarted {
-        session,
-        kind,
-        queue_size: sweep_queue.len(),
-        reason,
-        title: request.query.title.clone(),
-        artist: request.query.artist.clone(),
-    });
+    // A request that already knew its queue opened the session before
+    // the lookups; starting it again here is a duplicate the manager
+    // drops, so only a roster-derived queue starts the session here.
+    if request.queue.is_none() {
+        pump.progress(LyricsSweepEvent::SessionStarted {
+            session,
+            kind,
+            queue_size: sweep_queue.len(),
+            reason,
+            title: request.query.title.clone(),
+            artist: request.query.artist.clone(),
+        });
+    }
     let body = crate::lyrics_server::SweepBody {
         uri: request.uri.clone(),
         info: crate::lyrics_server::track_info(&request.uri, &request.query),
@@ -12882,5 +12901,53 @@ mod tests {
         assert!(live.take("spotify:track:x", 1).is_empty());
         assert!(live.still_live("spotify:track:x", 3));
         assert!(live.waiters("spotify:track:x", 3).is_empty());
+    }
+
+    /// An unpromoted prefetch whose sweep returns `Done` settles exactly
+    /// once from its caller: the sweep ran with `defer_settle` set, so no
+    /// gate inside it emitted the settle, and without the caller's the
+    /// live block strands in Fetching until the TTL. `Fallback` settles
+    /// empty, also exactly once.
+    #[test]
+    fn an_unpromoted_prefetch_done_settles_exactly_once_from_its_caller() {
+        use crate::lyrics_view::LyricsSweepEvent;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let pump = LyricsPump {
+            events: sender,
+            uri: "spotify:track:x".to_string(),
+            generation: 42,
+            session: 42,
+            live_check: None,
+        };
+        let stored = crate::lyrics::FetchedLyrics {
+            source_id: Some("lrclib".to_string()),
+            ..Default::default()
+        };
+        settle_unpromoted_prefetch(&pump, &LyricsFetchOutcome::Done(vec![stored]));
+        let settled: Vec<_> = receiver.try_iter().collect();
+        assert_eq!(settled.len(), 1, "one settle for the Done outcome");
+        let found_ids = match &settled[0] {
+            Event::LyricsProgress {
+                generation: 42,
+                event:
+                    LyricsSweepEvent::Settled {
+                        session: 42,
+                        found_ids,
+                    },
+            } => found_ids,
+            other => panic!("expected the session 42 settle, got {other:?}"),
+        };
+        assert_eq!(found_ids, &vec!["lrclib".to_string()]);
+        settle_unpromoted_prefetch(&pump, &LyricsFetchOutcome::Fallback);
+        let settled: Vec<_> = receiver.try_iter().collect();
+        assert_eq!(settled.len(), 1, "one settle for the Fallback outcome");
+        let found_ids = match &settled[0] {
+            Event::LyricsProgress {
+                event: LyricsSweepEvent::Settled { found_ids, .. },
+                ..
+            } => found_ids,
+            other => panic!("expected a settle, got {other:?}"),
+        };
+        assert!(found_ids.is_empty());
     }
 }
