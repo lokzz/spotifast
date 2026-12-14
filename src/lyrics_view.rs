@@ -280,6 +280,13 @@ pub fn swap_offset(from: f32, to: f32, elapsed_ms: f64, duration_ms: f64) -> f32
 
 /// The centred stack's offset: the active row's centre lands in the middle
 /// of the viewport, less the next-up glide toward the incoming line.
+/// The viewport here is the lyric body frame below the header/tabs
+/// (the page and fullscreen callers pass that rect, not the whole
+/// window), matching the reference compact page, which centres on its
+/// lyrics container's height (`container.clientHeight / 2` less the
+/// active row's centre, final_v4 Pages.js `SyncedLyricsPage` layout)
+/// — so the active line sits below the window's centre by design,
+/// and no window-centre or offset setting exists in the reference.
 pub fn centred_stack_offset(
     viewport_height: f32,
     active_top: f32,
