@@ -1482,6 +1482,8 @@ pub enum Action {
     ClearLyricsOverlay,
     /// Run the debug fake overlay (synthetic provider block).
     RunFakeOverlay,
+    /// Clear the in-memory lyrics track store (not the disk cache).
+    ClearLyricsMemoryCache,
     /// The blank space between lyric lines, in points.
     SetLyricsLineSpacing(f32),
     LoadMoreArtistAlbums(String),

@@ -2293,6 +2293,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     let mut reset_template = false;
     let mut reset_flare = false;
     let mut new_debug: Option<bool> = None;
+    let mut clear_cache = false;
 
     let ctx = ui.ctx().clone();
     // The demo's dropdown capture presets the Alignment popup open.
@@ -2629,6 +2630,25 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                                 + step_delta(minus, plus, 5.0) as i32)
                                                 .clamp(0, 100) as u32,
                                         );
+                                    }
+                                },
+                            );
+
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Clear Memory Cache"),
+                                Some("Loaded lyrics are cached in memory for faster reloading. Press this button to clear the cached lyrics from memory."),
+                                |ui| {
+                                    if theme::pill_button(
+                                        ui,
+                                        palette,
+                                        &gettext(locale, "Clear memory cache"),
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        clear_cache = true;
                                     }
                                 },
                             );
@@ -3201,6 +3221,9 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     }
     if let Some(on) = new_debug {
         app.actions.push(Action::SetLyricsDebugButton(on));
+    }
+    if clear_cache {
+        app.actions.push(Action::ClearLyricsMemoryCache);
     }
     if let Some(order) = reordered {
         app.actions.push(Action::SetLyricsServerProviders(order));

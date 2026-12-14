@@ -16096,6 +16096,20 @@ impl App {
             Action::ClearLyricsOverlay => {
                 self.lyrics_overlay.blocks.clear();
             }
+            Action::ClearLyricsMemoryCache => {
+                // The reference's Clear Memory Cache (Settings.js:
+                // 1237-1246): loaded lyrics leave memory at once; the
+                // disk cache is untouched, so the re-request below
+                // re-seeds from it like any revisit.
+                self.lyrics_tracks.clear();
+                self.lyrics_track_order.clear();
+                self.lyrics_track = Default::default();
+                self.lyrics_conversions.clear();
+                self.lyrics_language_cache = None;
+                self.lyrics_tempo_cache.clear();
+                self.lyrics_retries = 0;
+                self.request_lyrics();
+            }
             Action::RunFakeOverlay => {
                 // The reference's testOverlay (OverlayManager.js:856):
                 // a synthetic block over the test provider list. A
