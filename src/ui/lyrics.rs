@@ -2023,11 +2023,13 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
     // measured — never the pinned value it would use while on.
     let shown_tempo = live_tempo.map(|period| period as f32);
     let font_size = crate::settings::clamp_lyrics_font_size(settings.lyrics_font_size);
+    let char_height = crate::settings::clamp_lyrics_char_height(settings.lyrics_char_height);
     let mut new_centred: Option<bool> = None;
     let mut new_track: Option<i32> = None;
     let mut new_tempo_on: Option<bool> = None;
     let mut new_tempo: Option<f32> = None;
     let mut new_font: Option<f32> = None;
+    let mut new_char_height: Option<f32> = None;
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-adjustments-menu"))
         .default_open(demo_lyrics_menu(app, "lyrics-adjustments-menu"))
@@ -2052,6 +2054,20 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                         );
                         if minus || plus {
                             new_font = Some(font_size + step_delta(minus, plus, 4.0));
+                        }
+                    });
+                    panel_row(ui, palette, locale, &gettext(locale, "Char height"), |ui| {
+                        let (minus, plus) = panel_stepper(
+                            ui,
+                            palette,
+                            &format!("{char_height:.1}x"),
+                            &gettext(locale, "Decrease"),
+                            &gettext(locale, "Increase"),
+                        );
+                        if minus || plus {
+                            new_char_height = Some(crate::settings::clamp_lyrics_char_height(
+                                char_height + step_delta(minus, plus, 0.1),
+                            ));
                         }
                     });
                     panel_row(ui, palette, locale, &gettext(locale, "Track delay"), |ui| {
@@ -2113,6 +2129,9 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
     }
     if let Some(size) = new_font {
         app.actions.push(Action::SetLyricsFontSize(size));
+    }
+    if let Some(height) = new_char_height {
+        app.actions.push(Action::SetLyricsCharHeight(height));
     }
 }
 
@@ -2283,6 +2302,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     let font_size = crate::settings::clamp_lyrics_font_size(settings.lyrics_font_size);
     let line_spacing = crate::settings::clamp_lyrics_line_spacing(settings.lyrics_line_spacing);
     let char_spacing = crate::settings::clamp_lyrics_char_spacing(settings.lyrics_char_spacing);
+    let char_height = crate::settings::clamp_lyrics_char_height(settings.lyrics_char_height);
     let global_delay = crate::settings::clamp_lyrics_delay_ms(settings.lyrics_global_delay_ms);
     let nextup = crate::settings::clamp_lyrics_nextup_time(settings.lyrics_nextup_time);
     let alignment = settings.lyrics_alignment;
@@ -2324,6 +2344,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     let mut new_font: Option<f32> = None;
     let mut new_line_spacing: Option<f32> = None;
     let mut new_char_spacing: Option<f32> = None;
+    let mut new_char_height: Option<f32> = None;
     let mut new_nextup: Option<f32> = None;
     let mut new_alignment: Option<LyricsAlignment> = None;
     let mut new_fullscreen_key: Option<String> = None;
@@ -2531,6 +2552,28 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                         new_char_spacing = Some(
                                             crate::settings::clamp_lyrics_char_spacing(
                                                 char_spacing + step_delta(minus, plus, 0.1),
+                                            ),
+                                        );
+                                    }
+                                },
+                            );
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Char height"),
+                                Some("Glyph height in lyric lines. 1.0 is the font's natural height."),
+                                |ui| {
+                                    let (minus, plus) = panel_stepper(
+                                        ui,
+                                        palette,
+                                        &format!("{char_height:.1}x"),
+                                        &gettext(locale, "Decrease"),
+                                        &gettext(locale, "Increase"),
+                                    );
+                                    if minus || plus {
+                                        new_char_height = Some(
+                                            crate::settings::clamp_lyrics_char_height(
+                                                char_height + step_delta(minus, plus, 0.1),
                                             ),
                                         );
                                     }
@@ -3400,6 +3443,9 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     }
     if let Some(spacing) = new_char_spacing {
         app.actions.push(Action::SetLyricsCharSpacing(spacing));
+    }
+    if let Some(height) = new_char_height {
+        app.actions.push(Action::SetLyricsCharHeight(height));
     }
     if let Some(seconds) = new_nextup {
         app.actions.push(Action::SetLyricsNextupTime(seconds));
@@ -4446,7 +4492,7 @@ fn char_space_advance(space_width: f32, multiplier: f32) -> f32 {
 /// vertex x positions would stretch or squeeze the letter shapes
 /// themselves. Instead each glyph's vertices are moved by the same
 /// delta its position moves (`pos.x * (multiplier - 1)`), leaving
-/// every inside-glyph offset — the ink — exactly as shaped. Vertex
+/// every inside-glyph offset, the ink, exactly as shaped. Vertex
 /// ranges come from `Glyph::first_vertex` (the mesh is built glyph by
 /// glyph in `row.glyphs` order, extra combining glyphs right after
 /// their owner, so each range runs to the next glyph's first vertex).
@@ -4454,12 +4500,25 @@ fn char_space_advance(space_width: f32, multiplier: f32) -> f32 {
 /// this one function serves every layout path (word-by-word, karaoke,
 /// ruby, RTL whole-line) with the multiplier semantics the wrap and
 /// pitch maths already assume, and shaping is untouched either way.
+///
+/// `char_height` is the matching vertical multiplier, and unlike
+/// spacing it does stretch the ink: glyph positions and mesh vertices
+/// scale in Y around the row's topmost glyph position (the `scaled`
+/// growth anchor, which for a uniform row is its baseline), and the
+/// glyph height metrics and uv rect Y follow. Horizontal advances,
+/// wrap and pitch maths are untouched, and so are the line boxes:
+/// `row.size.y` and the galley rect height stay natural, so taller
+/// ink overflows its line box instead of moving neighbour lines,
+/// exactly as a paint-time growth scale already may. At 1.0 both
+/// multipliers leave the galley byte-identical to the natural layout.
 fn char_spaced(
     galley: std::sync::Arc<egui::Galley>,
     multiplier: f32,
+    char_height: f32,
 ) -> std::sync::Arc<egui::Galley> {
     let multiplier = crate::settings::clamp_lyrics_char_spacing(multiplier);
-    if multiplier == 1.0 {
+    let vertical = crate::settings::clamp_lyrics_char_height(char_height);
+    if multiplier == 1.0 && vertical == 1.0 {
         return galley;
     }
     let mut galley = (*galley).clone();
@@ -4469,6 +4528,14 @@ fn char_spaced(
         // the letters where they were drawn and spread only the gaps.
         placed.pos.x *= multiplier;
         let row = std::sync::Arc::make_mut(&mut placed.row);
+        // The vertical anchor, in row-local coordinates like both the
+        // glyph positions and the mesh vertices: the topmost glyph
+        // position in the row (the same anchor `scaled` grows from).
+        let row_top = row
+            .glyphs
+            .iter()
+            .map(|glyph| glyph.pos.y)
+            .fold(f32::INFINITY, f32::min);
         let vertex_count = row.visuals.mesh.vertices.len();
         let starts: Vec<usize> = row
             .glyphs
@@ -4480,6 +4547,15 @@ fn char_spaced(
             deltas.push(glyph.pos.x * (multiplier - 1.0));
             glyph.pos.x *= multiplier;
             glyph.advance_width *= multiplier;
+            if vertical != 1.0 && row_top.is_finite() {
+                glyph.pos.y = row_top + (glyph.pos.y - row_top) * vertical;
+                glyph.line_height *= vertical;
+                glyph.font_ascent *= vertical;
+                glyph.font_face_ascent *= vertical;
+                glyph.font_face_height *= vertical;
+                glyph.uv_rect.offset.y *= vertical;
+                glyph.uv_rect.size.y *= vertical;
+            }
         }
         // Recompute the bounds from the shifted glyph vertices rather
         // than scaling the old ones: a shifted glyph's ink edge moves
@@ -4493,9 +4569,12 @@ fn char_spaced(
                 .unwrap_or(vertex_count)
                 .min(vertex_count)
                 .max(start);
-            if *delta != 0.0 {
-                for vertex in &mut row.visuals.mesh.vertices[start..end] {
+            for vertex in &mut row.visuals.mesh.vertices[start..end] {
+                if *delta != 0.0 {
                     vertex.pos.x += delta;
+                }
+                if vertical != 1.0 && row_top.is_finite() {
+                    vertex.pos.y = row_top + (vertex.pos.y - row_top) * vertical;
                 }
             }
             for vertex in &row.visuals.mesh.vertices[start..end] {
@@ -4515,6 +4594,12 @@ fn char_spaced(
             None => {
                 row.visuals.mesh_bounds.min.x *= multiplier;
                 row.visuals.mesh_bounds.max.x *= multiplier;
+                if vertical != 1.0 && row_top.is_finite() {
+                    row.visuals.mesh_bounds.min.y =
+                        row_top + (row.visuals.mesh_bounds.min.y - row_top) * vertical;
+                    row.visuals.mesh_bounds.max.y =
+                        row_top + (row.visuals.mesh_bounds.max.y - row_top) * vertical;
+                }
             }
         }
         row.size.x *= multiplier;
@@ -4538,6 +4623,7 @@ fn layout_word_rows(
     wrap: f32,
     scale: f32,
     char_spacing: f32,
+    char_height: f32,
 ) -> WordRows {
     #[cfg(test)]
     count_row_layout();
@@ -4552,7 +4638,7 @@ fn layout_word_rows(
         let spaced_wrap = wrap.max(1.0) / crate::settings::clamp_lyrics_char_spacing(char_spacing);
         let laid = crate::bidi::layout(painter, text, font, color, spaced_wrap, usize::MAX, None);
         let ungrown_rows: Vec<f32> = laid.rows.iter().map(|row| row.row.size.y).collect();
-        let galley = scaled(char_spaced(laid, char_spacing), scale);
+        let galley = scaled(char_spaced(laid, char_spacing, char_height), scale);
         // One galley per wrapped row: each keeps the row's reordered
         // glyphs but starts at the origin, so the painter's alignment
         // positions every row on its own instead of hanging short rows
@@ -4602,6 +4688,7 @@ fn layout_word_rows(
             let unscaled = char_spaced(
                 crate::bidi::layout_line(painter, piece.to_string(), font.clone(), color),
                 char_spacing,
+                char_height,
             );
             let ungrown_height = unscaled.size().y;
             let galley = scaled(unscaled, scale);
@@ -4691,6 +4778,7 @@ fn layout_ruby_rows(
     wrap: f32,
     scale: f32,
     char_spacing: f32,
+    char_height: f32,
 ) -> WordRows {
     let spacing = crate::settings::clamp_lyrics_char_spacing(char_spacing);
     let wrap_scaled = wrap.max(1.0) * scale;
@@ -4717,6 +4805,7 @@ fn layout_ruby_rows(
                 char_spaced(
                     painter.layout_no_wrap(reading.clone(), reading_font.clone(), color),
                     char_spacing,
+                    char_height,
                 ),
                 scale,
             )
@@ -4754,7 +4843,7 @@ fn layout_ruby_rows(
     for (row_index, text) in rows.iter().enumerate() {
         let unscaled = crate::bidi::layout_line(painter, text.clone(), font.clone(), color);
         let ungrown_text = unscaled.size().y;
-        let galley = scaled(char_spaced(unscaled, char_spacing), scale);
+        let galley = scaled(char_spaced(unscaled, char_spacing, char_height), scale);
         height += galley.size().y;
         ungrown_height += ungrown_text;
         if ruby_heights[row_index] > 0.0 {
@@ -4804,6 +4893,7 @@ struct VisualKey {
     width: u32,
     font: u32,
     char_spacing: u32,
+    char_height: u32,
     karaoke: bool,
 }
 
@@ -4911,6 +5001,7 @@ fn layout_text_row(
     stacked_color: Color32,
     below_color: Color32,
     char_spacing: f32,
+    char_height: f32,
 ) -> RowVisual {
     // Fixed layout: drawn at the quiet size, wrapped at the full width,
     // scaled only at paint. Growing can then never rewrap the line.
@@ -4932,6 +5023,7 @@ fn layout_text_row(
             wrap,
             scale,
             char_spacing,
+            char_height,
         );
         ungrown += rows.ungrown_height;
         visual.main_width = rows.row_widths.iter().copied().fold(0.0f32, f32::max);
@@ -4950,6 +5042,7 @@ fn layout_text_row(
             wrap,
             scale,
             char_spacing,
+            char_height,
         );
         ungrown += rows.ungrown_height;
         visual.main_width = rows.row_widths.iter().copied().fold(0.0f32, f32::max);
@@ -4974,6 +5067,7 @@ fn layout_text_row(
                     wrap,
                     scale,
                     char_spacing,
+                    char_height,
                 )
             }
             RichText::Plain(text) => layout_word_rows(
@@ -4984,6 +5078,7 @@ fn layout_text_row(
                 wrap,
                 scale,
                 char_spacing,
+                char_height,
             ),
         };
         ungrown += 2.0 + rows.ungrown_height;
@@ -5003,6 +5098,7 @@ fn layout_text_row(
                     wrap,
                     scale,
                     char_spacing,
+                    char_height,
                 )
             }
             RichText::Plain(text) => layout_word_rows(
@@ -5013,6 +5109,7 @@ fn layout_text_row(
                 wrap,
                 scale,
                 char_spacing,
+                char_height,
             ),
         };
         ungrown += 2.0 + rows.ungrown_height;
@@ -5035,6 +5132,7 @@ fn layout_karaoke_row(
     grown: f32,
     below_color: Color32,
     char_spacing: f32,
+    char_height: f32,
 ) -> RowVisual {
     #[cfg(test)]
     count_row_layout();
@@ -5067,6 +5165,7 @@ fn layout_karaoke_row(
             let unscaled = char_spaced(
                 crate::bidi::layout_line(painter, piece.to_string(), font.clone(), Color32::WHITE),
                 char_spacing,
+                char_height,
             );
             let ungrown_height = unscaled.size().y;
             let galley = scaled(unscaled, scale);
@@ -5173,6 +5272,7 @@ fn layout_karaoke_row(
             width,
             scale,
             char_spacing,
+            char_height,
         );
         ungrown += 2.0 + rows.ungrown_height;
         height += 2.0 + rows.height;
@@ -5805,6 +5905,7 @@ fn centred_stack(
         app.settings.lyrics_line_spacing,
     );
     let char_spacing = crate::settings::clamp_lyrics_char_spacing(app.settings.lyrics_char_spacing);
+    let char_height = crate::settings::clamp_lyrics_char_height(app.settings.lyrics_char_height);
     // First pass: heights (padding rows take one nominal line; hidden
     // pauses take none; real rows account their sub-lines).
     struct Prepared {
@@ -5846,6 +5947,7 @@ fn centred_stack(
                     colours.quiet,
                     colours.quiet,
                     char_spacing,
+                    char_height,
                 ),
                 TimedRow::Kara(line, below) => layout_karaoke_row(
                     &painter,
@@ -5856,6 +5958,7 @@ fn centred_stack(
                     grown,
                     colours.quiet,
                     char_spacing,
+                    char_height,
                 ),
             };
             prepared.push(Prepared {
@@ -5912,6 +6015,7 @@ fn centred_stack(
                 main_color.gamma_multiply(0.85),
                 main_color_resolved(main_color, colours),
                 char_spacing,
+                char_height,
             ),
             TimedRow::Kara(line, below) => layout_karaoke_row(
                 &painter,
@@ -5922,6 +6026,7 @@ fn centred_stack(
                 grown,
                 colours.quiet.gamma_multiply(0.5),
                 char_spacing,
+                char_height,
             ),
         };
         let content_height = if row.pause() {
@@ -6340,6 +6445,7 @@ fn scrolling_list(
 ) {
     let _ = palette;
     let char_spacing = crate::settings::clamp_lyrics_char_spacing(app.settings.lyrics_char_spacing);
+    let char_height = crate::settings::clamp_lyrics_char_height(app.settings.lyrics_char_height);
     let spacing_delta = line_spacing_delta(app.settings.lyrics_line_spacing);
     let animation = crate::motion::scroll(ui.ctx(), 0.45);
     let was_unpositioned = app.lyrics_line_shown.is_none();
@@ -6353,6 +6459,7 @@ fn scrolling_list(
         width: content.width().to_bits(),
         font: font_size.to_bits(),
         char_spacing: char_spacing.to_bits(),
+        char_height: char_height.to_bits(),
         karaoke,
     };
     let padding = (content.height() / 2.0 - 99.0 - font_size).max(24.0);
@@ -6403,6 +6510,7 @@ fn scrolling_list(
                                 main_color.gamma_multiply(0.85),
                                 main_color_resolved(main_color, colours),
                                 char_spacing,
+                                char_height,
                             )
                         },
                     ),
@@ -6423,6 +6531,7 @@ fn scrolling_list(
                                 1.0,
                                 colours.quiet.gamma_multiply(0.5),
                                 char_spacing,
+                                char_height,
                             )
                         },
                     ),
@@ -6468,6 +6577,7 @@ fn scrolling_list(
                                         effective.gamma_multiply(0.85),
                                         main_color_resolved(effective, colours),
                                         char_spacing,
+                                        char_height,
                                     )
                                 },
                             ),
@@ -6614,11 +6724,13 @@ fn unsynced_rows(
     let padding = (content.height() / 2.0 - 99.0 - font_size).max(24.0);
     let cache_id = ui.make_persistent_id(("lyric-row-visuals", "unsynced"));
     let char_spacing = crate::settings::clamp_lyrics_char_spacing(app.settings.lyrics_char_spacing);
+    let char_height = crate::settings::clamp_lyrics_char_height(app.settings.lyrics_char_height);
     let visual_key = VisualKey {
         uri: lines_fingerprint(rows),
         width: content.width().to_bits(),
         font: font_size.to_bits(),
         char_spacing: char_spacing.to_bits(),
+        char_height: char_height.to_bits(),
         karaoke: false,
     };
     let mut child = ui.new_child(UiBuilder::new().max_rect(content));
@@ -6650,6 +6762,7 @@ fn unsynced_rows(
                             palette.text.gamma_multiply(0.85),
                             palette.text.gamma_multiply(0.5),
                             char_spacing,
+                            char_height,
                         )
                     },
                 );
@@ -8078,6 +8191,7 @@ mod tests {
                     egui::Color32::WHITE,
                     egui::Color32::WHITE,
                     1.0,
+                    1.0,
                 );
                 assert!(
                     visual.word_row_widths.len() > 1,
@@ -8313,6 +8427,7 @@ mod tests {
                 2000.0,
                 1.0,
                 1.0,
+                1.0,
             );
             // Reordering moves runs without changing glyph order, so
             // reading order is the glyphs' x positions.
@@ -8366,6 +8481,7 @@ mod tests {
                 1.0,
                 egui::Color32::GRAY,
                 1.0,
+                1.0,
             );
             assert_eq!(
                 rows.word_indices,
@@ -8394,6 +8510,7 @@ mod tests {
                     crate::theme::bold(32.0),
                     egui::Color32::WHITE,
                     200.0,
+                    1.0,
                     1.0,
                     1.0,
                 );
@@ -8480,6 +8597,7 @@ mod tests {
                     4000.0,
                     1.0,
                     spacing,
+                    1.0,
                 );
                 rows.words[0].0.rows[0].visuals.mesh_bounds.width()
             };
@@ -8537,6 +8655,7 @@ mod tests {
                     egui::Color32::WHITE,
                     egui::Color32::WHITE,
                     multiplier,
+                    1.0,
                 )
                 .main_width
             };
@@ -8558,6 +8677,79 @@ mod tests {
                 (narrow / natural - 0.3).abs() < 0.02,
                 "0.3 width ratio {} (narrow {narrow}, natural {natural})",
                 narrow / natural
+            );
+        })
+        .textures_delta
+        .clear();
+    }
+
+    /// The character-height multiplier stretches glyph ink vertically
+    /// only: the mesh height follows the multiplier at both ends of its
+    /// range (and the clamp bounds it), while glyph advances, line
+    /// widths and the line box heights stay natural, so neighbour
+    /// lines never move.
+    #[test]
+    fn char_height_scales_ink_height_without_moving_advances_or_line_box() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = crate::theme::bold(32.0);
+            let laid = |height: f32| {
+                super::layout_word_rows(
+                    ui.painter(),
+                    "tracking",
+                    font.clone(),
+                    egui::Color32::WHITE,
+                    4000.0,
+                    1.0,
+                    1.0,
+                    height,
+                )
+            };
+            let natural = laid(1.0);
+            let natural_ink = natural.words[0].0.rows[0].visuals.mesh_bounds;
+            let natural_advance = natural.words[0].0.rows[0].row.glyphs[0].advance_width;
+            for height in [0.3f32, 3.0] {
+                let rows = laid(height);
+                let ink = rows.words[0].0.rows[0].visuals.mesh_bounds;
+                assert!(
+                    (ink.height() / natural_ink.height() - height).abs() < 0.02,
+                    "ink height at {height} is {}, expected {}x the natural {}",
+                    ink.height(),
+                    height,
+                    natural_ink.height()
+                );
+                assert!(
+                    (ink.width() - natural_ink.width()).abs() < 0.01,
+                    "ink width moved at height {height}: {} vs {}",
+                    ink.width(),
+                    natural_ink.width()
+                );
+                let advance = rows.words[0].0.rows[0].row.glyphs[0].advance_width;
+                assert!(
+                    (advance - natural_advance).abs() < 0.01,
+                    "glyph advance moved at height {height}: {advance} vs {natural_advance}"
+                );
+                assert!(
+                    (rows.row_widths[0] - natural.row_widths[0]).abs() < 0.01,
+                    "line width moved at height {height}"
+                );
+                assert!(
+                    (rows.height - natural.height).abs() < 0.01,
+                    "line box height moved at height {height}: {} vs {}",
+                    rows.height,
+                    natural.height
+                );
+                assert!(
+                    (rows.ungrown_height - natural.ungrown_height).abs() < 0.01,
+                    "ungrown height moved at height {height}"
+                );
+            }
+            let clamped = laid(99.0);
+            let clamped_ink = clamped.words[0].0.rows[0].visuals.mesh_bounds;
+            assert!(
+                (clamped_ink.height() / natural_ink.height() - 3.0).abs() < 0.02,
+                "an out-of-range height was not clamped to 3.0"
             );
         })
         .textures_delta
@@ -9983,6 +10175,7 @@ mod tests {
                     egui::Color32::GRAY,
                     egui::Color32::GRAY,
                     1.0,
+                    1.0,
                 );
                 super::paint_row(
                     ui.painter(),
@@ -10046,6 +10239,7 @@ mod tests {
                 120.0,
                 1.0,
                 1.0,
+                1.0,
             );
             assert!(
                 rows.row_widths.len() >= 2,
@@ -10097,6 +10291,7 @@ mod tests {
                     column,
                     1.0,
                     spacing,
+                    1.0,
                 );
                 assert!(
                     rows.row_widths.len() > 1,
@@ -10116,6 +10311,7 @@ mod tests {
                 font,
                 egui::Color32::WHITE,
                 column,
+                1.0,
                 1.0,
                 1.0,
             );
@@ -10158,6 +10354,7 @@ mod tests {
                                 egui::Color32::WHITE,
                                 width,
                                 scale,
+                                1.0,
                                 1.0,
                             );
                             assert!(
@@ -10253,6 +10450,7 @@ mod tests {
                 32.0,
                 1.0,
                 egui::Color32::GRAY,
+                1.0,
                 1.0,
             );
             assert!(rows.word_row_widths.len() > 2, "the long word did not wrap");
@@ -10380,6 +10578,7 @@ mod tests {
                     egui::Color32::WHITE,
                     egui::Color32::WHITE,
                     egui::Color32::WHITE,
+                    1.0,
                     1.0,
                 );
                 let rows = visual.word_row_widths.len();

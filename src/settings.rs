@@ -199,6 +199,27 @@ fn is_default_lyrics_char_spacing(value: &f32) -> bool {
     *value == LYRICS_CHAR_SPACING_DEFAULT
 }
 
+/// The lyric character-height multiplier's range (step 0.1 in the
+/// control); 1.0 is the font's natural glyph heights. It scales glyphs
+/// vertically only: advances, spacing and font size are untouched.
+pub const LYRICS_CHAR_HEIGHT_MIN: f32 = 0.3;
+pub const LYRICS_CHAR_HEIGHT_MAX: f32 = 3.0;
+pub const LYRICS_CHAR_HEIGHT_DEFAULT: f32 = 1.0;
+
+/// Keeps a lyric character-height multiplier inside its range; a broken
+/// value reads as the natural default.
+pub fn clamp_lyrics_char_height(multiplier: f32) -> f32 {
+    if multiplier.is_finite() {
+        multiplier.clamp(LYRICS_CHAR_HEIGHT_MIN, LYRICS_CHAR_HEIGHT_MAX)
+    } else {
+        LYRICS_CHAR_HEIGHT_DEFAULT
+    }
+}
+
+fn is_default_lyrics_char_height(value: &f32) -> bool {
+    *value == LYRICS_CHAR_HEIGHT_DEFAULT
+}
+
 /// Keeps a tempo-override pin inside its range; a broken value reads as
 /// the reference default.
 pub fn clamp_lyrics_tempo_value(seconds: f32) -> f32 {
@@ -672,6 +693,13 @@ pub struct Settings {
         skip_serializing_if = "is_default_lyrics_char_spacing"
     )]
     pub lyrics_char_spacing: f32,
+    /// Lyric character-height multiplier (1.0 = the font's natural
+    /// glyph heights on every lyric line; advances unchanged).
+    #[serde(
+        default = "default_lyrics_char_height",
+        skip_serializing_if = "is_default_lyrics_char_height"
+    )]
+    pub lyrics_char_height: f32,
     /// Show the debug (bug) button in the lyrics config cluster.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lyrics_debug_button: bool,
@@ -960,6 +988,7 @@ impl Default for Settings {
             lyrics_tempo_override: false,
             lyrics_tempo_value: LYRICS_TEMPO_VALUE_DEFAULT,
             lyrics_char_spacing: LYRICS_CHAR_SPACING_DEFAULT,
+            lyrics_char_height: LYRICS_CHAR_HEIGHT_DEFAULT,
             lyrics_debug_button: false,
             lyrics_overlay_no_remove: false,
             lyrics_overlay_debug: false,
@@ -1115,6 +1144,10 @@ fn default_lyrics_tempo_value() -> f32 {
 
 fn default_lyrics_char_spacing() -> f32 {
     LYRICS_CHAR_SPACING_DEFAULT
+}
+
+fn default_lyrics_char_height() -> f32 {
+    LYRICS_CHAR_HEIGHT_DEFAULT
 }
 
 /// The server base URL to actually call: trimmed, no trailing slash, and
@@ -1556,10 +1589,11 @@ impl ManualProxy {
 #[cfg(test)]
 mod tests {
     use super::{
-        HomeSection, QUEUE_ROW_SCALE_MAX, QUEUE_ROW_SCALE_MIN, Settings, clamp_lyrics_char_spacing,
-        clamp_lyrics_delay_ms, clamp_lyrics_detect_threshold, clamp_lyrics_font_size,
-        clamp_lyrics_line_spacing, clamp_lyrics_lines, clamp_lyrics_nextup_time,
-        clamp_lyrics_tempo_value, clamp_queue_scale, lyrics_server_base_url,
+        HomeSection, QUEUE_ROW_SCALE_MAX, QUEUE_ROW_SCALE_MIN, Settings, clamp_lyrics_char_height,
+        clamp_lyrics_char_spacing, clamp_lyrics_delay_ms, clamp_lyrics_detect_threshold,
+        clamp_lyrics_font_size, clamp_lyrics_line_spacing, clamp_lyrics_lines,
+        clamp_lyrics_nextup_time, clamp_lyrics_tempo_value, clamp_queue_scale,
+        lyrics_server_base_url,
     };
 
     #[test]
@@ -1967,6 +2001,7 @@ mod tests {
         assert!(!old.lyrics_tempo_override);
         assert_eq!(old.lyrics_tempo_value, super::LYRICS_TEMPO_VALUE_DEFAULT);
         assert_eq!(old.lyrics_char_spacing, super::LYRICS_CHAR_SPACING_DEFAULT);
+        assert_eq!(old.lyrics_char_height, super::LYRICS_CHAR_HEIGHT_DEFAULT);
         assert!(old.lyrics_server_enabled, "the server is on by default");
         assert_eq!(old.lyrics_server_url, super::DEFAULT_LYRICS_SERVER_URL);
 
@@ -1996,6 +2031,13 @@ mod tests {
         assert_eq!(
             clamp_lyrics_char_spacing(f32::NAN),
             super::LYRICS_CHAR_SPACING_DEFAULT
+        );
+        assert_eq!(clamp_lyrics_char_height(9.0), 3.0);
+        assert_eq!(clamp_lyrics_char_height(0.0), 0.3);
+        assert_eq!(clamp_lyrics_char_height(1.0), 1.0);
+        assert_eq!(
+            clamp_lyrics_char_height(f32::NAN),
+            super::LYRICS_CHAR_HEIGHT_DEFAULT
         );
 
         let mut settings = Settings::default();

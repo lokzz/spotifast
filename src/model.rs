@@ -1461,6 +1461,8 @@ pub enum Action {
     SetLyricsTempoValue(f32),
     /// Lyric character-spacing multiplier (1.0 = natural).
     SetLyricsCharSpacing(f32),
+    /// Lyric character-height multiplier (1.0 = natural).
+    SetLyricsCharHeight(f32),
     /// Whether lyrics come from the Provider Server first.
     SetLyricsServerEnabled(bool),
     /// The Provider Server base URL.

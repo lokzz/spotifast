@@ -15975,6 +15975,11 @@ impl App {
                     crate::settings::clamp_lyrics_char_spacing(multiplier);
                 self.mark_settings_dirty();
             }
+            Action::SetLyricsCharHeight(multiplier) => {
+                self.settings.lyrics_char_height =
+                    crate::settings::clamp_lyrics_char_height(multiplier);
+                self.mark_settings_dirty();
+            }
             Action::SetLyricsServerEnabled(on) => {
                 self.settings.lyrics_server_enabled = on;
                 self.mark_settings_dirty();
