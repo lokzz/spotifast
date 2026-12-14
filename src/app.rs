@@ -3559,6 +3559,7 @@ impl App {
                     cached: _,
                     late,
                 } => {
+                    let lock = self.settings.lyrics_mode_lock;
                     if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
                         // A late result's fate is decided against the
                         // screen it lands on, before it joins the store.
@@ -3587,6 +3588,16 @@ impl App {
                             };
                             self.toast(message);
                         }
+                    } else if let Some(track) = self.lyrics_tracks.get_mut(&uri) {
+                        // Superseded and late results ingest into that
+                        // track's in-memory store regardless of
+                        // generation (`store.js:138-142,156-165`): data
+                        // is data. Only display/queue rights are
+                        // generation-guarded, and a non-current track
+                        // paints nothing and toasts nothing. A track with
+                        // no store (evicted) drops the result, as the
+                        // reference's no-record ingest does.
+                        Self::store_result_into_track(track, lock, result);
                     }
                 }
                 Event::LyricsRoster { roster, meta } => {
@@ -5247,6 +5258,31 @@ impl App {
     /// earlier result from the same source, retiring its miss stamps for
     /// the slots it fills, and re-deriving which result is displayed.
     pub fn store_lyrics_result(&mut self, result: crate::lyrics::FetchedLyrics) {
+        let before = self.lyrics_track.displayed_id.clone();
+        Self::store_result_into_track(
+            &mut self.lyrics_track,
+            self.settings.lyrics_mode_lock,
+            result,
+        );
+        if self.lyrics_track.displayed_id != before {
+            // A conversion belongs to one provider's lines; a different
+            // display must never repaint the old provider's text.
+            self.lyrics_conversions.clear();
+            self.lyrics_language_cache = None;
+        }
+    }
+
+    /// Stores one result into any track's store (current or stashed),
+    /// replacing any earlier result from the same source, retiring its
+    /// miss stamps for the slots it fills, and re-deriving that track's
+    /// displayed pick. Late and superseded results ingest here
+    /// regardless of generation: data is data (`store.js:138-142`);
+    /// only display/queue rights are generation-guarded, by callers.
+    fn store_result_into_track(
+        track: &mut TrackLyrics,
+        lock: Option<crate::lyrics::LyricsMode>,
+        result: crate::lyrics::FetchedLyrics,
+    ) {
         let id = result.source_id.clone();
         let filled: Vec<crate::lyrics::LyricsMode> = crate::lyrics::LyricsMode::ALL
             .into_iter()
@@ -5255,33 +5291,31 @@ impl App {
         // A fallback result answers the synthetic "fallback" row: clear any
         // stamp left by older builds so it cannot haunt later cache blocks.
         if result.fallback {
-            self.lyrics_track
-                .misses
-                .retain(|miss| miss.id != "fallback");
+            track.misses.retain(|miss| miss.id != "fallback");
         }
-        if let Some(existing) = self
-            .lyrics_track
+        if let Some(existing) = track
             .results
             .iter_mut()
             .find(|held| held.source_id == id && id.is_some())
         {
             *existing = result;
         } else {
-            self.lyrics_track.results.push(result);
+            track.results.push(result);
         }
-        self.lyrics_track.empty_at = None;
+        track.empty_at = None;
         if let Some(id) = &id {
-            self.lyrics_track
+            track
                 .misses
                 .retain(|miss| !(miss.id == *id && filled.contains(&miss.slot)));
         }
-        let before = self.lyrics_track.displayed_id.clone();
-        self.refresh_lyrics_displayed();
-        if self.lyrics_track.displayed_id != before {
-            // A conversion belongs to one provider's lines; a different
-            // display must never repaint the old provider's text.
-            self.lyrics_conversions.clear();
-            self.lyrics_language_cache = None;
+        if let Some(mode) = crate::lyrics_view::derive_mode(track.explicit_mode, lock, |mode| {
+            track.results.iter().any(|r| r.fills(mode))
+        }) && let Some(picked) = crate::lyrics_view::pick_result(
+            &track.results,
+            track.displayed_id.as_deref(),
+            mode,
+        ) {
+            track.displayed_id = picked.source_id.clone();
         }
     }
 
@@ -5446,24 +5480,12 @@ impl App {
         reason: crate::lyrics_view::FetchReason,
         captured_promotion: Option<u64>,
     ) {
-        // A painting request joins any open session for this track
-        // (`fetch.js:585-589`): a recorded prefetch promotion, or the
-        // session this track is already searching in. Only a painting
-        // request that starts its own sweep supersedes the running one:
-        // its overlay block turns cancelled (its deletion still waits
-        // for its own settle).
-        let joins_live = !prefetch
-            && (captured_promotion.is_some()
-                || (self.lyrics_uri.as_deref() == Some(uri.as_str())
-                    && self.lyrics_searching()));
-        if !prefetch && !joins_live && self.lyrics_searching() {
-            let previous = self.lyrics_active_session.unwrap_or(self.lyrics_generation);
-            let now_ms = self.lyrics_now_ms();
-            self.lyrics_overlay.apply(
-                &crate::lyrics_view::LyricsSweepEvent::Superseded { session: previous },
-                now_ms,
-            );
-        }
+        // No synchronous supersede here: a superseded session marks
+        // itself when its own sweep finishes (`fetch.js:228-246`), and
+        // its rows keep updating until then. A painting request joins
+        // any open session for this track instead (`fetch.js:585-589`):
+        // a recorded prefetch promotion, or the session this track is
+        // already searching in.
         // The counter always advances to name this request's answer, but
         // a join keeps the prefetch's session generation untouched: no
         // second sweep, no bump of the running session (`fetch.js:585-588`

@@ -5389,6 +5389,16 @@ impl Worker {
             // The sweep is over: this uri's session ends here, and any
             // painting requests that joined it take its answer. A prefetch
             // no paint request joined still only warms: it answers nobody.
+            // A superseded session marks itself here (the server path
+            // already did so before its settle; this covers the fallback
+            // and prep-failure paths, and the mark is idempotent).
+            let superseded = !sessions
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .still_live(&request.uri, session);
+            if superseded {
+                pump.progress(crate::lyrics_view::LyricsSweepEvent::Superseded { session });
+            }
             let waiters = sessions
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -7359,10 +7369,10 @@ struct LyricsPump {
     /// The overlay session these progress events belong to. Usually the
     /// request's generation; a promoted prefetch keeps its own block.
     session: u64,
-    /// The live-session registry this task belongs to, when it has one:
-    /// once a newer request for the uri supersedes this session, its
-    /// progress (except the settle, which a cancelled block still needs)
-    /// goes quiet.
+    /// The live-session registry this task belongs to, when it has one.
+    /// A superseded session's rows keep updating until the stale sweep
+    /// itself finishes and emits its superseded mark
+    /// (`fetch.js:228-246`); only display rights are generation-guarded.
     live_check: Option<(Arc<std::sync::Mutex<LiveLyricsSessions>>, String, u64)>,
 }
 
@@ -7401,11 +7411,8 @@ impl LyricsPump {
     }
 
     fn progress(&self, event: crate::lyrics_view::LyricsSweepEvent) {
-        if !self.still_live()
-            && !matches!(event, crate::lyrics_view::LyricsSweepEvent::Settled { .. })
-        {
-            return;
-        }
+        // Rows keep updating until the stale sweep finishes, even after
+        // a newer session superseded this one (`fetch.js:228-246`).
         let _ = self.events.send(Event::LyricsProgress {
             uri: self.uri.clone(),
             generation: self.session,
@@ -7414,9 +7421,9 @@ impl LyricsPump {
     }
 
     fn stored(&self, result: crate::lyrics::FetchedLyrics, cached: bool, late: bool) {
-        if !self.still_live() {
-            return;
-        }
+        // Data is data: late and superseded results ingest regardless
+        // of generation (`store.js:138-142`); the app guards only
+        // display rights.
         let _ = self.events.send(Event::LyricsStored {
             uri: self.uri.clone(),
             generation: self.generation,
@@ -7972,6 +7979,12 @@ async fn run_server_sweep(
         if !prefetch || !pump.paint_waiters().is_empty() {
             return LyricsFetchOutcome::Fallback;
         }
+    }
+    // A superseded session marks itself when its own sweep finishes
+    // (`fetch.js:228-246`), not when the newer request was sent; its
+    // rows kept updating until here.
+    if !pump.still_live() {
+        pump.progress(crate::lyrics_view::LyricsSweepEvent::Superseded { session });
     }
     // A parked pending slot (or a caller that will run a follow-up leg
     // and settle itself) holds the one settle until the leg lands; the
@@ -12576,10 +12589,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// Once a newer request supersedes a session, its progress goes quiet
-    /// — except the settle, which a cancelled block still needs.
+    /// Once a newer request supersedes a session, its rows keep
+    /// updating until the stale sweep itself finishes
+    /// (`fetch.js:228-246`): progress and stored results still arrive;
+    /// only display rights are generation-guarded, in the app.
     #[test]
-    fn a_superseded_session_goes_quiet_except_its_settle() {
+    fn a_superseded_session_keeps_updating_until_it_finishes() {
         use crate::lyrics_view::LyricsSweepEvent;
         let (sender, receiver) = std::sync::mpsc::channel();
         let registry = Arc::new(std::sync::Mutex::new({
@@ -12604,9 +12619,13 @@ mod tests {
             found_ids: vec![],
         });
         let received: Vec<_> = receiver.try_iter().collect();
-        assert_eq!(received.len(), 1, "only the settle may arrive");
+        assert_eq!(
+            received.len(),
+            3,
+            "try, stored and settle all arrive for a superseded session"
+        );
         assert!(matches!(
-            received[0],
+            received[2],
             Event::LyricsProgress {
                 event: LyricsSweepEvent::Settled { .. },
                 ..
