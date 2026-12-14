@@ -1247,6 +1247,13 @@ struct CachedFetched {
     /// provider's settings change invalidates its cached results.
     #[serde(default)]
     source_id: String,
+    /// Digest of the provider's user-editable settings when the entry
+    /// was written (credentials excluded, `ProviderFields.js:95-106`).
+    /// A read whose current digest differs drops the entry
+    /// (`LyricCache.js:122-133`); absent on entries written before the
+    /// guard existed, which read as unguarded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settings_digest: Option<String>,
     result: FetchedLyrics,
 }
 
@@ -1295,9 +1302,143 @@ pub fn store_fetched(
         server_version: server_version.map(str::to_string),
         uri: uri.to_string(),
         source_id: source_id.to_string(),
+        settings_digest: None,
         result: result.clone(),
     }) {
         write_atomically(path, &text);
+    }
+}
+
+/// How many displayed-provider cache entries are kept (`LyricCache.js`
+/// `MAX_ENTRIES`).
+pub const DISPLAYED_CACHE_MAX_ENTRIES: usize = 50;
+/// Total size cap for displayed-provider entries (`LyricCache.js`
+/// `MAX_BYTES`).
+pub const DISPLAYED_CACHE_MAX_BYTES: u64 = 1024 * 1024;
+
+/// The disk-cache path for `uri`'s displayed-provider entry, keyed by a
+/// hash of the uri alone (one entry per track, `LyricCache.js:14-16`).
+pub fn displayed_cache_path(cache_dir: &Path, uri: &str) -> PathBuf {
+    let digest = Sha1::digest(uri.as_bytes());
+    let key: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    cache_dir.join(format!("displayed-{key}.json"))
+}
+
+/// Reads `uri`'s displayed-provider entry, dropping (and deleting) it
+/// when the server version or the provider's settings digest no longer
+/// matches (`LyricCache.js:117-135`). Only the single persisted
+/// displayed provider seeds a sweep (`fetch.js:592-593`); entries for
+/// other providers are never read here.
+pub fn cached_displayed_fetched(
+    cache_dir: &Path,
+    uri: &str,
+    server_version: Option<&str>,
+    values: &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+) -> Option<FetchedLyrics> {
+    let path = displayed_cache_path(cache_dir, uri);
+    let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
+    if modified.elapsed().unwrap_or(CACHE_LIFETIME) >= CACHE_LIFETIME {
+        return None;
+    }
+    let text = std::fs::read_to_string(&path).ok()?;
+    let cached: CachedFetched = serde_json::from_str(&text).ok()?;
+    if cached.version != FETCHED_CACHE_VERSION {
+        return None;
+    }
+    let drop_entry = |cached: &CachedFetched| {
+        if let (Some(stored), Some(running)) = (&cached.server_version, server_version)
+            && stored != running
+        {
+            return true;
+        }
+        if let Some(stored_digest) = &cached.settings_digest {
+            let source = if cached.source_id.is_empty() {
+                cached
+                    .result
+                    .source_id
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_string()
+            } else {
+                cached.source_id.clone()
+            };
+            let current =
+                crate::lyrics_server::provider_settings_digest(values, &source);
+            if *stored_digest != current {
+                return true;
+            }
+        }
+        false
+    };
+    if drop_entry(&cached) {
+        let _ = std::fs::remove_file(&path);
+        return None;
+    }
+    Some(cached.result)
+}
+
+/// Persists `uri`'s displayed provider (`LyricCache.js:93-114`), then
+/// bounds the displayed entries to [`DISPLAYED_CACHE_MAX_ENTRIES`] and
+/// [`DISPLAYED_CACHE_MAX_BYTES`], evicting oldest first. Runs on a
+/// blocking worker, never the UI thread.
+pub fn store_displayed_fetched(
+    cache_dir: &Path,
+    uri: &str,
+    source_id: &str,
+    result: &FetchedLyrics,
+    server_version: Option<&str>,
+    settings_digest: &str,
+) {
+    if let Ok(text) = serde_json::to_string(&CachedFetched {
+        version: FETCHED_CACHE_VERSION,
+        server_version: server_version.map(str::to_string),
+        uri: uri.to_string(),
+        source_id: source_id.to_string(),
+        settings_digest: Some(settings_digest.to_string()),
+        result: result.clone(),
+    }) {
+        write_atomically(&displayed_cache_path(cache_dir, uri), &text);
+    }
+    prune_displayed_cache(cache_dir);
+}
+
+/// Evicts oldest displayed-provider entries past the count/size caps.
+fn prune_displayed_cache(cache_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return;
+    };
+    let mut kept: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_displayed = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("displayed-") && name.ends_with(".json"));
+        if !is_displayed {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        kept.push((
+            metadata
+                .modified()
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH),
+            metadata.len(),
+            path,
+        ));
+    }
+    kept.sort_by_key(|(modified, _, _)| *modified);
+    let mut total: u64 = kept.iter().map(|(_, size, _)| *size).sum();
+    let mut remaining = kept.len();
+    for (_, size, path) in &kept {
+        if remaining <= DISPLAYED_CACHE_MAX_ENTRIES && total <= DISPLAYED_CACHE_MAX_BYTES {
+            break;
+        }
+        if std::fs::remove_file(path).is_ok() {
+            total = total.saturating_sub(*size);
+            remaining -= 1;
+        }
     }
 }
 
@@ -1369,7 +1510,10 @@ pub fn invalidate_cached_provider(cache_dir: &Path, provider: &str) -> usize {
         let is_server_file = path
             .file_name()
             .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("server-") && name.ends_with(".json"));
+            .is_some_and(|name| {
+                (name.starts_with("server-") || name.starts_with("displayed-"))
+                    && name.ends_with(".json")
+            });
         if !is_server_file {
             continue;
         }
@@ -2010,6 +2154,71 @@ mod tests {
         let legacy_path = root.join("legacy.json");
         write_cache(&legacy_path, &None);
         assert_eq!(read_cache_contents(&legacy_path), Some(None));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Only the displayed provider's entry exists on disk, and a read
+    /// drops it when the server version or the settings digest moved.
+    #[test]
+    fn displayed_cache_round_trips_and_drops_on_guard_change() {
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-lyrics-displayed-{}",
+            std::process::id()
+        ));
+        let result = FetchedLyrics {
+            synced: Some(vec![SlotLine {
+                at_ms: Some(1000),
+                text: "words".to_string(),
+                ..SlotLine::default()
+            }]),
+            source_id: Some("musixmatch".to_string()),
+            ..FetchedLyrics::default()
+        };
+        let mut values: std::collections::BTreeMap<
+            String,
+            std::collections::BTreeMap<String, String>,
+        > = std::collections::BTreeMap::new();
+        values
+            .entry("musixmatch".to_string())
+            .or_default()
+            .insert("mode".to_string(), "synced".to_string());
+        let digest = crate::lyrics_server::provider_settings_digest(&values, "musixmatch");
+        store_displayed_fetched(
+            &root,
+            "spotify:track:x",
+            "musixmatch",
+            &result,
+            Some("1.0.0"),
+            &digest,
+        );
+        assert_eq!(
+            cached_displayed_fetched(&root, "spotify:track:x", Some("1.0.0"), &values),
+            Some(result.clone())
+        );
+        // Server version moved: dropped and deleted.
+        assert_eq!(
+            cached_displayed_fetched(&root, "spotify:track:x", Some("2.0.0"), &values),
+            None
+        );
+        assert!(!displayed_cache_path(&root, "spotify:track:x").exists());
+        // Settings digest moved: dropped and deleted.
+        store_displayed_fetched(
+            &root,
+            "spotify:track:x",
+            "musixmatch",
+            &result,
+            Some("1.0.0"),
+            &digest,
+        );
+        values
+            .get_mut("musixmatch")
+            .unwrap()
+            .insert("mode".to_string(), "karaoke".to_string());
+        assert_eq!(
+            cached_displayed_fetched(&root, "spotify:track:x", Some("1.0.0"), &values),
+            None
+        );
+        assert!(!displayed_cache_path(&root, "spotify:track:x").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 }

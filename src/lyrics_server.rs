@@ -202,6 +202,14 @@ impl ServerConfig {
         serde_json::Value::Object(transport)
     }
 
+    /// This provider's settings digest (`ProviderFields.js:95-106`):
+    /// a stable hash of its user-editable values, credentials (`token`)
+    /// excluded, so a token rotation never invalidates cached lyrics
+    /// but a mode/language change does. Empty when nothing is set.
+    pub fn settings_digest(&self, provider: &str) -> String {
+        provider_settings_digest(&self.values, provider)
+    }
+
     /// The sweep queue: preferred providers (that the roster has) in
     /// preference order, then the rest of the roster in roster order,
     /// minus the disabled. With no preference naming any roster provider,
@@ -226,6 +234,55 @@ impl ServerConfig {
         }
         queue
     }
+}
+
+/// Stable digest of one provider's user-editable settings, credentials
+/// excluded (`ProviderFields.js:95-106`): djb2 over sorted
+/// `key=value;` chunks, base36, empty when no value is set. Computed
+/// over Unicode scalar values rather than the reference's UTF-16 code
+/// units; the digest is only ever compared against this client's own
+/// stored entries.
+pub fn provider_settings_digest(
+    values: &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    provider: &str,
+) -> String {
+    let Some(provider_values) = values.get(provider) else {
+        return String::new();
+    };
+    let mut keys: Vec<&String> = provider_values
+        .keys()
+        .filter(|key| key.as_str() != "token")
+        .collect();
+    if keys.is_empty() {
+        return String::new();
+    }
+    keys.sort();
+    let mut hash: u32 = 5381;
+    for key in keys {
+        let chunk = format!("{key}={};", provider_values[key]);
+        for character in chunk.chars() {
+            hash = hash
+                .wrapping_shl(5)
+                .wrapping_add(hash)
+                .wrapping_add(character as u32);
+        }
+    }
+    // Base36, as the reference's `hash.toString(36)`.
+    let mut digits = Vec::new();
+    let mut remaining = hash;
+    loop {
+        let digit = (remaining % 36) as u8;
+        digits.push(match digit {
+            0..=9 => b'0' + digit,
+            _ => b'a' + digit - 10,
+        });
+        remaining /= 36;
+        if remaining == 0 {
+            break;
+        }
+    }
+    digits.reverse();
+    String::from_utf8(digits).unwrap_or_default()
 }
 
 /// `/meta`: the server's versions and limits.

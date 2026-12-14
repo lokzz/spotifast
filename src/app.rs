@@ -5576,6 +5576,30 @@ impl App {
         let Some(old) = self.lyrics_uri.clone() else {
             return;
         };
+        // Persist only the provider actually displayed for the outgoing
+        // track (`LyricCache.js:93-114`): prefetched tracks never reach
+        // display, so they never write. The disk write runs on the
+        // backend's blocking worker, never here.
+        if let Some(id) = self.lyrics_track.displayed_id.clone()
+            && let Some(result) = self
+                .lyrics_track
+                .results
+                .iter()
+                .find(|result| result.source_id.as_deref() == Some(id.as_str()))
+                .cloned()
+        {
+            let config = self.lyrics_server_config();
+            self.backend.send(Command::StoreDisplayedLyrics {
+                uri: old.clone(),
+                source_id: id.clone(),
+                result,
+                server_version: self
+                    .lyrics_server_meta
+                    .as_ref()
+                    .map(|meta| meta.server_version.clone()),
+                settings_digest: config.settings_digest(&id),
+            });
+        }
         self.lyrics_track_order.retain(|held| held != &old);
         self.lyrics_tracks
             .insert(old.clone(), std::mem::take(&mut self.lyrics_track));

@@ -948,6 +948,17 @@ pub enum Command {
     /// settings changed, so its old answers are stale). Runs off the UI
     /// thread: the cache directory is scanned for matching envelopes.
     InvalidateLyricsProvider(String),
+    /// Persist the provider actually displayed for a track the user is
+    /// leaving (`LyricCache.js:93-114`): the only cache write a sweep
+    /// session ever causes. Runs off the UI thread; the displayed
+    /// entries are capped at 50 entries / 1MB.
+    StoreDisplayedLyrics {
+        uri: String,
+        source_id: String,
+        result: crate::lyrics::FetchedLyrics,
+        server_version: Option<String>,
+        settings_digest: String,
+    },
     /// The account's playlist tree, folders and all, from the session.
     Rootlist,
     /// Internal: a rootlist read completed for this signed-in session.
@@ -2998,6 +3009,25 @@ impl Worker {
                 Command::MintMusixmatchToken => self.mint_musixmatch_token(),
                 Command::InvalidateLyricsProvider(provider) => {
                     self.invalidate_lyrics_provider_cache(provider);
+                }
+                Command::StoreDisplayedLyrics {
+                    uri,
+                    source_id,
+                    result,
+                    server_version,
+                    settings_digest,
+                } => {
+                    let cache_dir = self.dirs.lyrics_cache_dir();
+                    tokio::task::spawn_blocking(move || {
+                        crate::lyrics::store_displayed_fetched(
+                            &cache_dir,
+                            &uri,
+                            &source_id,
+                            &result,
+                            server_version.as_deref(),
+                            &settings_digest,
+                        );
+                    });
                 }
                 Command::Rootlist => self.fetch_rootlist(),
                 Command::RootlistFinished { generation, result } => {
@@ -7442,12 +7472,6 @@ enum LyricsFetchOutcome {
     Fallback,
 }
 
-/// The disk-cache path for one provider's result for `uri`; see
-/// `crate::lyrics::server_cache_path`.
-fn server_cache_path(cache_dir: &std::path::Path, uri: &str, provider: &str) -> std::path::PathBuf {
-    crate::lyrics::server_cache_path(cache_dir, uri, provider)
-}
-
 /// Which stored result a sweep settles on: the first filling the wanted
 /// slot (or, for auto, karaoke then synced then unsynced), else the first
 /// stored at all.
@@ -7808,17 +7832,23 @@ async fn run_server_sweep(
     // Seed from the disk cache for an instant paint, but do not let it
     // shrink the server's queue: the server owns its result/miss cache and
     // answers cached entries itself (the reference sends the full list).
+    // Only the single persisted displayed provider seeds
+    // (`fetch.js:592-593`, `LyricCache.js:141-151`); seeding every
+    // provider could skip the network entirely on results that were
+    // never displayed. The entry drops on read when the server version
+    // or the provider's settings digest changed
+    // (`LyricCache.js:122-133`).
     let mut stored: Vec<crate::lyrics::FetchedLyrics> = Vec::new();
-    for provider in &queue {
-        if let Some(hit) = crate::lyrics::cached_fetched(
-            &server_cache_path(cache_dir, &request.uri, provider),
-            Some(&meta.server_version),
-        ) {
-            if !prefetch {
-                pump.stored(hit.clone(), true, false);
-            }
-            stored.push(hit);
+    if let Some(hit) = crate::lyrics::cached_displayed_fetched(
+        cache_dir,
+        &request.uri,
+        Some(&meta.server_version),
+        &config.values,
+    ) {
+        if !prefetch {
+            pump.stored(hit.clone(), true, false);
         }
+        stored.push(hit);
     }
     let seeded_fills = stored.iter().any(fills_wanted);
     let emit_cache_block = |pump: &LyricsPump, stored: &[crate::lyrics::FetchedLyrics]| {
@@ -8009,27 +8039,22 @@ fn ingest_stored(
     late: bool,
     cached: bool,
     prefetch: bool,
-    uri: &str,
-    cache_dir: &std::path::Path,
-    server_version: &str,
+    _uri: &str,
+    _cache_dir: &std::path::Path,
+    _server_version: &str,
     stored: &mut Vec<crate::lyrics::FetchedLyrics>,
 ) {
     use crate::lyrics_view::LyricsSweepEvent;
     if prefetch {
-        // Warm-only: validate and disk-cache the body so a promoting
-        // paint request seeds from it with no second sweep, turn the
-        // overlay row, but store and answer nothing.
+        // Warm-only: validate any body that arrived (the server ships
+        // none on a warm sweep, item 6), turn the overlay row, but
+        // store and answer nothing. Nothing is disk-cached here:
+        // only the provider actually displayed is ever persisted, by
+        // the app on track change (`LyricCache.js:93-114`).
         match payload {
             Some(payload) => {
                 match crate::lyrics::FetchedLyrics::from_server_payload(&payload, id) {
                     Some(result) => {
-                        crate::lyrics::store_fetched(
-                            &server_cache_path(cache_dir, uri, id),
-                            uri,
-                            id,
-                            &result,
-                            Some(server_version),
-                        );
                         let slots = filled_modes(&result);
                         stored.push(result);
                         pump.progress(if late {
@@ -8087,13 +8112,8 @@ fn ingest_stored(
     };
     match crate::lyrics::FetchedLyrics::from_server_payload(&payload, id) {
         Some(result) => {
-            crate::lyrics::store_fetched(
-                &server_cache_path(cache_dir, uri, id),
-                uri,
-                id,
-                &result,
-                Some(server_version),
-            );
+            // No disk write: only the displayed provider is persisted,
+            // by the app on track change (`LyricCache.js:93-114`).
             let slots = filled_modes(&result);
             pump.stored(result.clone(), cached, late);
             stored.push(result);
