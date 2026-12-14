@@ -5470,6 +5470,30 @@ impl App {
         })
     }
 
+    /// Provider ids still searching for the current track (the
+    /// Providers menu's "Looking in" rows). Blocks for other tracks —
+    /// a background prefetch above all — never fill or hide this
+    /// track's menu (`OptionsMenu.js:246-309`).
+    pub fn lyrics_current_searching_providers(&self) -> Vec<String> {
+        let wanted = [self.lyrics_active_session, self.lyrics_request_session];
+        self.lyrics_overlay
+            .blocks
+            .iter()
+            .filter(|block| {
+                block.phase == crate::lyrics_view::OverlayPhase::Fetching
+                    && wanted.contains(&Some(block.session))
+            })
+            .flat_map(|block| {
+                block
+                    .rows
+                    .iter()
+                    .filter(|row| row.status == crate::lyrics_view::OverlayRowStatus::Searching)
+                    .map(|row| row.id.clone())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     /// The lyric transition period for `uri`: the pinned override when it
     /// is on, else the track's measured tempo mapped to a period, else
     /// the 105 BPM reading `tempo_period_seconds` uses for a missing or

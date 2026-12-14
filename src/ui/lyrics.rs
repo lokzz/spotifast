@@ -1360,20 +1360,10 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let response = cluster_icon_button(ui, palette, Icon::ListMusic, &gettext(locale, "Providers"));
     let mode = app.lyrics_mode();
     let displayed_id = app.lyrics_track.displayed_id.clone();
-    let searching_rows: Vec<String> = app
-        .lyrics_overlay
-        .blocks
-        .iter()
-        .filter(|block| block.phase == crate::lyrics_view::OverlayPhase::Fetching)
-        .flat_map(|block| {
-            block
-                .rows
-                .iter()
-                .filter(|row| row.status == crate::lyrics_view::OverlayRowStatus::Searching)
-                .map(|row| row.id.clone())
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    // Scoped to the current track's own session: a background
+    // prefetch searching must not hide this menu
+    // (`OptionsMenu.js:246-309`).
+    let searching_rows: Vec<String> = app.lyrics_current_searching_providers();
     let mut picked: Option<String> = None;
     let mut find_one = false;
     let mut find_all = false;
@@ -1396,6 +1386,10 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                     &gettext(locale, "Lyrics providers"),
                     240.0,
                     |ui| {
+                        // "Looking in X…" rides above the dropdown, which
+                        // stays usable while the current track searches
+                        // (`OptionsMenu.js:246-309`); only the find
+                        // buttons give way to the loading lines.
                         if !searching_rows.is_empty() {
                             for id in &searching_rows {
                                 theme::text(
@@ -1409,7 +1403,6 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                     palette.secondary,
                                 );
                             }
-                            return;
                         }
                         let results = &app.lyrics_track.results;
                         let mut ordered: Vec<&FetchedLyrics> = Vec::new();
@@ -1503,7 +1496,8 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                             }
                         }
                         ui.add_space(8.0);
-                        ui.horizontal(|ui| {
+                        if searching_rows.is_empty() {
+                            ui.horizontal(|ui| {
                             if ui
                                 .add_enabled(
                                     !searching,
@@ -1532,7 +1526,8 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                             {
                                 find_all = true;
                             }
-                        });
+                            });
+                        }
                     },
                 );
             },
