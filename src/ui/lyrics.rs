@@ -3228,14 +3228,23 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
 }
 
 /// The debug menu, only reachable while its setting shows the bug button:
-/// freeze the overlay removal, or hide the button again.
+/// the reference's five controls (OptionsMenu.js:673-709) in its order:
+/// console logging, disable overlay line removal (our Keep overlay
+/// blocks), fake overlay search, start at deletion, clear overlay,
+/// plus our Debug button row that hides the button again.
 fn debug_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let locale = app.locale;
     let response = cluster_icon_button(ui, palette, Icon::CircleAlert, &gettext(locale, "Debug"));
     let no_remove = app.settings.lyrics_overlay_no_remove;
     let debug_on = app.settings.lyrics_debug_button;
+    let console_logging = app.settings.lyrics_overlay_debug;
+    let test_deletion = app.settings.lyrics_overlay_test_deletion;
     let mut new_no_remove: Option<bool> = None;
     let mut new_debug: Option<bool> = None;
+    let mut new_console: Option<bool> = None;
+    let mut new_test_deletion: Option<bool> = None;
+    let mut run_fake = false;
+    let mut clear_overlay = false;
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-debug-menu"))
         .default_open(demo_lyrics_menu(app, "lyrics-debug-menu"))
@@ -3251,9 +3260,63 @@ fn debug_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                         ui,
                         palette,
                         locale,
+                        &gettext(locale, "Console logging"),
+                        |ui| {
+                            panel_toggle(ui, console_logging, &mut new_console);
+                        },
+                    );
+                    panel_row(
+                        ui,
+                        palette,
+                        locale,
                         &gettext(locale, "Keep overlay blocks"),
                         |ui| {
                             panel_toggle(ui, no_remove, &mut new_no_remove);
+                        },
+                    );
+                    panel_row(
+                        ui,
+                        palette,
+                        locale,
+                        &gettext(locale, "Fake overlay search"),
+                        |ui| {
+                            if theme::pill_button(
+                                ui,
+                                palette,
+                                &gettext(locale, "Run test"),
+                                false,
+                            )
+                            .clicked()
+                            {
+                                run_fake = true;
+                            }
+                        },
+                    );
+                    panel_row(
+                        ui,
+                        palette,
+                        locale,
+                        &gettext(locale, "Start at deletion"),
+                        |ui| {
+                            panel_toggle(ui, test_deletion, &mut new_test_deletion);
+                        },
+                    );
+                    panel_row(
+                        ui,
+                        palette,
+                        locale,
+                        &gettext(locale, "Clear overlay"),
+                        |ui| {
+                            if theme::pill_button(
+                                ui,
+                                palette,
+                                &gettext(locale, "Clear overlay"),
+                                false,
+                            )
+                            .clicked()
+                            {
+                                clear_overlay = true;
+                            }
                         },
                     );
                     panel_row(
@@ -3273,6 +3336,18 @@ fn debug_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     }
     if let Some(on) = new_debug {
         app.actions.push(Action::SetLyricsDebugButton(on));
+    }
+    if let Some(on) = new_console {
+        app.actions.push(Action::SetLyricsOverlayDebug(on));
+    }
+    if let Some(on) = new_test_deletion {
+        app.actions.push(Action::SetLyricsOverlayTestDeletion(on));
+    }
+    if run_fake {
+        app.actions.push(Action::RunFakeOverlay);
+    }
+    if clear_overlay {
+        app.actions.push(Action::ClearLyricsOverlay);
     }
 }
 

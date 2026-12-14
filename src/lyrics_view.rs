@@ -1181,7 +1181,18 @@ pub struct OverlayManager {
     pub blocks: Vec<OverlayBlock>,
     /// Debug setting: freeze the removal sequence until TTL.
     pub no_remove: bool,
+    /// Debug setting: log phase transitions (the reference's
+    /// logCtl tick trace, OverlayManager.js:209-215).
+    pub debug: bool,
 }
+
+/// The debug fake overlay's provider ids, in spawn order
+/// (OverlayManager.js TEST_OVERLAY_PROVIDERS).
+pub const TEST_OVERLAY_PROVIDERS: [&str; 16] = [
+    "spotify", "lrclib", "netease", "netease163", "lrcmux", "lyricsplus", "unison", "amll",
+    "binilyrics", "lrcred", "betterlyrics", "reborn", "kugou", "qqmusic", "lyricsify",
+    "musixmatch",
+];
 
 /// A block older than this is dropped outright, whatever phase it reached.
 pub const OVERLAY_TTL_MS: u64 = 5 * 60 * 1000;
@@ -1424,10 +1435,21 @@ impl OverlayManager {
         let mut index = 0;
         while index < self.blocks.len() {
             let frozen = self.no_remove;
+            let before = self.blocks[index].phase;
             let drop_block = {
                 let block = &mut self.blocks[index];
                 tick_block(block, now_ms, frozen)
             };
+            if self.debug
+                && self.blocks[index].phase != before
+            {
+                log::debug!(
+                    "[lyrics-plus:overlay] tick {} {:?} -> {:?}",
+                    self.blocks[index].session,
+                    before,
+                    self.blocks[index].phase
+                );
+            }
             if drop_block {
                 self.blocks.remove(index);
             } else {

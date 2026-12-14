@@ -660,6 +660,14 @@ pub struct Settings {
     /// Freeze the overlay's removal sequence at its settled state.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lyrics_overlay_no_remove: bool,
+    /// Write overlay lifecycle debug logs (phase transitions) to the
+    /// log output (the reference's debug-menu Console logging toggle).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lyrics_overlay_debug: bool,
+    /// The debug fake overlay starts at line deletion instead of
+    /// spawning/searching (the reference's Start at deletion toggle).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lyrics_overlay_test_deletion: bool,
     /// Whether lyrics come from the local Provider Server (`server_v1`)
     /// first. On by default: the server is the primary lyric source, and
     /// the local/Spotify/LRCLIB chain only answers when it cannot be
@@ -930,6 +938,8 @@ impl Default for Settings {
             lyrics_char_spacing: LYRICS_CHAR_SPACING_DEFAULT,
             lyrics_debug_button: false,
             lyrics_overlay_no_remove: false,
+            lyrics_overlay_debug: false,
+            lyrics_overlay_test_deletion: false,
             lyrics_server_enabled: true,
             lyrics_server_url: default_lyrics_server_url(),
             lyrics_server_proxy: false,

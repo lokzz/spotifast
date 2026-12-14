@@ -6699,6 +6699,7 @@ impl App {
         // reference's enforceDebugToggles rule).
         self.lyrics_overlay.no_remove =
             self.settings.lyrics_overlay_no_remove && self.settings.lyrics_debug_button;
+        self.lyrics_overlay.debug = self.settings.lyrics_overlay_debug;
         // The overlay's lifecycle (removal sequence, TTL) advances here,
         // once per app tick; event application alone never moves a block
         // past its settled hold.
@@ -16082,6 +16083,79 @@ impl App {
                 self.settings.lyrics_overlay_no_remove = on;
                 self.lyrics_overlay.no_remove = on && self.settings.lyrics_debug_button;
                 self.mark_settings_dirty();
+            }
+            Action::SetLyricsOverlayDebug(on) => {
+                self.settings.lyrics_overlay_debug = on;
+                self.lyrics_overlay.debug = on;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsOverlayTestDeletion(on) => {
+                self.settings.lyrics_overlay_test_deletion = on;
+                self.mark_settings_dirty();
+            }
+            Action::ClearLyricsOverlay => {
+                self.lyrics_overlay.blocks.clear();
+            }
+            Action::RunFakeOverlay => {
+                // The reference's testOverlay (OverlayManager.js:856):
+                // a synthetic block over the test provider list. A
+                // timed random search needs a scheduler this app has
+                // none of, so the fake spawns resolved rows: deletion
+                // mode settles a live block at once into its removal
+                // sequence, the other mode runs the cached
+                // spawn/wait/despawn timeline.
+                let now_ms = self.lyrics_now_ms();
+                let session = now_ms.max(1);
+                let at_deletion = self.settings.lyrics_overlay_test_deletion;
+                let kind = if at_deletion {
+                    crate::lyrics_view::OverlaySessionKind::Live
+                } else {
+                    crate::lyrics_view::OverlaySessionKind::CacheHit
+                };
+                let providers = crate::lyrics_view::TEST_OVERLAY_PROVIDERS;
+                self.lyrics_overlay.apply(
+                    &crate::lyrics_view::LyricsSweepEvent::SessionStarted {
+                        session,
+                        kind,
+                        queue_size: providers.len(),
+                        reason: crate::lyrics_view::FetchReason::RequestAll,
+                        title: "Overlay test".to_string(),
+                        artist: "simulated".to_string(),
+                    },
+                    now_ms,
+                );
+                let mut found_ids = Vec::new();
+                for (index, id) in providers.iter().enumerate() {
+                    if index % 2 == 0 {
+                        found_ids.push((*id).to_string());
+                        self.lyrics_overlay.apply(
+                            &crate::lyrics_view::LyricsSweepEvent::StoredRow {
+                                session,
+                                id: (*id).to_string(),
+                                slots: vec![crate::lyrics::LyricsMode::Synced],
+                            },
+                            now_ms,
+                        );
+                    } else {
+                        self.lyrics_overlay.apply(
+                            &crate::lyrics_view::LyricsSweepEvent::MissRow {
+                                session,
+                                id: (*id).to_string(),
+                                reason: "none".to_string(),
+                            },
+                            now_ms,
+                        );
+                    }
+                }
+                if at_deletion {
+                    self.lyrics_overlay.apply(
+                        &crate::lyrics_view::LyricsSweepEvent::Settled {
+                            session,
+                            found_ids,
+                        },
+                        now_ms,
+                    );
+                }
             }
             Action::SetQueueTab(tab) => {
                 self.queue_tab = tab;

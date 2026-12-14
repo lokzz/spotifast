@@ -1474,6 +1474,14 @@ pub enum Action {
     SetLyricsDebugButton(bool),
     /// Freeze the overlay removal sequence.
     SetLyricsOverlayNoRemove(bool),
+    /// Console logging for overlay lifecycle debug logs.
+    SetLyricsOverlayDebug(bool),
+    /// The debug fake overlay starts at line deletion.
+    SetLyricsOverlayTestDeletion(bool),
+    /// Clear every overlay block now (debug menu).
+    ClearLyricsOverlay,
+    /// Run the debug fake overlay (synthetic provider block).
+    RunFakeOverlay,
     /// The blank space between lyric lines, in points.
     SetLyricsLineSpacing(f32),
     LoadMoreArtistAlbums(String),
