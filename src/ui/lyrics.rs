@@ -1527,7 +1527,7 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                                 egui::Frame::new()
                                     .stroke(egui::Stroke::new(1.0, palette.outline))
                                     .corner_radius(6.0)
-                                    .inner_margin(egui::Margin::same(4.0))
+                                    .inner_margin(egui::Margin::same(4))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             if ui
