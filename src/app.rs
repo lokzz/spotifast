@@ -3539,7 +3539,7 @@ impl App {
                         };
                     }
                 }
-                Event::LyricsProgress { uri, event, .. } => {
+                Event::LyricsProgress { uri, generation, event } => {
                     // Overlay blocks outlive their track: an outgoing
                     // block finishes its own sequence, so progress is
                     // never uri-gated here. The miss ledger, though, is
@@ -3604,6 +3604,16 @@ impl App {
                     // only when this progress is the current track's.
                     let store_count = (self.lyrics_uri.as_deref() == Some(uri.as_str()))
                         .then_some(self.lyrics_track.results.len());
+                    // The landing line for this progress event (uri and
+                    // generation live here, not in the overlay): the
+                    // manager's own apply line follows it. Gated on the
+                    // same Console logging toggle as the manager logs;
+                    // log-only, the apply below is unchanged.
+                    if self.settings.lyrics_overlay_debug {
+                        log::debug!(
+                            "[lyrics-plus:overlay] progress uri={uri} generation={generation} event={event:?}",
+                        );
+                    }
                     self.lyrics_overlay
                         .apply_with_store_count(&event, now_ms, store_count);
                 }

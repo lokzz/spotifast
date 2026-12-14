@@ -6665,6 +6665,24 @@ fn overlay_blocks_at(
     if app.lyrics_overlay.blocks.is_empty() {
         return;
     }
+    // Debug paint trace, state-change only: one line the first time a
+    // block is painted in a new phase, so the painted header/footer
+    // state (the `[cached]`/`Finished!` the user actually sees) can be
+    // told apart from the internal phase in the log. The reference
+    // logs its render nowhere (`OverlayManager.js` `render`); added
+    // for the stuck-overlay path, gated on the same debug toggle as
+    // the manager logs and never per frame (`logged_paint_phase`).
+    if app.lyrics_overlay.debug {
+        for block in &mut app.lyrics_overlay.blocks {
+            if block.logged_paint_phase != Some(block.phase) {
+                block.logged_paint_phase = Some(block.phase);
+                log::debug!(
+                    "[lyrics-plus:overlay] paint {}",
+                    block.debug_snapshot(now_ms),
+                );
+            }
+        }
+    }
     let painter = ui.painter().clone();
     // The reference overlay's text metrics (OverlayManager.js wrapper),
     // one step smaller than the reference's 14px: monospace 12px at

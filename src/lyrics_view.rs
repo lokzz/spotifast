@@ -1102,6 +1102,11 @@ pub struct OverlayBlock {
     /// block queues 250 ms late so the first live block can take the
     /// slot ahead of it.
     anim_queue_at_ms: Option<u64>,
+    /// The phase the debug paint log last reported for this block (see
+    /// the paint pass in `ui/lyrics.rs`): a log-only state-change
+    /// marker, so paint logging fires once per painted phase instead
+    /// of once per frame. Never read by any timeline logic.
+    pub logged_paint_phase: Option<OverlayPhase>,
 }
 
 impl OverlayBlock {
@@ -1109,6 +1114,61 @@ impl OverlayBlock {
     /// removal reveal has finished, with its own clock.
     pub fn live_rows(&self) -> impl Iterator<Item = &OverlayRow> {
         self.rows.iter()
+    }
+
+    /// One-line state snapshot for the debug overlay logs, mirroring
+    /// the reference's `debugSnapshot` (`OverlayManager.js:549-597`):
+    /// identity, reason history, counts, slot state and every row's
+    /// status, at this clock reading. Log-only: no caller may branch
+    /// on it.
+    pub fn debug_snapshot(&self, now_ms: u64) -> String {
+        let history: Vec<&str> = self
+            .reason_history
+            .iter()
+            .map(|reason| reason.as_str())
+            .collect();
+        let row_states: Vec<String> = self
+            .rows
+            .iter()
+            .map(|row| {
+                let mut state = format!("{}:{:?}", row.id, row.status);
+                if !row.slots.is_empty() {
+                    let slots: Vec<&str> = row.slots.iter().map(|mode| mode.name()).collect();
+                    state.push_str(&format!("[{}]", slots.join(",")));
+                }
+                if row.status == OverlayRowStatus::Searching && row.stage_total > 1 {
+                    state.push_str(&format!(
+                        " stage={}/{}:{}",
+                        row.stage_n, row.stage_total, row.stage_name
+                    ));
+                }
+                state
+            })
+            .collect();
+        format!(
+            "session={} kind={:?} cached={} phase={:?} phase_age_ms={} age_ms={} \
+             reason={} reason_history=[{}] cancelled={} queue={} found={} rows={} \
+             had_miss={} displayed={} anim_slot={} queued_at={:?} header_removed={} \
+             row_states=[{}]",
+            self.session,
+            self.kind,
+            self.kind == OverlaySessionKind::CacheHit,
+            self.phase,
+            now_ms.saturating_sub(self.phase_at_ms),
+            now_ms.saturating_sub(self.created_ms),
+            self.reason.as_str(),
+            history.join(" "),
+            self.cancelled,
+            self.queue_size,
+            self.found_count,
+            self.rows.len(),
+            self.had_miss,
+            self.displayed_id.as_deref().unwrap_or("-"),
+            self.anim_slot,
+            self.anim_queue_at_ms,
+            self.header_removed,
+            row_states.join(" "),
+        )
     }
 
     /// The reveal duration for this block's kind: cached rows run the same
@@ -1227,6 +1287,7 @@ impl OverlayManager {
                 title,
                 artist,
             } => {
+                let debug = self.debug;
                 if let Some(block) = self.block_mut(*session) {
                     // A cache answer arriving for a session already opened
                     // live (its queue was known before the seed check)
@@ -1257,6 +1318,8 @@ impl OverlayManager {
                         && block.kind != OverlaySessionKind::CacheHit
                         && block.phase == OverlayPhase::Fetching
                     {
+                        let previous_kind = block.kind;
+                        let previous_rows = block.rows.len();
                         block.kind = OverlaySessionKind::CacheHit;
                         block.queue_size = *queue_size;
                         block.title = title.clone();
@@ -1267,6 +1330,25 @@ impl OverlayManager {
                             row.born_ms = now_ms + 500 + index as u64 * 100;
                             row.removing_since_ms = None;
                         }
+                        if debug {
+                            log::debug!(
+                                "[lyrics-plus:overlay] tick {} Fetching -> CachedSpawn \
+                                 (cache conversion kind={previous_kind:?} queue={queue_size} \
+                                 rows_kept={previous_rows} {})",
+                                block.session,
+                                block.debug_snapshot(now_ms),
+                            );
+                        }
+                    } else if debug {
+                        // The reference drops a second start silently
+                        // (`OverlayManager.js:834`); log the drop so a
+                        // refused conversion is visible in the trace.
+                        log::debug!(
+                            "[lyrics-plus:overlay] session-started ignored (existing block) \
+                             session={} incoming_kind={kind:?} {}",
+                            block.session,
+                            block.debug_snapshot(now_ms),
+                        );
                     }
                     return;
                 }
@@ -1297,14 +1379,46 @@ impl OverlayManager {
                     next_remove_at_ms: 0,
                     anim_slot: false,
                     anim_queue_at_ms: None,
+                    logged_paint_phase: None,
                 });
+                if debug {
+                    // The reference's start line (`OverlayManager.js:837`),
+                    // with the Rust session standing in for its key/code.
+                    let phase = match kind {
+                        OverlaySessionKind::CacheHit => OverlayPhase::CachedSpawn,
+                        _ => OverlayPhase::Fetching,
+                    };
+                    log::debug!(
+                        "[lyrics-plus:overlay] start {} kind={kind:?} cached={} reason={} \
+                         queue={queue_size} phase={phase:?} title={} artist={}",
+                        session,
+                        *kind == OverlaySessionKind::CacheHit,
+                        reason.as_str(),
+                        title,
+                        artist,
+                    );
+                }
             }
             LyricsSweepEvent::ReasonChanged { session, reason } => {
+                let debug = self.debug;
+                let mut changed = false;
                 if let Some(block) = self.block_mut(*session)
                     && block.reason_history.last() != Some(reason)
                 {
                     block.reason = reason.clone();
                     block.reason_history.push(reason.clone());
+                    changed = true;
+                }
+                if debug
+                    && changed
+                    && let Some(block) = self.blocks.iter().find(|block| block.session == *session)
+                {
+                    log::debug!(
+                        "[lyrics-plus:overlay] reason-changed session={} to={} {}",
+                        session,
+                        reason.as_str(),
+                        block.debug_snapshot(now_ms),
+                    );
                 }
             }
             LyricsSweepEvent::Displayed { session, id } => {
@@ -1313,6 +1427,8 @@ impl OverlayManager {
                 }
             }
             LyricsSweepEvent::Superseded { session } => {
+                let debug = self.debug;
+                let mut superseded = false;
                 if let Some(block) = self.block_mut(*session) {
                     block.cancelled = true;
                     // Freeze the cancelled footer's counts now
@@ -1324,9 +1440,25 @@ impl OverlayManager {
                         .filter(|row| row.status == OverlayRowStatus::Found)
                         .count();
                     block.cancelled_total = block.rows.len();
+                    superseded = true;
+                }
+                if debug
+                    && superseded
+                    && let Some(block) = self.blocks.iter().find(|block| block.session == *session)
+                {
+                    log::debug!(
+                        "[lyrics-plus:overlay] superseded session={} frozen_found={} \
+                         frozen_total={} {}",
+                        session,
+                        block.found_count,
+                        block.cancelled_total,
+                        block.debug_snapshot(now_ms),
+                    );
                 }
             }
             LyricsSweepEvent::Settled { session, found_ids } => {
+                let debug = self.debug;
+                let mut accepted = false;
                 if let Some(block) = self.block_mut(*session)
                     && block.phase == OverlayPhase::Fetching
                 {
@@ -1359,6 +1491,44 @@ impl OverlayManager {
                     }
                     block.phase = OverlayPhase::Done;
                     block.phase_at_ms = now_ms;
+                    accepted = true;
+                }
+                if debug {
+                    match self.blocks.iter().find(|block| block.session == *session) {
+                        Some(block) if accepted => {
+                            // The reference's end line
+                            // (`OverlayManager.js:190-192`): found over
+                            // total, with the session reason riding along.
+                            log::debug!(
+                                "[lyrics-plus:overlay] end {} found={}/{} ({}) cancelled={} {}",
+                                session,
+                                block.found_count,
+                                block.queue_size,
+                                block.reason.as_str(),
+                                block.cancelled,
+                                block.debug_snapshot(now_ms),
+                            );
+                        }
+                        Some(block) => {
+                            // No log in the reference (`_arm()` returns
+                            // silently when not fetching, `end()` when
+                            // cached); added because a swallowed settle
+                            // is exactly how a block strands unseen.
+                            log::debug!(
+                                "[lyrics-plus:overlay] settle ignored session={} found_ids={:?} {}",
+                                session,
+                                found_ids,
+                                block.debug_snapshot(now_ms),
+                            );
+                        }
+                        None => {
+                            log::debug!(
+                                "[lyrics-plus:overlay] settle ignored session={} found_ids={:?} (no block)",
+                                session,
+                                found_ids,
+                            );
+                        }
+                    }
                 }
             }
             LyricsSweepEvent::Try { session, id } => {
@@ -1411,6 +1581,40 @@ impl OverlayManager {
                 }
             }
         }
+        // Every applied event lands in the trace with the block it
+        // landed on (or plainly without one, which is how a stranded
+        // session shows there was never a block for it to settle).
+        // The reference logs through `logCtl` at this same choke point
+        // (`OverlayManager.js:239-288` `_onEvent`, `:537-545` manager
+        // routing), snapshot attached when its debug toggle is on.
+        if self.debug {
+            let session = match event {
+                LyricsSweepEvent::SessionStarted { session, .. }
+                | LyricsSweepEvent::Try { session, .. }
+                | LyricsSweepEvent::Stage { session, .. }
+                | LyricsSweepEvent::StoredRow { session, .. }
+                | LyricsSweepEvent::MissRow { session, .. }
+                | LyricsSweepEvent::Parked { session, .. }
+                | LyricsSweepEvent::LateRow { session, .. }
+                | LyricsSweepEvent::Settled { session, .. }
+                | LyricsSweepEvent::Superseded { session, .. }
+                | LyricsSweepEvent::Displayed { session, .. }
+                | LyricsSweepEvent::ReasonChanged { session, .. } => *session,
+            };
+            match self.blocks.iter().find(|block| block.session == session) {
+                Some(block) => {
+                    log::debug!(
+                        "[lyrics-plus:overlay] apply event={event:?} -> {}",
+                        block.debug_snapshot(now_ms),
+                    );
+                }
+                None => {
+                    log::debug!(
+                        "[lyrics-plus:overlay] apply session={session} event={event:?} -> no block (ignored)",
+                    );
+                }
+            }
+        }
     }
 
     /// The block row events may still land in: a live fetch, or a cached
@@ -1442,28 +1646,69 @@ impl OverlayManager {
     /// Advances every block's lifecycle to `now_ms`, grants the animation
     /// slot, and drops finished or expired blocks.
     pub fn tick(&mut self, now_ms: u64) {
-        // TTL first: anything too old drops outright.
+        // TTL first: anything too old drops outright. The expiry drops
+        // here (the reference's `ttl expired`, `OverlayManager.js:398`)
+        // only in the trace: the retain itself is unchanged.
+        if self.debug {
+            for block in &self.blocks {
+                if now_ms.saturating_sub(block.created_ms) >= OVERLAY_TTL_MS {
+                    log::debug!(
+                        "[lyrics-plus:overlay] ttl expired {}",
+                        block.debug_snapshot(now_ms),
+                    );
+                }
+            }
+        }
         self.blocks
             .retain(|block| now_ms.saturating_sub(block.created_ms) < OVERLAY_TTL_MS);
         let mut index = 0;
         while index < self.blocks.len() {
             let frozen = self.no_remove;
             let before = self.blocks[index].phase;
+            let before_removed = self.blocks[index].header_removed;
             let drop_block = {
                 let block = &mut self.blocks[index];
                 tick_block(block, now_ms, frozen)
             };
-            if self.debug
-                && self.blocks[index].phase != before
-            {
+            if self.debug && self.blocks[index].phase != before {
+                // The reference's per-transition tick line
+                // (`OverlayManager.js:211`), extended with the phase
+                // age and snapshot its debug toggle attaches.
                 log::debug!(
-                    "[lyrics-plus:overlay] tick {} {:?} -> {:?}",
+                    "[lyrics-plus:overlay] tick {} {:?} -> {:?} phase_age_ms={} {}",
                     self.blocks[index].session,
                     before,
-                    self.blocks[index].phase
+                    self.blocks[index].phase,
+                    now_ms.saturating_sub(self.blocks[index].phase_at_ms),
+                    self.blocks[index].debug_snapshot(now_ms),
+                );
+            }
+            if self.debug && self.blocks[index].header_removed != before_removed {
+                // Header-removal steps stay in `RemoveHeader`, so the
+                // transition line above cannot see them. The reference
+                // logs neither step (`OverlayManager.js:322-338`); added
+                // so the despawn's last steps are traceable too.
+                let step = self.blocks[index].header_removed;
+                log::debug!(
+                    "[lyrics-plus:overlay] header-removal session={} step={} {} {}",
+                    self.blocks[index].session,
+                    step,
+                    if step >= 2 {
+                        "(header lines removed)"
+                    } else {
+                        "(footer removed)"
+                    },
+                    self.blocks[index].debug_snapshot(now_ms),
                 );
             }
             if drop_block {
+                if self.debug {
+                    // The reference's drop line (`OverlayManager.js:1307`).
+                    log::debug!(
+                        "[lyrics-plus:overlay] drop {}",
+                        self.blocks[index].debug_snapshot(now_ms),
+                    );
+                }
                 self.blocks.remove(index);
             } else {
                 index += 1;
@@ -1485,11 +1730,24 @@ impl OverlayManager {
             .iter()
             .filter(|block| block.kind != OverlaySessionKind::CacheHit)
             .count();
+        let debug = self.debug;
         for (index, block) in self.blocks.iter_mut().enumerate() {
             if block.phase == OverlayPhase::WaitSlot && block.anim_queue_at_ms.is_none() {
                 let delayed = live_count > 1 && first_live != Some(index);
-                block.anim_queue_at_ms =
-                    Some(if delayed { now_ms + 250 } else { now_ms });
+                let queued_at = if delayed { now_ms + 250 } else { now_ms };
+                block.anim_queue_at_ms = Some(queued_at);
+                if debug {
+                    // Queueing/delay has no log in the reference
+                    // (`OverlayManager.js:352-368` requests silently);
+                    // added so a block waiting on the slot explains
+                    // itself in the trace.
+                    log::debug!(
+                        "[lyrics-plus:overlay] slot queued session={} delayed={delayed} \
+                         live_count={live_count} queued_at={queued_at} {}",
+                        block.session,
+                        block.debug_snapshot(now_ms),
+                    );
+                }
             }
         }
         // Grant the slot to the oldest ready waiter (after this tick's
@@ -1511,10 +1769,27 @@ impl OverlayManager {
             }
             if let Some(index) = oldest {
                 let block = &mut self.blocks[index];
+                let before = block.phase;
+                let queued_age_ms = block
+                    .anim_queue_at_ms
+                    .map(|queued_at| now_ms.saturating_sub(queued_at));
                 block.anim_slot = true;
                 if block.phase == OverlayPhase::WaitSlot {
                     block.phase = OverlayPhase::PauseBeforeHits;
                     block.phase_at_ms = now_ms;
+                }
+                if debug {
+                    // The grant moves WaitSlot without going through
+                    // `tick_block`, so the tick line never sees it.
+                    // Added for the same reason as the queue line.
+                    log::debug!(
+                        "[lyrics-plus:overlay] slot granted session={} {:?} -> {:?} \
+                         queued_age_ms={queued_age_ms:?} {}",
+                        block.session,
+                        before,
+                        block.phase,
+                        block.debug_snapshot(now_ms),
+                    );
                 }
             }
         }
