@@ -1671,9 +1671,6 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                                 "neteaseTranslation".to_string(),
                             ));
                         }
-                        // Only the language the provider actually embedded
-                        // has lines to show; an advertised-only language
-                        // would silently do nothing.
                         if let Some(translation) = &result.translation
                             && let Some(language) = translation.language.as_deref()
                             && !translation.lines.is_empty()
@@ -1682,6 +1679,20 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                                 musixmatch_language_label(language),
                                 format!("musixmatchTranslation:{language}"),
                             ));
+                        }
+                        // Advertised languages (the synthetic `en?`
+                        // one-shot included) are selectable: choosing
+                        // one pulls its lines on demand through the
+                        // app's translation cache, and failure says so
+                        // instead of silently doing nothing.
+                        for language in &result.translation_available {
+                            let value = format!("musixmatchTranslation:{language}");
+                            if !provider_options.iter().any(|(_, held)| held == &value) {
+                                provider_options.push((
+                                    musixmatch_language_label(language),
+                                    value,
+                                ));
+                            }
                         }
                     }
                     let current_label = provider_options
@@ -3538,9 +3549,37 @@ fn unavailable_face(ui: &mut egui::Ui, palette: &theme::Palette, viewport: Rect)
     );
 }
 
+/// The ALT lines for `result` through the on-demand translation cache
+/// first (`fetch.js` `translationLines`): a pulled `(uri, source,
+/// language)` entry wins, else the embedded lines show and cache for
+/// the next visit or provider pick.
+fn alt_lines_for(app: &mut App, result: &FetchedLyrics) -> Option<Vec<SlotLine>> {
+    let source_setting = app.settings.lyrics_translation_source.clone();
+    let (source, language): (&str, &str) =
+        if let Some(language) = source_setting.strip_prefix("musixmatchTranslation:") {
+            (
+                "musixmatchTranslation",
+                if language == "en?" { "en" } else { language },
+            )
+        } else if source_setting == "neteaseTranslation" {
+            ("neteaseTranslation", "")
+        } else {
+            return alt_lines(&app.settings, result).map(<[SlotLine]>::to_vec);
+        };
+    if let Some(cached) = app.cached_lyrics_translation(source, language) {
+        return Some(cached);
+    }
+    let embedded = alt_lines(&app.settings, result).map(<[SlotLine]>::to_vec);
+    if let Some(lines) = &embedded {
+        app.cache_lyrics_translation(source, language, lines.clone());
+    }
+    embedded
+}
+
 /// The ALT (provider translation) lines for `result`, when the selected
 /// source has embedded lines to show. An advertised-but-not-embedded
-/// Musixmatch language has none and leaves the originals untouched.
+/// Musixmatch language has none until pulled, and leaves the
+/// originals untouched.
 fn alt_lines<'a>(
     settings: &crate::settings::Settings,
     result: &'a FetchedLyrics,
@@ -3575,7 +3614,7 @@ fn compose_for(
             &language_code(app, Some(result)).unwrap_or_default(),
         ) == Some("chinese");
     let converted = converted_for(app, result, slot, lines);
-    let alt = alt_lines(&app.settings, result).map(<[SlotLine]>::to_vec);
+    let alt = alt_lines_for(app, result);
     compose_lines(
         lines,
         alt.as_deref(),

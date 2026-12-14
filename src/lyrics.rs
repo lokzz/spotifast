@@ -391,8 +391,8 @@ impl FetchedLyrics {
                 .collect();
             (!kept.is_empty()).then_some(kept)
         });
-        let translation = parse_translation(payload);
-        let translation_available = payload
+        let translation = parse_translation(payload).or_else(|| parse_musixmatch_translation(payload));
+        let mut translation_available: Vec<String> = payload
             .get("translationAvailable")
             .and_then(|value| value.as_array())
             .map(|languages| {
@@ -403,6 +403,19 @@ impl FetchedLyrics {
                     .collect()
             })
             .unwrap_or_default();
+        // The Musixmatch extra names travel beside the generic ones
+        // (`store.js` EXTRA_KEYS): merge the advertised languages so
+        // the menu and the on-demand pull see the same list.
+        if let Some(languages) = payload
+            .get("musixmatchAvailableTranslations")
+            .and_then(|value| value.as_array())
+        {
+            for language in languages.iter().filter_map(|language| language.as_str()) {
+                if !translation_available.iter().any(|held| held == language) {
+                    translation_available.push(language.to_string());
+                }
+            }
+        }
         let result = FetchedLyrics {
             karaoke,
             synced,
@@ -495,6 +508,46 @@ fn parse_translation(payload: &serde_json::Value) -> Option<Translation> {
         }
     }
     None
+}
+
+/// The Musixmatch extra's embedded translation (`musixmatchTranslation`
+/// lines with `musixmatchTranslationLanguage`), when the generic
+/// `translation` shape is absent. Lines keep the synced shape; the
+/// language rides along when the payload names it.
+fn parse_musixmatch_translation(payload: &serde_json::Value) -> Option<Translation> {
+    let lines = payload
+        .get("musixmatchTranslation")
+        .and_then(|lines| lines.as_array())?;
+    let kept: Vec<SlotLine> = lines
+        .iter()
+        .filter_map(|raw| {
+            Some(SlotLine {
+                at_ms: stamp_ms(raw.get("startTime")),
+                end_at_ms: stamp_ms(raw.get("endTime")),
+                text: match raw {
+                    serde_json::Value::String(text) => text.clone(),
+                    _ => raw.get("text")?.as_str()?.to_string(),
+                },
+                performer: None,
+                original_text: raw
+                    .get("originalText")
+                    .and_then(|text| text.as_str())
+                    .map(str::to_string),
+            })
+        })
+        .filter(|line| !line.text.is_empty())
+        .collect();
+    if kept.is_empty() {
+        return None;
+    }
+    Some(Translation {
+        language: payload
+            .get("musixmatchTranslationLanguage")
+            .and_then(|language| language.as_str())
+            .filter(|language| !language.is_empty())
+            .map(str::to_string),
+        lines: kept,
+    })
 }
 
 /// Parses Spotify's `color-lyrics` response. A timed line without words is

@@ -820,6 +820,16 @@ pub struct App {
     pub lyrics_conversions: HashMap<String, Vec<crate::lyrics_view::ConvertedLine>>,
     /// The detected language by `{uri}|{source}|{slot}`, cached.
     pub lyrics_language_cache: Option<(String, Option<String>)>,
+    /// Pulled provider translations by `(uri, source, language)`,
+    /// LRU-capped at 100 entries (`fetch.js:954-1112`): embedded lines
+    /// cached on first use, so a revisit or provider pick never
+    /// re-pulls. Most-recently-used last.
+    pub lyrics_translations:
+        Vec<((String, String, String), Vec<crate::lyrics::SlotLine>)>,
+    /// Translation pulls currently in flight, by the same key: a
+    /// second selection of the same `(uri, source, language)` joins
+    /// the running pull instead of starting another.
+    pub lyrics_translation_inflight: HashSet<(String, String, String)>,
     /// Per-track delays in milliseconds, by track uri. Capped at
     /// [`MAX_TRACK_DELAYS`] entries (zero delays are dropped on save), so
     /// a long session cannot grow it without bound.
@@ -1735,6 +1745,8 @@ impl App {
             lyrics_converter: Default::default(),
             lyrics_conversions: HashMap::new(),
             lyrics_language_cache: None,
+            lyrics_translations: Vec::new(),
+            lyrics_translation_inflight: HashSet::new(),
             lyrics_track_delays: lyrics_delays,
             lyrics_tempo_cache: lyrics_tempos,
             lyrics_handoff: None,
@@ -5271,6 +5283,17 @@ impl App {
             .send(Command::InvalidateLyricsProvider(id.to_string()));
         self.lyrics_conversions.clear();
         self.lyrics_language_cache = None;
+        // Pulled translations for this provider drop with its results
+        // (`fetch.js:1142-1145`).
+        let source = match id {
+            "musixmatch" => "musixmatchTranslation",
+            "netease" | "netease163" => "neteaseTranslation",
+            _ => "",
+        };
+        if !source.is_empty() {
+            self.lyrics_translations
+                .retain(|((_, held_source, _), _)| held_source != source);
+        }
         self.refresh_lyrics_displayed();
         // Re-ask only when the wanted slot lost its coverage
         // (`fetch.js:1170-1176`): a covered screen keeps its
@@ -5299,6 +5322,159 @@ impl App {
             // would stop a fresh ask. Clear it and ask again.
             self.lyrics = Loadable::NotLoaded;
             self.request_lyrics();
+        }
+    }
+
+    /// The translation source a stored result can serve lines for:
+    /// NetEase ids answer `neteaseTranslation`, Musixmatch answers
+    /// `musixmatchTranslation` (`fetch.js:958-963` `_sourceFor`).
+    fn lyric_translation_source(result: &crate::lyrics::FetchedLyrics) -> Option<&'static str> {
+        match result.source_id.as_deref() {
+            Some("netease" | "netease163") => Some("neteaseTranslation"),
+            Some("musixmatch") => Some("musixmatchTranslation"),
+            _ => None,
+        }
+    }
+
+    /// Caches pulled translation lines under `(uri, source, language)`,
+    /// evicting least-recently-used past 100 entries.
+    pub fn cache_lyrics_translation(
+        &mut self,
+        source: &str,
+        language: &str,
+        lines: Vec<crate::lyrics::SlotLine>,
+    ) {
+        let key = (
+            self.lyrics_uri.clone().unwrap_or_default(),
+            source.to_string(),
+            language.to_string(),
+        );
+        self.lyrics_translations.retain(|(held, _)| held != &key);
+        self.lyrics_translations.push((key, lines));
+        while self.lyrics_translations.len() > 100 {
+            self.lyrics_translations.remove(0);
+        }
+    }
+
+    /// Cached translation lines for `(uri, source, language)`, refreshed
+    /// to most-recently-used on a hit.
+    pub fn cached_lyrics_translation(
+        &mut self,
+        source: &str,
+        language: &str,
+    ) -> Option<Vec<crate::lyrics::SlotLine>> {
+        let key = (
+            self.lyrics_uri.clone().unwrap_or_default(),
+            source.to_string(),
+            language.to_string(),
+        );
+        let position = self
+            .lyrics_translations
+            .iter()
+            .position(|(held, _)| held == &key)?;
+        let entry = self.lyrics_translations.remove(position);
+        let lines = entry.1.clone();
+        self.lyrics_translations.push(entry);
+        Some(lines)
+    }
+
+    /// Pulls one translation on demand (`fetch.js:1049-1112` `_translate`,
+    /// `index.js:719-792`): cache hit returns silently, a concurrent
+    /// pull for the same key joins instead of duplicating, embedded
+    /// lines cache under the effective language, and `en?` is the
+    /// one-shot opt-in (promoted to `en` on success, removed with the
+    /// selection cleared on failure). There is no translate call on
+    /// the server wire (PROTOCOL_VERSION 1 has meta/roster/config/fetch
+    /// only), so the pull reaches exactly the lines embedded in stored
+    /// results; an advertised-only language fails with the reference's
+    /// failure notice until the server grows that endpoint.
+    pub fn pull_lyrics_translation(&mut self, source_setting: &str) {
+        let Some(uri) = self.lyrics_uri.clone() else {
+            return;
+        };
+        let (source, requested): (&str, String) =
+            if let Some(language) = source_setting.strip_prefix("musixmatchTranslation:") {
+                ("musixmatchTranslation", language.to_string())
+            } else if source_setting == "neteaseTranslation" {
+                ("neteaseTranslation", String::new())
+            } else {
+                return;
+            };
+        let effective: &str = if requested == "en?" { "en" } else { &requested };
+        let key = (uri.clone(), source.to_string(), effective.to_string());
+        if self.cached_lyrics_translation(source, effective).is_some() {
+            return;
+        }
+        if !self.lyrics_translation_inflight.insert(key.clone()) {
+            return;
+        }
+        // The displayed provider's candidate first, else the first
+        // stored candidate for this source (`fetch.js:1058-1060`).
+        let displayed_id = self.lyrics_track.displayed_id.clone();
+        let candidate = self
+            .lyrics_track
+            .results
+            .iter()
+            .find(|result| {
+                result.source_id.as_deref() == displayed_id.as_deref()
+                    && Self::lyric_translation_source(result) == Some(source)
+            })
+            .or_else(|| {
+                self.lyrics_track
+                    .results
+                    .iter()
+                    .find(|result| Self::lyric_translation_source(result) == Some(source))
+            })
+            .cloned()
+            .or_else(|| {
+                // The menu offers the Netease entry whenever the
+                // displayed result carries an embedded translation;
+                // mirror the render path and use those lines rather
+                // than failing a selection that would have shown.
+                (source == "neteaseTranslation")
+                    .then(|| self.lyrics_displayed_result())
+                    .flatten()
+            });
+        let embedded = candidate.and_then(|result| {
+            let translation = result.translation.as_ref()?;
+            if source == "musixmatchTranslation"
+                && let Some(language) = translation.language.as_deref()
+                && !language.eq_ignore_ascii_case(effective)
+            {
+                return None;
+            }
+            (!translation.lines.is_empty()).then(|| translation.lines.clone())
+        });
+        self.lyrics_translation_inflight.remove(&key);
+        match embedded {
+            Some(lines) => {
+                self.cache_lyrics_translation(source, effective, lines);
+                if requested == "en?" {
+                    self.settings.lyrics_translation_source =
+                        "musixmatchTranslation:en".to_string();
+                    self.mark_settings_dirty();
+                }
+            }
+            None => {
+                if requested == "en?" {
+                    for result in &mut self.lyrics_track.results {
+                        result
+                            .translation_available
+                            .retain(|language| language != "en?");
+                    }
+                    self.settings.lyrics_translation_source = "none".to_string();
+                    self.mark_settings_dirty();
+                    self.toast_error(gettext(
+                        self.locale,
+                        "No English translation available.",
+                    ));
+                } else {
+                    self.toast_error(gettext(
+                        self.locale,
+                        "Failed to fetch translation, please try again in a few minutes",
+                    ));
+                }
+            }
         }
     }
 
@@ -15684,8 +15860,9 @@ impl App {
             Action::FindMoreLyrics => self.find_more_lyrics(false),
             Action::FindAllLyrics => self.find_more_lyrics(true),
             Action::SetLyricsTranslationSource(source) => {
-                self.settings.lyrics_translation_source = source;
+                self.settings.lyrics_translation_source = source.clone();
                 self.mark_settings_dirty();
+                self.pull_lyrics_translation(&source);
             }
             Action::SetLyricsTranslationDisplay(display) => {
                 self.settings.lyrics_translation_display = display;
