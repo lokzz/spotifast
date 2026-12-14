@@ -1941,10 +1941,11 @@ fn musixmatch_language_label(language: &str) -> String {
 
 // ---- Adjustments menu -------------------------------------------------------
 
-/// The Adjustments panel: only the per-track controls that are not
-/// already canonical in Settings (track delay, track tempo with its
-/// override, compact), matching the reference's division
-/// (final_v4 OptionsMenu.js Adjustments vs Settings.js).
+/// The Adjustments panel: font size (in both popups and the modal in
+/// the reference) plus the per-track controls that are not already
+/// canonical in Settings (track delay, track tempo with its override,
+/// compact), matching the reference's division (final_v4
+/// OptionsMenu.js Adjustments vs Settings.js).
 #[allow(clippy::too_many_lines)]
 fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let locale = app.locale;
@@ -1978,10 +1979,12 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
     // Off shows the song's own tempo, or unknown when none was
     // measured — never the pinned value it would use while on.
     let shown_tempo = live_tempo.map(|period| period as f32);
+    let font_size = crate::settings::clamp_lyrics_font_size(settings.lyrics_font_size);
     let mut new_centred: Option<bool> = None;
     let mut new_track: Option<i32> = None;
     let mut new_tempo_on: Option<bool> = None;
     let mut new_tempo: Option<f32> = None;
+    let mut new_font: Option<f32> = None;
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-adjustments-menu"))
         .default_open(demo_lyrics_menu(app, "lyrics-adjustments-menu"))
@@ -1993,6 +1996,21 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
             |menu| {
                 let ui = menu.ui();
                 titled_panel(ui, palette, &gettext(locale, "Adjustments"), 270.0, |ui| {
+                    // Font size lives in both popups and the modal in
+                    // the reference (OptionsMenu.js:579-586): same
+                    // stepper, same action, same 4pt step.
+                    panel_row(ui, palette, locale, &gettext(locale, "Font size"), |ui| {
+                        let (minus, plus) = panel_stepper(
+                            ui,
+                            palette,
+                            &format!("{font_size:.0}"),
+                            &gettext(locale, "Smaller text"),
+                            &gettext(locale, "Larger text"),
+                        );
+                        if minus || plus {
+                            new_font = Some(font_size + step_delta(minus, plus, 4.0));
+                        }
+                    });
                     panel_row(ui, palette, locale, &gettext(locale, "Track delay"), |ui| {
                         let (minus, plus) = panel_stepper(
                             ui,
@@ -2049,6 +2067,9 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
     }
     if let Some(seconds) = new_tempo {
         app.actions.push(Action::SetLyricsTempoValue(seconds));
+    }
+    if let Some(size) = new_font {
+        app.actions.push(Action::SetLyricsFontSize(size));
     }
 }
 
