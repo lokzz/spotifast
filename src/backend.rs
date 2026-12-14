@@ -1248,6 +1248,16 @@ pub enum Event {
     Rootlist {
         result: Result<crate::player::Rootlist, String>,
     },
+    /// A sweep's queue drained (`done`): the first answer paints now,
+    /// without waiting for parked providers. The settled final
+    /// (`Lyrics`, with tempo) still follows at stream close. A waiter
+    /// deferred for its parked pending slot gets its `LyricsDone` after
+    /// that slot's leg instead.
+    LyricsDone {
+        uri: String,
+        generation: u64,
+        result: Option<crate::lyrics::FetchedLyrics>,
+    },
     /// The result of reading a playlist cache for this load generation.
     PlaylistCache {
         account_id: String,
@@ -5280,6 +5290,7 @@ impl Worker {
                 } else {
                     None
                 };
+            let done_state = Arc::new(DonePaintState::default());
             let mut outcome = match (&http, request.server.enabled) {
                 (Ok(client), true) => {
                     run_server_sweep(
@@ -5289,6 +5300,7 @@ impl Worker {
                         &cache_dir,
                         spotify_token.as_deref(),
                         false,
+                        Some(done_state.clone()),
                     )
                     .await
                 }
@@ -5336,6 +5348,7 @@ impl Worker {
                     &cache_dir,
                     spotify_token.as_deref(),
                     true,
+                    None,
                 )
                 .await;
                 if let LyricsFetchOutcome::Done(leg_stored) = leg_outcome
@@ -5350,6 +5363,27 @@ impl Worker {
                             None => stored.push(fresh),
                         }
                     }
+                }
+            }
+            // Waiters held at `done` for their parked slot paint now,
+            // from the combined store (their settled final still
+            // follows below).
+            let deferred_waiters: Vec<PaintWaiter> = std::mem::take(
+                &mut *done_state
+                    .deferred
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            );
+            if let LyricsFetchOutcome::Done(stored_now) = &outcome {
+                for waiter in &deferred_waiters {
+                    let _ = events.send(Event::LyricsDone {
+                        uri: request.uri.clone(),
+                        generation: waiter.generation,
+                        result: best_fetched(stored_now, waiter.slot),
+                    });
+                }
+                if !deferred_waiters.is_empty() {
+                    waker.wake();
                 }
             }
             // The sweep is over: this uri's session ends here, and any
@@ -7169,6 +7203,10 @@ struct LiveLyricsSession {
     prefetch: bool,
     waiters: Vec<PaintWaiter>,
     pending_slot: Option<crate::lyrics::LyricsMode>,
+    /// The queue drained and the done answers are sent: the session is
+    /// settled-pending only, so later requests no longer join it
+    /// (`fetch.js:585` joins only while `!_doneResolved`).
+    done: bool,
 }
 
 /// The live lyric sessions per uri, shared by the sweep tasks and the
@@ -7197,6 +7235,9 @@ impl LiveLyricsSessions {
         waiter: Option<PaintWaiter>,
     ) -> Option<bool> {
         let live = self.by_uri.get_mut(uri)?;
+        if live.done {
+            return None;
+        }
         let promoted = waiter.is_some() && live.prefetch && live.waiters.is_empty();
         if let Some(waiter) = waiter {
             if waiter.slot.is_some() {
@@ -7214,6 +7255,19 @@ impl LiveLyricsSessions {
             live.prefetch = false;
         }
         Some(promoted)
+    }
+
+    /// Marks this session's queue drained: done answers are going out
+    /// and later requests start fresh instead of joining
+    /// (`fetch.js:585`).
+    fn mark_done(&mut self, uri: &str, session: u64) {
+        if let Some(live) = self
+            .by_uri
+            .get_mut(uri)
+            .filter(|live| live.session == session)
+        {
+            live.done = true;
+        }
     }
 
     /// The live session id for `uri`, if one is open.
@@ -7242,6 +7296,7 @@ impl LiveLyricsSessions {
                 prefetch,
                 waiters: Vec::new(),
                 pending_slot: None,
+                done: false,
             },
         );
     }
@@ -7420,6 +7475,80 @@ fn filled_modes(result: &crate::lyrics::FetchedLyrics) -> Vec<crate::lyrics::Lyr
 /// parked provider's row stays searching (hourglass) through its late
 /// landing instead of reconciling to a miss at `done` — the reference's
 /// done/settled split.
+/// Painting waiters whose done answer is held for their parked slot's
+/// leg (`fetch.js:235-239`): at `done` nothing stored filled it, so the
+/// answer goes out only after the leg, from the combined store.
+#[derive(Default)]
+struct DonePaintState {
+    deferred: std::sync::Mutex<Vec<PaintWaiter>>,
+}
+
+/// Sends the done answers the moment a sweep's queue drains
+/// (`fetch.js:284-293` `_finish`): the first hit paints without waiting
+/// for parked providers, while the settled final still follows at
+/// stream close. The owner (when the session started painting) and
+/// every joined waiter are answered from the store at `done`, except a
+/// waiter whose explicit slot is the parked pending slot nothing fills
+/// yet: it defers to the slot's leg.
+struct DoneAnswers {
+    events: std::sync::mpsc::Sender<Event>,
+    uri: String,
+    session: u64,
+    owner: Option<(u64, Option<crate::lyrics::LyricsMode>)>,
+    sessions: Arc<std::sync::Mutex<LiveLyricsSessions>>,
+    deferred: Arc<DonePaintState>,
+    fired: bool,
+}
+
+impl DoneAnswers {
+    fn fire(&mut self, stored: &[crate::lyrics::FetchedLyrics]) {
+        if self.fired {
+            return;
+        }
+        self.fired = true;
+        let (waiters, pending) = {
+            let mut live = self
+                .sessions
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if live.session_of(&self.uri) != Some(self.session) {
+                return;
+            }
+            let waiters = live.waiters(&self.uri, self.session);
+            let pending = live.pending_slot(&self.uri, self.session);
+            live.mark_done(&self.uri, self.session);
+            (waiters, pending)
+        };
+        let events = self.events.clone();
+        let uri = self.uri.clone();
+        let send = move |generation: u64, slot: Option<crate::lyrics::LyricsMode>| {
+            let _ = events.send(Event::LyricsDone {
+                uri: uri.clone(),
+                generation,
+                result: best_fetched(stored, slot),
+            });
+        };
+        if let Some((generation, slot)) = self.owner {
+            send(generation, slot);
+        }
+        for waiter in waiters {
+            let defer = matches!(pending, Some(slot) if waiter.slot == Some(slot))
+                && !stored
+                    .iter()
+                    .any(|result| result.fills(pending.unwrap()));
+            if defer {
+                self.deferred
+                    .deferred
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push(waiter);
+            } else {
+                send(waiter.generation, waiter.slot);
+            }
+        }
+    }
+}
+
 struct SweepTranslator<'a> {
     pump: &'a LyricsPump,
     session: u64,
@@ -7431,6 +7560,7 @@ struct SweepTranslator<'a> {
     seen_outcome: Vec<String>,
     stored: Vec<crate::lyrics::FetchedLyrics>,
     done_seen: bool,
+    done_answers: Option<DoneAnswers>,
 }
 
 impl<'a> SweepTranslator<'a> {
@@ -7523,6 +7653,12 @@ impl<'a> SweepTranslator<'a> {
             }
             WireEvent::Done { .. } => {
                 self.done_seen = true;
+                // Paint at the drain, not at stream close: parked
+                // providers hold only the settle
+                // (`fetch.js:284-339`).
+                if let Some(answers) = self.done_answers.as_mut() {
+                    answers.fire(&self.stored);
+                }
             }
             WireEvent::Unknown(_) => {}
         }
@@ -7598,6 +7734,7 @@ async fn run_server_sweep(
     cache_dir: &std::path::Path,
     spotify_token: Option<&str>,
     defer_settle: bool,
+    done_state: Option<Arc<DonePaintState>>,
 ) -> LyricsFetchOutcome {
     use crate::lyrics_view::{LyricsSweepEvent, OverlaySessionKind};
     let config = &request.server;
@@ -7783,6 +7920,18 @@ async fn run_server_sweep(
     };
     let chunk_timeout =
         std::time::Duration::from_millis(u64::from(crate::lyrics_server::PARK_MS) + 5000);
+    let done_answers = match (&done_state, &pump.live_check) {
+        (Some(deferred), Some((registry, _, _))) => Some(DoneAnswers {
+            events: pump.events.clone(),
+            uri: request.uri.clone(),
+            session,
+            owner: (!prefetch).then_some((request.generation, request.slot)),
+            sessions: registry.clone(),
+            deferred: deferred.clone(),
+            fired: false,
+        }),
+        _ => None,
+    };
     let mut translator = SweepTranslator {
         pump,
         session,
@@ -7794,6 +7943,7 @@ async fn run_server_sweep(
         seen_outcome: Vec::new(),
         stored,
         done_seen: false,
+        done_answers,
     };
     let outcome =
         crate::lyrics_server::sweep(http, config, &body, spotify_token, chunk_timeout, |event| {
@@ -12369,6 +12519,7 @@ mod tests {
             seen_outcome: Vec::new(),
             stored: Vec::new(),
             done_seen: false,
+            done_answers: None,
         };
         let payload = |text: &str| {
             serde_json::json!({
@@ -12488,6 +12639,7 @@ mod tests {
             seen_outcome: Vec::new(),
             stored: Vec::new(),
             done_seen: false,
+            done_answers: None,
         };
         translator.finish_misses(&["a".to_string()], true);
         let events: Vec<_> = receiver.try_iter().collect();

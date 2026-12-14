@@ -3485,6 +3485,29 @@ impl App {
                         };
                     }
                 }
+                Event::LyricsDone {
+                    uri,
+                    generation,
+                    result,
+                } => {
+                    // Paint at the queue drain (`done`), without waiting
+                    // for parked providers; the settled final
+                    // (`Event::Lyrics`, with tempo) still follows at
+                    // stream close. The same generation guard applies:
+                    // a stale done never paints over a newer answer.
+                    if self.accept_lyrics_final(generation)
+                        && self.lyrics_uri.as_deref() == Some(uri.as_str())
+                    {
+                        self.lyrics = match result {
+                            Some(found) => {
+                                let legacy = found.legacy();
+                                self.store_lyrics_result(found);
+                                Loadable::Loaded(Some(legacy))
+                            }
+                            None => Loadable::Loaded(None),
+                        };
+                    }
+                }
                 Event::LyricsProgress { uri, event, .. } => {
                     // Overlay blocks outlive their track: an outgoing
                     // block finishes its own sequence, so progress is
