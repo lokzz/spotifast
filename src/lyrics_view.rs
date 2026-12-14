@@ -332,15 +332,25 @@ pub fn derive_mode(
     LyricsMode::ALL.into_iter().find(|mode| filled(*mode))
 }
 
-/// The result to display for `mode`: the currently displayed one when it
-/// fills the slot, else the first stored result that does, else the
-/// displayed one (so the view can say the slot is unavailable in context),
-/// else the first stored result at all.
+/// The result to display for `mode` (`fetch.js:884-915` `_pick`): the
+/// currently displayed one when it fills the slot, else the filling
+/// result ranked first by the configured provider `order` (unknown ids
+/// rank last, arrival order breaks ties), else the displayed one (so
+/// the view can say the slot is unavailable in context), else the
+/// first stored result at all.
 pub fn pick_result<'a>(
     results: &'a [FetchedLyrics],
     displayed_id: Option<&str>,
     mode: LyricsMode,
+    order: &[String],
 ) -> Option<&'a FetchedLyrics> {
+    let rank = |id: Option<&str>| match id {
+        Some(id) => order
+            .iter()
+            .position(|held| held.eq_ignore_ascii_case(id))
+            .unwrap_or(usize::MAX),
+        None => usize::MAX,
+    };
     let displayed = results
         .iter()
         .find(|result| result.source_id.as_deref() == displayed_id);
@@ -349,11 +359,13 @@ pub fn pick_result<'a>(
     {
         return Some(shown);
     }
-    results
-        .iter()
-        .find(|result| result.fills(mode))
-        .or(displayed)
-        .or_else(|| results.first())
+    let mut best: Option<&FetchedLyrics> = None;
+    for result in results.iter().filter(|result| result.fills(mode)) {
+        if best.is_none_or(|held| rank(result.source_id.as_deref()) < rank(held.source_id.as_deref())) {
+            best = Some(result);
+        }
+    }
+    best.or(displayed).or_else(|| results.first())
 }
 
 /// What a late-arriving result does to the screen, per the reference's

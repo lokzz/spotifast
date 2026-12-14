@@ -3569,6 +3569,9 @@ impl App {
                     late,
                 } => {
                     let lock = self.settings.lyrics_mode_lock;
+                    let order = self
+                        .lyrics_server_config()
+                        .merged_queue(&self.lyrics_roster);
                     if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
                         // A late result's fate is decided against the
                         // screen it lands on, before it joins the store.
@@ -3606,7 +3609,7 @@ impl App {
                         // paints nothing and toasts nothing. A track with
                         // no store (evicted) drops the result, as the
                         // reference's no-record ingest does.
-                        Self::store_result_into_track(track, lock, result);
+                        Self::store_result_into_track(track, lock, &order, result);
                     }
                 }
                 Event::LyricsRoster { roster, meta } => {
@@ -5145,10 +5148,16 @@ impl App {
         &self,
         mode: crate::lyrics::LyricsMode,
     ) -> Option<&crate::lyrics::FetchedLyrics> {
+        // The displayed pick ranks by configured provider order
+        // (`fetch.js:884-915`), not by arrival.
+        let order = self
+            .lyrics_server_config()
+            .merged_queue(&self.lyrics_roster);
         crate::lyrics_view::pick_result(
             &self.lyrics_track.results,
             self.lyrics_track.displayed_id.as_deref(),
             mode,
+            &order,
         )
     }
 
@@ -5214,6 +5223,11 @@ impl App {
             track
                 .results
                 .retain(|result| result.source_id.as_deref() != Some(id));
+            // The miss ledger drops with the results, and the negative
+            // cache clears, so the provider can be asked again
+            // (`fetch.js:1134-1152`).
+            track.misses.retain(|miss| miss.id != id);
+            track.empty_at = None;
             if track.displayed_id.as_deref() == Some(id) {
                 track.displayed_id = None;
             }
@@ -5230,13 +5244,31 @@ impl App {
         self.lyrics_conversions.clear();
         self.lyrics_language_cache = None;
         self.refresh_lyrics_displayed();
-        if let Some(found) = self.lyrics_displayed_result() {
-            self.lyrics = Loadable::Loaded(Some(found.legacy()));
+        // Re-ask only when the wanted slot lost its coverage
+        // (`fetch.js:1170-1176`): a covered screen keeps its
+        // re-derived display, an uncovered one asks again.
+        let wanted = self
+            .lyrics_track
+            .explicit_mode
+            .or(self.settings.lyrics_mode_lock);
+        let covered = match wanted {
+            Some(mode) => self
+                .lyrics_track
+                .results
+                .iter()
+                .any(|result| result.fills(mode)),
+            None => !self.lyrics_track.results.is_empty(),
+        };
+        if covered {
+            if let Some(found) = self.lyrics_displayed_result() {
+                let legacy = found.legacy();
+                self.lyrics = Loadable::Loaded(Some(legacy));
+            }
         } else {
-            // Nothing is left for the displayed track: the old text must
-            // not stay on screen (the legacy field would keep showing it,
-            // relabelled as a local file) and the loaded check would stop
-            // a fresh ask. Clear it and ask again.
+            // Nothing left covers the wanted slot: the old text must
+            // not stay on screen (the legacy field would keep showing
+            // it, relabelled as a local file) and the loaded check
+            // would stop a fresh ask. Clear it and ask again.
             self.lyrics = Loadable::NotLoaded;
             self.request_lyrics();
         }
@@ -5268,11 +5300,11 @@ impl App {
     /// the slots it fills, and re-deriving which result is displayed.
     pub fn store_lyrics_result(&mut self, result: crate::lyrics::FetchedLyrics) {
         let before = self.lyrics_track.displayed_id.clone();
-        Self::store_result_into_track(
-            &mut self.lyrics_track,
-            self.settings.lyrics_mode_lock,
-            result,
-        );
+        let lock = self.settings.lyrics_mode_lock;
+        let order = self
+            .lyrics_server_config()
+            .merged_queue(&self.lyrics_roster);
+        Self::store_result_into_track(&mut self.lyrics_track, lock, &order, result);
         if self.lyrics_track.displayed_id != before {
             // A conversion belongs to one provider's lines; a different
             // display must never repaint the old provider's text.
@@ -5290,6 +5322,7 @@ impl App {
     fn store_result_into_track(
         track: &mut TrackLyrics,
         lock: Option<crate::lyrics::LyricsMode>,
+        order: &[String],
         result: crate::lyrics::FetchedLyrics,
     ) {
         let id = result.source_id.clone();
@@ -5323,6 +5356,7 @@ impl App {
             &track.results,
             track.displayed_id.as_deref(),
             mode,
+            order,
         ) {
             track.displayed_id = picked.source_id.clone();
         }
@@ -15707,6 +15741,11 @@ impl App {
                     self.settings
                         .lyrics_server_providers
                         .retain(|held| held != &id);
+                    // Disabling drops the provider's stored results and
+                    // miss ledger everywhere (memory and disk) and
+                    // re-derives/re-asks when coverage is lost
+                    // (`fetch.js:1121-1176`, `index.js:1875-1913`).
+                    self.invalidate_lyrics_provider(&id);
                 }
                 self.mark_settings_dirty();
             }
@@ -15747,6 +15786,45 @@ impl App {
             Action::SetLyricsServerProviders(order) => {
                 self.settings.lyrics_server_providers = order;
                 self.mark_settings_dirty();
+                // Reorder re-derives every track's displayed pick under
+                // the new order (`fetch.js:1160-1168`); a screen left
+                // with nothing displayed asks again
+                // (`index.js:1894-1901`).
+                let before = self.lyrics_track.displayed_id.clone();
+                self.refresh_lyrics_displayed();
+                let config_order = self
+                    .lyrics_server_config()
+                    .merged_queue(&self.lyrics_roster);
+                let lock = self.settings.lyrics_mode_lock;
+                for track in self.lyrics_tracks.values_mut() {
+                    if let Some(mode) = crate::lyrics_view::derive_mode(
+                        track.explicit_mode,
+                        lock,
+                        |mode| track.results.iter().any(|result| result.fills(mode)),
+                    ) && let Some(picked) = crate::lyrics_view::pick_result(
+                        &track.results,
+                        track.displayed_id.as_deref(),
+                        mode,
+                        &config_order,
+                    ) {
+                        let picked_id = picked.source_id.clone();
+                        track.displayed_id = picked_id;
+                    }
+                }
+                if self.lyrics_track.displayed_id != before {
+                    self.lyrics_conversions.clear();
+                    self.lyrics_language_cache = None;
+                    if let Some(found) = self.lyrics_displayed_result() {
+                        let legacy = found.legacy();
+                        self.lyrics = Loadable::Loaded(Some(legacy));
+                    }
+                }
+                if self.lyrics_displayed_result().is_none()
+                    && !self.lyrics_track.results.is_empty()
+                {
+                    self.lyrics = Loadable::NotLoaded;
+                    self.request_lyrics();
+                }
             }
             Action::SetLyricsDebugButton(on) => {
                 self.settings.lyrics_debug_button = on;

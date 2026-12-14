@@ -5320,6 +5320,7 @@ impl Worker {
                 } else {
                     None
                 };
+            let provider_order: Vec<String> = request.queue.clone().unwrap_or_default();
             let done_state = Arc::new(DonePaintState::default());
             let mut outcome = match (&http, request.server.enabled) {
                 (Ok(client), true) => {
@@ -5432,7 +5433,7 @@ impl Worker {
                     let _ = events.send(Event::LyricsDone {
                         uri: request.uri.clone(),
                         generation: waiter.generation,
-                        result: best_fetched(stored_now, waiter.slot),
+                        result: best_fetched(stored_now, waiter.slot, &provider_order),
                     });
                 }
                 if !deferred_waiters.is_empty() {
@@ -5471,7 +5472,7 @@ impl Worker {
                                     .collect(),
                             });
                         }
-                        Ok(best_fetched(&stored, request.slot))
+                        Ok(best_fetched(&stored, request.slot, &provider_order))
                     }
                     LyricsFetchOutcome::Fallback => {
                         run_lyrics_fallback(&pump, &http, engine.clone(), &request, &cache_dir)
@@ -5492,8 +5493,10 @@ impl Worker {
                                 .collect(),
                         });
                         for waiter in &waiters {
-                            answers
-                                .push((waiter.generation, Ok(best_fetched(&stored, waiter.slot))));
+                            answers.push((
+                                waiter.generation,
+                                Ok(best_fetched(&stored, waiter.slot, &provider_order)),
+                            ));
                         }
                     }
                     LyricsFetchOutcome::Fallback => {
@@ -7495,20 +7498,36 @@ enum LyricsFetchOutcome {
     Fallback,
 }
 
-/// Which stored result a sweep settles on: the first filling the wanted
-/// slot (or, for auto, karaoke then synced then unsynced), else the first
-/// stored at all.
+/// Which stored result a sweep settles on (`fetch.js:884-915` `_pick`):
+/// the filling result ranked first by the configured provider `order`
+/// (unknown ids last, arrival breaks ties), for the wanted slot (or,
+/// for auto, karaoke then synced then unsynced), else the first stored
+/// at all.
 fn best_fetched(
     results: &[crate::lyrics::FetchedLyrics],
     slot: Option<crate::lyrics::LyricsMode>,
+    provider_order: &[String],
 ) -> Option<crate::lyrics::FetchedLyrics> {
     use crate::lyrics::LyricsMode;
-    let order: Vec<LyricsMode> = match slot {
+    let rank = |result: &crate::lyrics::FetchedLyrics| match result.source_id.as_deref() {
+        Some(id) => provider_order
+            .iter()
+            .position(|held| held.eq_ignore_ascii_case(id))
+            .unwrap_or(usize::MAX),
+        None => usize::MAX,
+    };
+    let modes: Vec<LyricsMode> = match slot {
         Some(mode) => vec![mode],
         None => LyricsMode::ALL.to_vec(),
     };
-    for mode in &order {
-        if let Some(found) = results.iter().find(|result| result.fills(*mode)) {
+    for mode in &modes {
+        let mut best: Option<&crate::lyrics::FetchedLyrics> = None;
+        for result in results.iter().filter(|result| result.fills(*mode)) {
+            if best.is_none_or(|held| rank(result) < rank(held)) {
+                best = Some(result);
+            }
+        }
+        if let Some(found) = best {
             return Some(found.clone());
         }
     }
@@ -7553,6 +7572,8 @@ struct DoneAnswers {
     /// (`fetch.js:198-225`).
     prefetch: bool,
     owner: Option<(u64, Option<crate::lyrics::LyricsMode>)>,
+    /// The request's provider queue, for the ranked pick.
+    provider_order: Vec<String>,
     sessions: Arc<std::sync::Mutex<LiveLyricsSessions>>,
     deferred: Arc<DonePaintState>,
     fired: bool,
@@ -7579,11 +7600,12 @@ impl DoneAnswers {
         };
         let events = self.events.clone();
         let uri = self.uri.clone();
+        let provider_order = self.provider_order.clone();
         let send = move |generation: u64, slot: Option<crate::lyrics::LyricsMode>| {
             let _ = events.send(Event::LyricsDone {
                 uri: uri.clone(),
                 generation,
-                result: best_fetched(stored, slot),
+                result: best_fetched(stored, slot, &provider_order),
             });
         };
         if let Some((generation, slot)) = self.owner {
@@ -7997,6 +8019,7 @@ async fn run_server_sweep(
             session,
             prefetch,
             owner: (!prefetch).then_some((request.generation, request.slot)),
+            provider_order: request.queue.clone().unwrap_or_default(),
             sessions: registry.clone(),
             deferred: deferred.clone(),
             fired: false,
