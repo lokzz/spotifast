@@ -670,10 +670,10 @@ fn strip_ws(text: &str) -> String {
 /// order and row rules are the reference's: pinyin attaches under the
 /// original when there is no translation; with both, the original stays
 /// main, the conversion stacks under it and the translation goes below;
-/// conversion alone also stacks under the original (the main line is
-/// never replaced by a conversion); a translation alone replaces or
-/// goes below by the display mode. `below` is the translation display
-/// setting.
+/// conversion alone replaces the main text, the original riding only
+/// as the below row in below mode (`index.js:1434-1435`,
+/// `Pages.js:531-548`); a translation alone replaces or goes below by
+/// the display mode. `below` is the translation display setting.
 pub fn compose_lines(
     original: &[SlotLine],
     alt: Option<&[SlotLine]>,
@@ -744,9 +744,12 @@ pub fn compose_lines(
             })
             .collect();
     }
-    // Conversion alone: the original stays main and the conversion
-    // stacks under it as the sub-line (the reference's stacked
-    // conversion), whatever the translation display mode says.
+    // Conversion alone: the converted lines REPLACE the main text
+    // (`index.js:1434-1435`); the original rides only as the below row
+    // in below mode, and only when it actually differs from the
+    // converted main (`Pages.js:531-548` below-mode rule). A ruby
+    // conversion's base text equals the original, so it earns no below
+    // row — its readings ride in the main.
     if let Some(converted) = converted {
         return original
             .iter()
@@ -755,17 +758,12 @@ pub fn compose_lines(
                 let Some(converted) = converted.get(index) else {
                     return plain(line);
                 };
-                let same = match &converted.text {
-                    RichText::Plain(text) => strip_ws(text) == strip_ws(&line.text),
-                    // A ruby conversion carries readings in its segments;
-                    // it is never the same content as the plain original
-                    // (its base text alone would compare equal).
-                    RichText::Ruby(_) => false,
-                };
+                let differs = strip_ws(&converted.text.plain_text()) != strip_ws(&line.text);
                 ComposedLine {
-                    main: RichText::plain(line.text.clone()),
-                    stacked: (!same).then(|| converted.text.clone()),
-                    below: None,
+                    main: converted.text.clone(),
+                    stacked: None,
+                    below: (display_below && differs)
+                        .then(|| RichText::plain(line.text.clone())),
                     at_ms: line.at_ms,
                     end_at_ms: line.end_at_ms,
                 }
@@ -1935,11 +1933,10 @@ mod tests {
     }
 
     #[test]
-    fn a_ruby_conversion_stacks_even_though_its_base_text_matches() {
-        // Furigana's converted text carries readings in its segments, so
-        // its base characters equal the original: the conversion must
-        // still attach (and paint its readings), not be dropped as a
-        // no-op.
+    fn a_ruby_conversion_replaces_main_even_though_its_base_text_matches() {
+        // Furigana's converted text carries readings in its segments: it
+        // replaces the main (painting its readings), and since its base
+        // text equals the original it earns no below row in either mode.
         let original = vec![slot(0, "\u{685c}")];
         let converted = vec![ConvertedLine {
             text: RichText::Ruby(vec![RubySeg {
@@ -1951,38 +1948,46 @@ mod tests {
         for display_below in [false, true] {
             let lines = compose_lines(&original, None, Some(&converted), false, display_below);
             assert!(
-                matches!(lines[0].stacked, Some(RichText::Ruby(_))),
+                matches!(lines[0].main, RichText::Ruby(_)),
                 "the furigana conversion was dropped: {:?}",
-                lines[0].stacked
+                lines[0].main
             );
+            assert_eq!(lines[0].stacked, None);
+            assert_eq!(lines[0].below, None);
         }
     }
 
     #[test]
-    fn conversion_alone_stacks_under_the_original_main() {
+    fn conversion_alone_replaces_the_main_original_only_below() {
         let original = vec![slot(0, "\u{685c}")];
         let converted = vec![ConvertedLine {
             text: RichText::plain("sakura"),
             original_text: "\u{685c}".to_string(),
         }];
-        // The main line is never replaced by a conversion, in either
-        // translation display mode: the conversion is the sub-line.
-        for display_below in [false, true] {
-            let lines = compose_lines(&original, None, Some(&converted), false, display_below);
-            assert_eq!(composed_main(&lines[0]), "\u{685c}");
-            assert_eq!(
-                lines[0].stacked.as_ref().map(|t| t.plain_text()),
-                Some("sakura".to_string())
-            );
-            assert_eq!(lines[0].below, None);
-        }
-        // A conversion identical to the original attaches nothing.
+        // Conversion alone replaces the main text (`index.js:1434-1435`);
+        // the original rides only as the below row in below mode.
+        let replaced = compose_lines(&original, None, Some(&converted), false, false);
+        assert_eq!(composed_main(&replaced[0]), "sakura");
+        assert_eq!(replaced[0].stacked, None);
+        assert_eq!(replaced[0].below, None);
+        let below = compose_lines(&original, None, Some(&converted), false, true);
+        assert_eq!(composed_main(&below[0]), "sakura");
+        assert_eq!(
+            below[0].below.as_ref().map(|t| t.plain_text()),
+            Some("\u{685c}".to_string())
+        );
+        // A conversion identical to the original differs nowhere: no
+        // below row in either mode.
         let same = vec![ConvertedLine {
             text: RichText::plain("\u{685c}"),
             original_text: "\u{685c}".to_string(),
         }];
-        let lines = compose_lines(&original, None, Some(&same), false, false);
-        assert_eq!(lines[0].stacked, None);
+        for display_below in [false, true] {
+            let lines = compose_lines(&original, None, Some(&same), false, display_below);
+            assert_eq!(composed_main(&lines[0]), "\u{685c}");
+            assert_eq!(lines[0].stacked, None);
+            assert_eq!(lines[0].below, None);
+        }
     }
 
     #[test]
