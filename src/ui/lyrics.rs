@@ -3778,6 +3778,20 @@ fn char_space_advance(space_width: f32, multiplier: f32) -> f32 {
 /// tracking without resizing the letters. At 1.0 the galley is
 /// returned untouched, so the default rendering is byte-identical to
 /// the natural layout.
+///
+/// Letter-spacing is translation, never glyph scaling: a mesh vertex
+/// is glyph position plus an offset inside the glyph, so multiplying
+/// vertex x positions would stretch or squeeze the letter shapes
+/// themselves. Instead each glyph's vertices are moved by the same
+/// delta its position moves (`pos.x * (multiplier - 1)`), leaving
+/// every inside-glyph offset — the ink — exactly as shaped. Vertex
+/// ranges come from `Glyph::first_vertex` (the mesh is built glyph by
+/// glyph in `row.glyphs` order, extra combining glyphs right after
+/// their owner, so each range runs to the next glyph's first vertex).
+/// Chosen over baking `extra_letter_spacing` into the layout jobs:
+/// this one function serves every layout path (word-by-word, karaoke,
+/// ruby, RTL whole-line) with the multiplier semantics the wrap and
+/// pitch maths already assume, and shaping is untouched either way.
 fn char_spaced(
     galley: std::sync::Arc<egui::Galley>,
     multiplier: f32,
@@ -3793,15 +3807,54 @@ fn char_spaced(
         // the letters where they were drawn and spread only the gaps.
         placed.pos.x *= multiplier;
         let row = std::sync::Arc::make_mut(&mut placed.row);
+        let vertex_count = row.visuals.mesh.vertices.len();
+        let starts: Vec<usize> = row
+            .glyphs
+            .iter()
+            .map(|glyph| glyph.first_vertex as usize)
+            .collect();
+        let mut deltas: Vec<f32> = Vec::with_capacity(row.glyphs.len());
         for glyph in &mut row.glyphs {
+            deltas.push(glyph.pos.x * (multiplier - 1.0));
             glyph.pos.x *= multiplier;
             glyph.advance_width *= multiplier;
         }
-        for vertex in &mut row.visuals.mesh.vertices {
-            vertex.pos.x *= multiplier;
+        // Recompute the bounds from the shifted glyph vertices rather
+        // than scaling the old ones: a shifted glyph's ink edge moves
+        // by its own delta, not by the multiplier.
+        let mut bounds: Option<egui::Rect> = None;
+        for (index, delta) in deltas.iter().enumerate() {
+            let start = starts[index].min(vertex_count);
+            let end = starts
+                .get(index + 1)
+                .copied()
+                .unwrap_or(vertex_count)
+                .min(vertex_count)
+                .max(start);
+            if *delta != 0.0 {
+                for vertex in &mut row.visuals.mesh.vertices[start..end] {
+                    vertex.pos.x += delta;
+                }
+            }
+            for vertex in &row.visuals.mesh.vertices[start..end] {
+                match &mut bounds {
+                    Some(current) => {
+                        current.min.x = current.min.x.min(vertex.pos.x);
+                        current.min.y = current.min.y.min(vertex.pos.y);
+                        current.max.x = current.max.x.max(vertex.pos.x);
+                        current.max.y = current.max.y.max(vertex.pos.y);
+                    }
+                    None => bounds = Some(egui::Rect::from_min_max(vertex.pos, vertex.pos)),
+                }
+            }
         }
-        row.visuals.mesh_bounds.min.x *= multiplier;
-        row.visuals.mesh_bounds.max.x *= multiplier;
+        match bounds {
+            Some(bounds) => row.visuals.mesh_bounds = bounds,
+            None => {
+                row.visuals.mesh_bounds.min.x *= multiplier;
+                row.visuals.mesh_bounds.max.x *= multiplier;
+            }
+        }
         row.size.x *= multiplier;
     }
     galley.rect.min.x *= multiplier;
@@ -7658,19 +7711,21 @@ mod tests {
         }
     }
 
-    /// The painted glyph ink moves with the multiplier, not just the
-    /// layout: the tessellated mesh width scales by 0.3x/3x, so letters
-    /// spread or squeeze instead of the gaps alone changing.
+    /// Character spacing translates glyphs; it never stretches them.
+    /// A single glyph's painted ink width is identical at every
+    /// multiplier (its position does not move, and its mesh offsets
+    /// are not scaled), while a word's span still spreads and closes
+    /// with the multiplier — gaps only, letter shapes intact.
     #[test]
-    fn char_spacing_scales_the_painted_ink() {
+    fn char_spacing_moves_glyphs_without_stretching_ink() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let font = crate::theme::bold(32.0);
-            let ink_width = |spacing: f32| {
+            let ink_width = |text: &str, spacing: f32| {
                 let rows = super::layout_word_rows(
                     ui.painter(),
-                    "tracking",
+                    text,
                     font.clone(),
                     egui::Color32::WHITE,
                     4000.0,
@@ -7679,15 +7734,24 @@ mod tests {
                 );
                 rows.words[0].0.rows[0].visuals.mesh_bounds.width()
             };
-            let natural = ink_width(1.0);
-            for (spacing, expected) in [(0.3f32, 0.3f32), (3.0, 3.0)] {
-                let ink = ink_width(spacing);
+            let glyph_natural = ink_width("i", 1.0);
+            for spacing in [0.3f32, 3.0] {
+                let ink = ink_width("i", spacing);
                 assert!(
-                    (ink / natural - expected).abs() < 0.05,
-                    "painted ink at {spacing} is {}x the natural width (expected {expected}x)",
-                    ink / natural
+                    (ink - glyph_natural).abs() < 0.01,
+                    "one glyph's ink at {spacing} is {ink}, expected the natural {glyph_natural}"
                 );
             }
+            let word = |spacing: f32| ink_width("tracking", spacing);
+            let (narrow, natural, wide) = (word(0.3), word(1.0), word(3.0));
+            assert!(
+                narrow < natural && natural < wide,
+                "the word span must follow the multiplier: {narrow} {natural} {wide}"
+            );
+            assert!(
+                wide < 3.0 * natural && narrow > 0.3 * natural,
+                "the span must not scale like stretched ink: {narrow} {natural} {wide}"
+            );
         });
         output.textures_delta.clear();
     }
