@@ -1072,9 +1072,16 @@ pub struct OverlayBlock {
     pub created_ms: u64,
     pub had_miss: bool,
     pub displayed_id: Option<String>,
-    /// `[found/total]` counts for the finished footer.
+    /// `[found/total]` counts for the finished footer. For a settled
+    /// block this is the track store's result count at settle
+    /// (fetch.js:317-325), handed in by the caller; for a cancelled
+    /// block it is frozen at supersede time, below.
     pub found_count: usize,
     pub cancelled: bool,
+    /// Rows tried when the block was superseded: the cancelled
+    /// footer's frozen denominator (OverlayManager.js:272-274 sets
+    /// the footer string then and never revisits it).
+    pub cancelled_total: usize,
     /// Header removal steps taken: 1 = footer gone, 2 = bottom header
     /// line gone, 3 = top line gone too.
     pub header_removed: usize,
@@ -1179,6 +1186,22 @@ impl OverlayManager {
     /// start) are ignored; an outcome arriving before its row synthesises
     /// the row first, so a block never shows fewer rows than were tried.
     pub fn apply(&mut self, event: &LyricsSweepEvent, now_ms: u64) {
+        self.apply_with_store_count(event, now_ms, None);
+    }
+
+    /// Applies one sweep event, with the track store's result count for
+    /// a `Settled` event: the finished footer's `found` is the store
+    /// count at settle (fetch.js:317-325 counts `store.peek(uri)` when
+    /// the sweep closes, so a parked provider storing after `done`
+    /// still counts), not this block's found-row count. `None` (the
+    /// store is another track's, or a test) falls back to the found
+    /// rows.
+    pub fn apply_with_store_count(
+        &mut self,
+        event: &LyricsSweepEvent,
+        now_ms: u64,
+        store_count: Option<usize>,
+    ) {
         match event {
             LyricsSweepEvent::SessionStarted {
                 session,
@@ -1247,6 +1270,7 @@ impl OverlayManager {
                     displayed_id: None,
                     found_count: 0,
                     cancelled: false,
+                    cancelled_total: 0,
                     header_removed: 0,
                     gone_at_ms: None,
                     remove_queue: Vec::new(),
@@ -1272,6 +1296,15 @@ impl OverlayManager {
             LyricsSweepEvent::Superseded { session } => {
                 if let Some(block) = self.block_mut(*session) {
                     block.cancelled = true;
+                    // Freeze the cancelled footer's counts now
+                    // (OverlayManager.js:272-274): found/searched at
+                    // supersede time, never revised by the settle.
+                    block.found_count = block
+                        .rows
+                        .iter()
+                        .filter(|row| row.status == OverlayRowStatus::Found)
+                        .count();
+                    block.cancelled_total = block.rows.len();
                 }
             }
             LyricsSweepEvent::Settled { session, found_ids } => {
@@ -1292,11 +1325,19 @@ impl OverlayManager {
                             .rows
                             .iter()
                             .any(|row| row.status == OverlayRowStatus::Miss);
-                    block.found_count = block
-                        .rows
-                        .iter()
-                        .filter(|row| row.status == OverlayRowStatus::Found)
-                        .count();
+                    // A cancelled block keeps its frozen supersede
+                    // counts; any other settled block takes the store
+                    // count handed in (see `apply_with_store_count`),
+                    // falling back to its found rows.
+                    if !block.cancelled {
+                        block.found_count = store_count.unwrap_or_else(|| {
+                            block
+                                .rows
+                                .iter()
+                                .filter(|row| row.status == OverlayRowStatus::Found)
+                                .count()
+                        });
+                    }
                     block.phase = OverlayPhase::Done;
                     block.phase_at_ms = now_ms;
                 }
@@ -2542,6 +2583,65 @@ mod tests {
         );
         assert_eq!(FetchReason::RequestOne.as_str(), "request=one");
         assert_eq!(FetchReason::RequestAll.as_str(), "request=all");
+    }
+
+    #[test]
+    fn the_settled_footer_takes_the_store_count_and_cancelled_counts_freeze() {
+        // Store count at settle wins over the block's found rows
+        // (fetch.js:317-325): a parked provider storing after `done`
+        // is in the store, hence in the footer.
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(31, OverlaySessionKind::Live, 3), 0);
+        manager.apply(
+            &LyricsSweepEvent::StoredRow {
+                session: 31,
+                id: "a".to_string(),
+                slots: vec![LyricsMode::Synced],
+            },
+            1,
+        );
+        manager.apply_with_store_count(
+            &LyricsSweepEvent::Settled {
+                session: 31,
+                found_ids: vec!["a".to_string()],
+            },
+            2,
+            Some(2),
+        );
+        assert_eq!(manager.blocks[0].found_count, 2);
+
+        // A superseded block freezes found/searched at supersede time
+        // (OverlayManager.js:272-274); its later settle revises neither.
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(32, OverlaySessionKind::Live, 3), 0);
+        manager.apply(
+            &LyricsSweepEvent::StoredRow {
+                session: 32,
+                id: "a".to_string(),
+                slots: vec![LyricsMode::Synced],
+            },
+            1,
+        );
+        manager.apply(
+            &LyricsSweepEvent::Try {
+                session: 32,
+                id: "b".to_string(),
+            },
+            2,
+        );
+        manager.apply(&LyricsSweepEvent::Superseded { session: 32 }, 3);
+        assert_eq!(manager.blocks[0].found_count, 1);
+        assert_eq!(manager.blocks[0].cancelled_total, 2);
+        manager.apply_with_store_count(
+            &LyricsSweepEvent::Settled {
+                session: 32,
+                found_ids: vec!["a".to_string(), "b".to_string()],
+            },
+            4,
+            Some(5),
+        );
+        assert_eq!(manager.blocks[0].found_count, 1);
+        assert_eq!(manager.blocks[0].cancelled_total, 2);
     }
 
     #[test]

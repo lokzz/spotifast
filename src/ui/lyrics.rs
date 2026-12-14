@@ -6456,7 +6456,7 @@ fn overlay_blocks_at(
                         "> {} [{}/{}]",
                         gettext(app.locale, "Cancelled!"),
                         block.found_count,
-                        block.rows.len()
+                        block.cancelled_total
                     )
                 } else {
                     format!(

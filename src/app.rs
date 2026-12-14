@@ -3599,7 +3599,13 @@ impl App {
                         }
                     }
                     let now_ms = self.lyrics_now_ms();
-                    self.lyrics_overlay.apply(&event, now_ms);
+                    // The settled footer's found count is the track
+                    // store's count at settle (fetch.js:317-325), known
+                    // only when this progress is the current track's.
+                    let store_count = (self.lyrics_uri.as_deref() == Some(uri.as_str()))
+                        .then_some(self.lyrics_track.results.len());
+                    self.lyrics_overlay
+                        .apply_with_store_count(&event, now_ms, store_count);
                 }
                 Event::LyricsStored {
                     uri,
