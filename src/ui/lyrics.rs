@@ -22,8 +22,8 @@ use crate::lyrics_convert::ConvertTarget;
 use crate::lyrics_view::{
     ComposedLine, ConvertedLine, MakePause, RichText, TimedLine, active_line_index,
     adjusted_animation_indices, centred_stack_offset, compose_lines, derive_mode,
-    find_next_line_start, karaoke_below_text, next_line_index, next_up_armed, next_up_lead_ms,
-    pause_before_timer_text, process_pause_lines, reveal_progress,
+    find_next_line_start, karaoke_below_text, next_line_index, next_up_armed, next_up_glide,
+    next_up_lead_ms, pause_before_timer_text, process_pause_lines, reveal_progress,
     row_transition_seconds, timer_text, window_slice,
 };
 use crate::model::{Action, Loadable};
@@ -4943,8 +4943,7 @@ fn timed_rows(
 
 /// The centred stack: only the window around the active line is laid out,
 /// rows positioned by accounted tops with the active centred, padding
-/// rows invisible. Arming next-up changes only that row's paint, never
-/// the stack's position.
+/// rows invisible, and the 25% next-up glide while armed.
 #[allow(clippy::too_many_arguments)]
 /// The centred stack's own swap animation state (see
 /// `crate::lyrics_view::swap_offset`): from the displayed offset at
@@ -5257,20 +5256,17 @@ fn centred_stack(
     let tops = crate::lyrics_view::accounted_row_tops(&heights);
     let active_pos = active - start;
     let gap = heights.get(active_pos).copied().unwrap_or(0.0);
-    // No arm-time term in the target: heights, tops and gap above all
-    // come from ungrown slot heights, so arming next-up (its paint-only
-    // scale and colour animation) cannot move any row or restart the
-    // swap animation below. The stack re-anchors only at a swap, where
-    // the swap animation glides it by the pitch.
+    let armed = end > active + 1 && (active + 1..end).any(|index| is_next_up(index));
+    let glide = next_up_glide(gap, armed, app.settings.lyrics_nextup_scroll);
     let target_offset = centred_stack_offset(
         content.height(),
         tops.get(active_pos).copied().unwrap_or(0.0),
         gap,
-        0.0,
+        glide,
     );
     // Our own swap animation: fixed-duration smoothstep from the
     // displayed offset to the target, restarted from the displayed
-    // value whenever the target moves (a swap), so
+    // value whenever the target moves (swap, glide arm/disarm), so
     // the stack glides with no step at any phase. Repaints at frame
     // rate only while it runs.
     //
