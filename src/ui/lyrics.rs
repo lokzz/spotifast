@@ -1508,35 +1508,48 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                         }
                         ui.add_space(8.0);
                         if searching_rows.is_empty() {
-                            ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(
-                                    !searching,
-                                    egui::Button::new(egui::RichText::new(gettext(
-                                        locale,
-                                        "Find one more",
-                                    )))
-                                    .fill(palette.surface)
-                                    .stroke(egui::Stroke::new(1.0, palette.outline)),
-                                )
-                                .clicked()
-                            {
-                                find_one = true;
-                            }
-                            ui.add_space(8.0);
-                            if ui
-                                .add_enabled(
-                                    !searching,
-                                    egui::Button::new(egui::RichText::new(gettext(
-                                        locale, "Find all",
-                                    )))
-                                    .fill(palette.surface)
-                                    .stroke(egui::Stroke::new(1.0, palette.outline)),
-                                )
-                                .clicked()
-                            {
-                                find_all = true;
-                            }
+                            // The two find buttons centred as a pair (the
+                            // panel title above stays left-aligned, like
+                            // every other titled panel), under one collective
+                            // 1px border rather than a stroke on each button:
+                            // the dropdown above already replaced any
+                            // "Provider" field label, so the pair is one
+                            // control group, not two outlined boxes. They stay
+                            // disabled while a sweep searches.
+                            ui.vertical_centered(|ui| {
+                                egui::Frame::new()
+                                    .stroke(egui::Stroke::new(1.0, palette.outline))
+                                    .corner_radius(6.0)
+                                    .inner_margin(egui::Margin::same(4.0))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            if ui
+                                                .add_enabled(
+                                                    !searching,
+                                                    egui::Button::new(egui::RichText::new(
+                                                        gettext(locale, "Find one more"),
+                                                    ))
+                                                    .fill(palette.surface),
+                                                )
+                                                .clicked()
+                                            {
+                                                find_one = true;
+                                            }
+                                            ui.add_space(8.0);
+                                            if ui
+                                                .add_enabled(
+                                                    !searching,
+                                                    egui::Button::new(egui::RichText::new(
+                                                        gettext(locale, "Find all"),
+                                                    ))
+                                                    .fill(palette.surface),
+                                                )
+                                                .clicked()
+                                            {
+                                                find_all = true;
+                                            }
+                                        });
+                                    });
                             });
                         }
                     },
