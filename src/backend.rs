@@ -5140,14 +5140,11 @@ impl Worker {
         tokio::spawn(async move {
             let result = async {
                 let client = http.map_err(|_| ())?;
+                // Any meta is accepted (`ProviderServer.js:118-135`):
+                // the protocol spelling is never a gate.
                 let meta = crate::lyrics_server::fetch_meta(&client, &config)
                     .await
                     .map_err(|_| ())?;
-                if meta.protocol_version != 0
-                    && meta.protocol_version != crate::lyrics_server::PROTOCOL_VERSION
-                {
-                    return Err(());
-                }
                 let roster = crate::lyrics_server::fetch_roster(&client, &config)
                     .await
                     .map_err(|_| ())?;
@@ -7491,8 +7488,9 @@ impl LyricsPump {
 }
 
 /// How a server sweep ended: with every result it stored (empty when all
-/// providers missed), or with the server unreachable and the data
-/// fallback to run instead.
+/// providers missed or the server failed), or with the data fallback to
+/// run — only for server-disabled requests and an empty queue, never
+/// for a failed server sweep.
 enum LyricsFetchOutcome {
     Done(Vec<crate::lyrics::FetchedLyrics>),
     Fallback,
@@ -7808,10 +7806,9 @@ fn musixmatch_user_token(json: &serde_json::Value) -> Option<String> {
 }
 
 /// Runs the server fetch for one request: meta and roster, a disk-cache
-/// seed, then the SSE sweep over whatever is left. Transport failure is
-/// not an answer: with nothing stored it reports `Fallback` so the data
-/// chain gets its turn, and the overlay still sees honest miss rows for
-/// the queued providers first.
+/// seed, then the SSE sweep over whatever is left. Transport failure
+/// settles empty with honest miss rows for the queued providers and
+/// never runs the data fallback (that leg is server-disabled only).
 async fn run_server_sweep(
     pump: &LyricsPump,
     http: &reqwest::Client,
@@ -7851,18 +7848,58 @@ async fn run_server_sweep(
         Ok(prep) => prep,
         Err(error) => {
             log::debug!("lyric server meta/roster unavailable: {error:#}");
-            return LyricsFetchOutcome::Fallback;
+            if prefetch && pump.paint_waiters().is_empty() {
+                // An unpromoted prefetch answers nobody; the caller
+                // settles its block exactly once.
+                return LyricsFetchOutcome::Fallback;
+            }
+            // The server is enabled but unreachable: every queued
+            // provider misses and the sweep settles empty, with NO
+            // local fallback leg (`ProviderServer.js:432-457`). The
+            // data fallback stays for server-disabled requests only.
+            // When the queue itself is unknown (no roster, no preferred
+            // list sent), only the preferred-minus-disabled ids can be
+            // named as misses.
+            let failed_queue = request.queue.clone().unwrap_or_else(|| {
+                config
+                    .providers
+                    .iter()
+                    .filter(|provider| !config.disabled.contains(*provider))
+                    .cloned()
+                    .collect()
+            });
+            if request.queue.is_none() {
+                pump.progress(LyricsSweepEvent::SessionStarted {
+                    session,
+                    kind,
+                    queue_size: failed_queue.len(),
+                    reason,
+                    title: request.query.title.clone(),
+                    artist: request.query.artist.clone(),
+                });
+            }
+            for id in &failed_queue {
+                pump.progress(LyricsSweepEvent::Try {
+                    session,
+                    id: id.clone(),
+                });
+                pump.progress(LyricsSweepEvent::MissRow {
+                    session,
+                    id: id.clone(),
+                    reason: "server unreachable".to_string(),
+                });
+            }
+            if !defer_settle && pump.pending_slot().is_none() {
+                pump.progress(LyricsSweepEvent::Settled {
+                    session,
+                    found_ids: Vec::new(),
+                });
+            }
+            return LyricsFetchOutcome::Done(Vec::new());
         }
     };
-    if meta.protocol_version != 0 && meta.protocol_version != crate::lyrics_server::PROTOCOL_VERSION
-    {
-        log::warn!(
-            "lyric server protocol {} is not understood (this client speaks {})",
-            meta.protocol_version,
-            crate::lyrics_server::PROTOCOL_VERSION
-        );
-        return LyricsFetchOutcome::Fallback;
-    }
+    // Any meta is accepted (`ProviderServer.js:118-135`): the protocol
+    // spelling is never a gate, in either direction.
     let _ = pump.events.send(Event::LyricsRoster {
         roster: roster.clone(),
         meta: meta.clone(),
@@ -8059,14 +8096,10 @@ async fn run_server_sweep(
         promote_paint(pump, &translator.stored);
     }
     translator.finish_misses(&sweep_queue, transport_failure);
-    if transport_failure && translator.stored.is_empty() {
-        // Nothing may be shown from the server, so the data fallback gets
-        // its turn. It sends its own row and the block's only settle; a
-        // prefetch answers nobody and settles here itself.
-        if !prefetch || !pump.paint_waiters().is_empty() {
-            return LyricsFetchOutcome::Fallback;
-        }
-    }
+    // A failed stream settles empty (or with whatever landed) and
+    // never falls through to the local chain: with the server enabled
+    // that leg does not exist (`ProviderServer.js:432-457`). The data
+    // fallback remains for server-disabled requests only.
     // A superseded session marks itself when its own sweep finishes
     // (`fetch.js:228-246`), not when the newer request was sent; its
     // rows kept updating until here.
