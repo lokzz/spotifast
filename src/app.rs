@@ -4302,7 +4302,14 @@ impl App {
                 }
             }
             Page::Lyrics => {
-                if self.lyrics.needs_load() {
+                // An offline ask answered `Loaded(None)` for this same
+                // track, and `request_lyrics`' same-track guard would
+                // refuse a re-ask in that state: treat it as not loaded
+                // so the restored network is actually asked.
+                if matches!(self.lyrics, Loadable::Loaded(None)) {
+                    self.lyrics = Loadable::NotLoaded;
+                }
+                if self.lyrics.needs_load() || self.lyrics_stale_for_now_playing() {
                     self.request_lyrics();
                 }
             }
@@ -5857,6 +5864,14 @@ impl App {
                 now_ms,
             );
         }
+    }
+
+    /// Whether the recorded lyrics belong to a track other than the one
+    /// now playing (or to none yet): a stale `Loaded` answer must not stop
+    /// navigation or a network restore from asking for the current track.
+    fn lyrics_stale_for_now_playing(&self) -> bool {
+        self.now_playing()
+            .is_some_and(|now| self.lyrics_uri.as_deref() != Some(now.uri.as_str()))
     }
 
     /// Asks for the playing track's lyrics unless they are here or on the
@@ -8191,7 +8206,11 @@ impl App {
                 }
             }
             Page::Lyrics => {
-                if self.lyrics.needs_load() {
+                // A stale `Loaded` answer for another track (the track
+                // changed while this page was closed) must reach
+                // `request_lyrics`, whose track-change path clears it:
+                // `needs_load` alone would leave the old words up.
+                if self.lyrics.needs_load() || self.lyrics_stale_for_now_playing() {
                     self.request_lyrics();
                 }
             }
@@ -20585,6 +20604,42 @@ mod tests {
             app.lyrics_uri.as_deref(),
             Some("spotify:track:b"),
             "fullscreen requests the new track's lyrics"
+        );
+        app.backend.shutdown();
+    }
+
+    /// Regression: navigating to Lyrics (or restoring the network on it)
+    /// gated only on `needs_load`, so a stale `Loaded` answer for the
+    /// previous track survived, and an offline `Loaded(None)` for the same
+    /// track was never re-asked after a restore (the same-track guard in
+    /// `request_lyrics` refuses it). Both branches now re-ask.
+    #[test]
+    fn stale_or_offline_lyrics_are_reasked_on_navigation_and_restore() {
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:b".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        // Loaded for a previous track: `needs_load` is false, the uri is stale.
+        app.lyrics_uri = Some("spotify:track:a".into());
+        app.lyrics = Loadable::Loaded(None);
+        app.ensure_loaded(Page::Lyrics);
+        assert_eq!(app.lyrics_uri.as_deref(), Some("spotify:track:b"));
+        assert!(
+            matches!(app.lyrics, Loadable::Loading),
+            "the current track is asked for"
+        );
+        // Same track, offline answer shape: a restore must re-ask.
+        app.open(Page::Lyrics);
+        app.lyrics = Loadable::Loaded(None);
+        app.on_network_restored();
+        assert!(
+            matches!(app.lyrics, Loadable::Loading),
+            "the restored network is asked"
         );
         app.backend.shutdown();
     }
