@@ -1057,9 +1057,14 @@ impl OverlayBlock {
             return;
         }
         // Cached rows spawn staggered: 500 ms before the first, then one
-        // every 100 ms in arrival order.
+        // every 100 ms in arrival order. The base is the spawn phase's
+        // start (`phase_at_ms`, which conversion resets), not the
+        // block's creation: a block opened live long before its cache
+        // answer converted it would otherwise be born in the past, and
+        // the spawn phase would already have ticked away, dropping
+        // rows that arrive after it.
         let born_ms = match self.kind {
-            OverlaySessionKind::CacheHit => self.created_ms + 500 + self.rows.len() as u64 * 100,
+            OverlaySessionKind::CacheHit => self.phase_at_ms + 500 + self.rows.len() as u64 * 100,
             _ => now_ms,
         };
         self.rows.push(OverlayRow {
@@ -1365,13 +1370,14 @@ fn tick_block(block: &mut OverlayBlock, now_ms: u64, frozen: bool) -> bool {
         OverlayPhase::Fetching => false,
         OverlayPhase::CachedSpawn => {
             // Spawn exhausted once every row's stagger time has passed
-            // (an empty cache block counts from its creation).
+            // (an empty cache block counts from the spawn phase's start,
+            // which conversion resets like the stagger itself).
             let spawn_end = block
                 .rows
                 .iter()
                 .map(|row| row.born_ms)
                 .max()
-                .unwrap_or(block.created_ms + 500);
+                .unwrap_or(block.phase_at_ms + 500);
             if now_ms >= spawn_end {
                 block.phase = OverlayPhase::CachedWait;
                 block.phase_at_ms = now_ms;
