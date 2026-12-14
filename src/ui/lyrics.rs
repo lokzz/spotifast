@@ -5138,10 +5138,13 @@ fn layout_karaoke_row(
     count_row_layout();
     // Fixed layout as in layout_text_row: words laid out at the quiet
     // size and wrapped at the full width (compared in scaled coords),
-    // so sub-row breaks never move while the line grows. Word texts
-    // may or may not carry trailing spaces from the provider; the
-    // inter-word advance is layout-owned (trimmed, then scaled), so
-    // spacing never depends on the payload's convention.
+    // so sub-row breaks never move while the line grows. Spaces are
+    // the plaintext's own: a part carries a trailing space, or the
+    // next part a leading one (the marker the reference puts on the
+    // first syllable of a word), exactly where a space belongs
+    // between words. Parts of one word carry neither, so they join
+    // with no gap and keep their own timings. Trimmed spaces become
+    // that many scaled advances before the part they precede.
     let (drawn, scale) = (1.0f32, grown);
     let font = theme::bold(font_size * drawn);
     let mut visual = RowVisual::empty();
@@ -5155,12 +5158,24 @@ fn layout_karaoke_row(
         .size()
         .x;
     let advance = char_space_advance(space_unscaled * scale, char_spacing);
-    let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32, f32, bool, usize, bool)> = Vec::new();
+    // The fourth field is the count of plaintext spaces before the
+    // piece: leading spaces of its part, plus trailing spaces of
+    // every part since the previous piece, all-space parts included.
+    let mut laid: Vec<(std::sync::Arc<egui::Galley>, f32, f32, usize, usize, bool)> =
+        Vec::new();
+    let mut spaces_before = 0usize;
     for (word_index, word) in line.words.iter().enumerate() {
-        let text = word.text.trim_end_matches(' ');
+        let raw = word.text.as_str();
+        let leading = raw.bytes().take_while(|byte| *byte == b' ').count();
+        let text = raw.trim_start_matches(' ').trim_end_matches(' ');
         if text.is_empty() {
+            spaces_before += leading;
             continue;
         }
+        spaces_before += leading;
+        let trailing = raw.len() - raw.trim_end_matches(' ').len();
+        let gap_before = spaces_before;
+        spaces_before = trailing;
         let laid_out = |piece: &str| {
             let unscaled = char_spaced(
                 crate::bidi::layout_line(painter, piece.to_string(), font.clone(), Color32::WHITE),
@@ -5175,7 +5190,7 @@ fn layout_karaoke_row(
         let whole = laid_out(text);
         let rtl_word = crate::bidi::has_rtl(text);
         if whole.1 <= wrap {
-            laid.push((whole.0, whole.1, whole.2, false, word_index, rtl_word));
+            laid.push((whole.0, whole.1, whole.2, gap_before, word_index, rtl_word));
             continue;
         }
         // A word wider than the column is cut at character boundaries;
@@ -5187,7 +5202,7 @@ fn layout_karaoke_row(
                 galley,
                 width,
                 ungrown_height,
-                piece > 0,
+                if piece == 0 { gap_before } else { 0 },
                 word_index,
                 rtl_word,
             ));
@@ -5196,11 +5211,11 @@ fn layout_karaoke_row(
     let mut rows: Vec<Vec<usize>> = Vec::new();
     let mut current: Vec<usize> = Vec::new();
     let mut current_width = 0.0f32;
-    for (index, (_, w, _, glue, _, _)) in laid.iter().enumerate() {
-        let gap = if current.is_empty() || *glue {
+    for (index, (_, w, _, spaces, _, _)) in laid.iter().enumerate() {
+        let gap = if current.is_empty() {
             0.0
         } else {
-            advance
+            *spaces as f32 * advance
         };
         if !current.is_empty() && current_width + gap + w > wrap {
             rows.push(std::mem::take(&mut current));
@@ -5217,6 +5232,9 @@ fn layout_karaoke_row(
     // Read order: reverse each maximal run of right-to-left words so a
     // Hebrew phrase inside a Latin line reads correctly. Word indices
     // ride along, so the karaoke wipe still follows provider timing.
+    // Space counts rotate with the run, so each gap stays between the
+    // same neighbours: the run's leading gap precedes its first
+    // visual piece and the inner gaps follow in reverse order.
     for row in &mut rows {
         let mut start = 0;
         while start < row.len() {
@@ -5225,7 +5243,17 @@ fn layout_karaoke_row(
                 while end + 1 < row.len() && laid[row[end + 1]].5 {
                     end += 1;
                 }
+                let gaps: Vec<usize> = row[start..=end]
+                    .iter()
+                    .map(|index| laid[*index].3)
+                    .collect();
                 row[start..=end].reverse();
+                let rotated: Vec<usize> = std::iter::once(gaps[0])
+                    .chain(gaps[1..].iter().rev().copied())
+                    .collect();
+                for (position, index) in row[start..=end].iter().enumerate() {
+                    laid[*index].3 = rotated[position];
+                }
                 start = end + 1;
             } else {
                 start += 1;
@@ -5243,8 +5271,7 @@ fn layout_karaoke_row(
             row_height = row_height.max(galley.size().y);
             row_ungrown = row_ungrown.max(*word_ungrown);
             let pitch = if position + 1 < row.len() {
-                let next_glue = laid[row[position + 1]].3;
-                w + if next_glue { 0.0 } else { advance }
+                w + laid[row[position + 1]].3 as f32 * advance
             } else {
                 *w
             };
@@ -8488,6 +8515,65 @@ mod tests {
                 vec![0, 2, 1, 3],
                 "the Hebrew run was not reversed: {:?}",
                 rows.word_indices
+            );
+        });
+        output.textures_delta.clear();
+    }
+
+    /// Karaoke parts of one plaintext word join with no space between
+    /// them, keeping each part's own timing index, while a part that
+    /// ends in a space keeps the space after it.
+    #[test]
+    fn karaoke_syllable_parts_join_and_trailing_spaces_separate() {
+        use crate::lyrics::{KaraokeLine, KaraokeWord};
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let layout = |texts: &[&str]| {
+                let line = KaraokeLine {
+                    at_ms: 0,
+                    end_at_ms: Some(2000),
+                    words: texts
+                        .iter()
+                        .map(|text| KaraokeWord {
+                            text: (*text).to_string(),
+                            duration_ms: 500,
+                        })
+                        .collect(),
+                    ..KaraokeLine::default()
+                };
+                assert_eq!(line.plain_text(), texts.concat());
+                super::layout_karaoke_row(
+                    ui.painter(),
+                    &line,
+                    None,
+                    2000.0,
+                    32.0,
+                    1.0,
+                    egui::Color32::GRAY,
+                    1.0,
+                    1.0,
+                )
+            };
+            let gap_after_first = |texts: &[&str]| {
+                let rows = layout(texts);
+                assert_eq!(
+                    rows.word_indices,
+                    vec![0, 1],
+                    "each part lost its own timing index: {:?}",
+                    rows.word_indices
+                );
+                rows.words[0].1 - rows.words[0].0.size().x
+            };
+            let joined = gap_after_first(&["he", "llo"]);
+            assert!(
+                joined.abs() < 0.01,
+                "syllable parts of one word gained a space: gap {joined}"
+            );
+            let separated = gap_after_first(&["hello ", "world"]);
+            assert!(
+                separated > 1.0,
+                "a trailing space lost the gap after it: gap {separated}"
             );
         });
         output.textures_delta.clear();
