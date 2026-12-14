@@ -779,7 +779,7 @@ pub enum OverlaySessionKind {
 /// `request({reason})`, `index.js` call sites): one typed value, never a
 /// string literal at a call site, so the overlay history reads exactly as
 /// the reference renders it, e.g. `(~~prefetch~~ songChange)`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FetchReason {
     /// `index.js:1826`: the next queued track warmed ahead, `paint:false`.
     Prefetch,
@@ -795,11 +795,6 @@ pub enum FetchReason {
     RequestAll,
     /// `index.js:1899`: asked again after a failure.
     Retry,
-    /// `index.js:1889`: configuration reload re-asked the current track.
-    Reload,
-    /// `fetch.js:581`: the default when no caller names a reason.
-    #[default]
-    Unknown,
 }
 
 impl FetchReason {
@@ -813,8 +808,6 @@ impl FetchReason {
             FetchReason::RequestOne => "request=one",
             FetchReason::RequestAll => "request=all",
             FetchReason::Retry => "retry",
-            FetchReason::Reload => "reload",
-            FetchReason::Unknown => "unknown",
         }
     }
 }
@@ -860,7 +853,6 @@ pub enum LyricsSweepEvent {
     MissRow {
         session: u64,
         id: String,
-        reason: String,
     },
     Parked {
         session: u64,
@@ -2043,7 +2035,6 @@ mod tests {
             &LyricsSweepEvent::MissRow {
                 session: 1,
                 id: "b".to_string(),
-                reason: "no".to_string(),
             },
             30,
         );
@@ -2199,7 +2190,6 @@ mod tests {
             &LyricsSweepEvent::MissRow {
                 session: 21,
                 id: "b".to_string(),
-                reason: "no-content".to_string(),
             },
             120,
         );
@@ -2331,7 +2321,6 @@ mod tests {
             &LyricsSweepEvent::MissRow {
                 session: 3,
                 id: "a".to_string(),
-                reason: "late".to_string(),
             },
             4,
         );
@@ -2465,7 +2454,6 @@ mod tests {
         );
         assert_eq!(FetchReason::RequestOne.as_str(), "request=one");
         assert_eq!(FetchReason::RequestAll.as_str(), "request=all");
-        assert_eq!(FetchReason::Unknown.as_str(), "unknown");
     }
 
     #[test]
@@ -2490,7 +2478,6 @@ mod tests {
             &LyricsSweepEvent::MissRow {
                 session: 11,
                 id: "only".to_string(),
-                reason: "no".to_string(),
             },
             1,
         );

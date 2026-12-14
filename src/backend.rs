@@ -7373,20 +7373,18 @@ impl<'a> SweepTranslator<'a> {
                     &mut self.stored,
                 );
             }
-            WireEvent::Miss { id, reason } => {
+            WireEvent::Miss { id, .. } => {
                 self.seen_outcome.push(id.clone());
                 self.pump.progress(LyricsSweepEvent::MissRow {
                     session,
                     id,
-                    reason,
                 });
             }
-            WireEvent::LateDropped { id, reason } => {
+            WireEvent::LateDropped { id, .. } => {
                 self.seen_outcome.push(id.clone());
                 self.pump.progress(LyricsSweepEvent::MissRow {
                     session,
                     id,
-                    reason,
                 });
             }
             WireEvent::Parked { id } => {
@@ -7429,7 +7427,6 @@ impl<'a> SweepTranslator<'a> {
                 self.pump.progress(LyricsSweepEvent::MissRow {
                     session,
                     id: id.clone(),
-                    reason: "server unreachable".to_string(),
                 });
             }
         }
@@ -7579,7 +7576,6 @@ async fn run_server_sweep(
             pump.progress(LyricsSweepEvent::MissRow {
                 session,
                 id: id.clone(),
-                reason: String::new(),
             });
         }
     };
@@ -7749,7 +7745,6 @@ fn ingest_stored(
                         pump.progress(LyricsSweepEvent::MissRow {
                             session,
                             id: id.to_string(),
-                            reason: "no-content".to_string(),
                         });
                     }
                 }
@@ -7782,7 +7777,6 @@ fn ingest_stored(
         pump.progress(LyricsSweepEvent::MissRow {
             session,
             id: id.to_string(),
-            reason: "no-content".to_string(),
         });
         return;
     };
@@ -7899,7 +7893,6 @@ async fn run_lyrics_fallback(
             pump.progress(LyricsSweepEvent::MissRow {
                 session,
                 id: "fallback".to_string(),
-                reason: error.clone().unwrap_or_else(|| "no lyrics".to_string()),
             });
             pump.progress(LyricsSweepEvent::Settled {
                 session,

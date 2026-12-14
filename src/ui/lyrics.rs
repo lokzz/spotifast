@@ -6697,7 +6697,6 @@ mod tests {
             &LyricsSweepEvent::MissRow {
                 session: 7,
                 id: "netease".to_string(),
-                reason: "none".to_string(),
             },
             0,
         );

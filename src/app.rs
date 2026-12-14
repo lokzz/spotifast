@@ -5894,7 +5894,6 @@ impl App {
                 &LyricsSweepEvent::MissRow {
                     session,
                     id,
-                    reason: String::new(),
                 },
                 now_ms,
             );
@@ -19474,7 +19473,6 @@ mod tests {
             &LyricsSweepEvent::MissRow {
                 session: 3,
                 id: "lrclib".to_string(),
-                reason: "no".to_string(),
             },
             now_ms,
         );

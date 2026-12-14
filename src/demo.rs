@@ -1640,7 +1640,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     &crate::lyrics_view::LyricsSweepEvent::MissRow {
                         session,
                         id: "netease".to_string(),
-                        reason: "no-content".to_string(),
                     },
                     now,
                 );
@@ -1730,7 +1729,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     &crate::lyrics_view::LyricsSweepEvent::MissRow {
                         session,
                         id: "netease".to_string(),
-                        reason: "no-content".to_string(),
                     },
                     0,
                 );
