@@ -4323,7 +4323,7 @@ impl App {
                     self.lyrics = Loadable::NotLoaded;
                 }
                 if self.lyrics.needs_load() || self.lyrics_stale_for_now_playing() {
-                    self.request_lyrics();
+                    self.request_lyrics_with(Some(crate::lyrics_view::FetchReason::PageOpen));
                 }
             }
             Page::Settings => {}
@@ -5913,16 +5913,16 @@ impl App {
     /// already fills the shown slot answers without a sweep, and a fresh
     /// empty sweep is believed for half a minute.
     pub fn request_lyrics(&mut self) {
+        self.request_lyrics_with(None);
+    }
+
+    /// `request_lyrics` with the caller's reason for a same-track re-ask
+    /// (navigation and page-open pass `PageOpen`; genuine retries leave
+    /// `None` and read as `retry`). A track change always derives
+    /// `pageOpen`/`songChange` from the uri state, never the override.
+    pub fn request_lyrics_with(&mut self, same_track_reason: Option<crate::lyrics_view::FetchReason>) {
         let Some(now) = self.now_playing() else {
             return;
-        };
-        // The reference's triggers (`index.js`): the first track shown is
-        // `pageOpen`, a different track is `songChange`, and asking again
-        // for the same track is `retry`.
-        let reason = match self.lyrics_uri.as_deref() {
-            None => crate::lyrics_view::FetchReason::PageOpen,
-            Some(uri) if uri == now.uri.as_str() => crate::lyrics_view::FetchReason::Retry,
-            Some(_) => crate::lyrics_view::FetchReason::SongChange,
         };
         // Captured before the stash below overwrites `lyrics_uri`: the
         // already-loaded guard after it must still tell a track change
@@ -5930,6 +5930,17 @@ impl App {
         // after the assignment made it vacuously true on every change,
         // so the previous track's loaded lyrics were never cleared.
         let track_changed = self.lyrics_uri.as_deref() != Some(now.uri.as_str());
+        // The reference's triggers (`index.js`): the first track shown is
+        // `pageOpen`, a different track is `songChange`, and asking again
+        // for the same track is the caller's reason or `retry`.
+        let reason = if track_changed {
+            match self.lyrics_uri.as_deref() {
+                None => crate::lyrics_view::FetchReason::PageOpen,
+                Some(_) => crate::lyrics_view::FetchReason::SongChange,
+            }
+        } else {
+            same_track_reason.unwrap_or(crate::lyrics_view::FetchReason::Retry)
+        };
         if track_changed {
             self.stash_lyrics_track();
             self.load_lyrics_track(&now.uri);
@@ -8247,7 +8258,7 @@ impl App {
                 // `request_lyrics`, whose track-change path clears it:
                 // `needs_load` alone would leave the old words up.
                 if self.lyrics.needs_load() || self.lyrics_stale_for_now_playing() {
-                    self.request_lyrics();
+                    self.request_lyrics_with(Some(crate::lyrics_view::FetchReason::PageOpen));
                 }
             }
             Page::Settings => self.refresh_autostart(),
@@ -15751,7 +15762,7 @@ impl App {
                     self.open(Page::Lyrics);
                     self.lyrics_following = true;
                     self.lyrics_line_shown = None;
-                    self.request_lyrics();
+                    self.request_lyrics_with(Some(crate::lyrics_view::FetchReason::PageOpen));
                 }
             }
             Action::ToggleFriendsPanel => {
@@ -15786,7 +15797,7 @@ impl App {
                     self.lyrics_following = true;
                     self.lyrics_line_shown = None;
                     self.lyrics_line_ignore = true;
-                    self.request_lyrics();
+                    self.request_lyrics_with(Some(crate::lyrics_view::FetchReason::PageOpen));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
                 } else if !fullscreen {
                     self.leave_lyrics_fullscreen_to_page(ctx);
