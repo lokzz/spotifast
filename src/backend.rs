@@ -7886,7 +7886,6 @@ async fn run_server_sweep(
                 pump.progress(LyricsSweepEvent::MissRow {
                     session,
                     id: id.clone(),
-                    reason: "server unreachable".to_string(),
                 });
             }
             if !defer_settle && pump.pending_slot().is_none() {
@@ -8225,7 +8224,6 @@ fn ingest_stored(
             pump.progress(LyricsSweepEvent::MissRow {
                 session,
                 id: id.to_string(),
-                reason: "no-content".to_string(),
             });
         }
     }

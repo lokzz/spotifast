@@ -16175,7 +16175,6 @@ impl App {
                             &crate::lyrics_view::LyricsSweepEvent::MissRow {
                                 session,
                                 id: (*id).to_string(),
-                                reason: "none".to_string(),
                             },
                             now_ms,
                         );
