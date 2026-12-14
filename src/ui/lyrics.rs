@@ -190,8 +190,8 @@ fn content_left_margin(width: f32) -> f32 {
 
 /// The right-hand margin: 30% of the breakpoint margin plus 20px,
 /// with a floor (54px plus the same 20px) that keeps room for the
-/// next-line timer (which rides the box's right edge, one font unit
-/// past it) at the default font. The extra 20px on both terms is the
+/// next-line timer (whose right edge rides 58px past the box's right
+/// edge, at any font). The extra 20px on both terms is the
 /// user's measured preference: the box sat a bit too close to the
 /// right edge, and the timer gains the same clearance. Together with
 /// the left margin above the whole box, timer included, sits further
@@ -5563,42 +5563,41 @@ fn main_color_resolved(main: Color32, colours: &RowColours) -> Color32 {
     blend(main, colours.quiet, 0.5).gamma_multiply(0.85)
 }
 
-/// The next-line timer's LEFT edge past the content's right edge, at a
-/// 32px lyric font: one font-size unit (the reference dump measures
-/// ~24px at its 24px line font, left edge anchored, right edge
-/// extending with the text). Scales with font size; fixed at every
-/// width (the reference's S9 decision: no media-query variants), and
-/// the scrolling list, which has no timer by that same design, is
-/// untouched.
-const TIMER_GAP_AT_32: f32 = 32.0;
+/// The next-line timer's RIGHT edge past the content's right edge:
+/// the reference's fixed `right: -58px` (final_v4 style.css), whatever
+/// the lyric font size or the timer text's length — the text extends
+/// left from the anchored edge. Fixed at every width (the reference's
+/// S9 decision: no media-query variants), and the scrolling list,
+/// which has no timer by that same design, is untouched.
+const TIMER_GAP: f32 = 58.0;
 
-fn timer_gap(font_size: f32) -> f32 {
-    TIMER_GAP_AT_32 * font_size / 32.0
+/// The parenthesised pause lead's wider slot: the reference's fixed
+/// `right: -68px`, on the same terms.
+const PAUSE_TIMER_GAP: f32 = 68.0;
+
+fn timer_gap(_font_size: f32) -> f32 {
+    TIMER_GAP
 }
 
-/// The parenthesised pause lead's wider left gap (the old wider slot,
-/// kept in proportion): 38px at a 32px lyric font.
-const PAUSE_TIMER_GAP_AT_32: f32 = 38.0;
-
-fn pause_timer_gap(font_size: f32) -> f32 {
-    PAUSE_TIMER_GAP_AT_32 * font_size / 32.0
+fn pause_timer_gap(_font_size: f32) -> f32 {
+    PAUSE_TIMER_GAP
 }
 
 fn paint_timer(
     painter: &egui::Painter,
     text: &str,
-    x: f32,
+    right_x: f32,
     centre_y: f32,
     font_size: f32,
     color: Color32,
 ) {
-    paint_timer_alpha(painter, text, x, centre_y, font_size, color, 0.55);
+    paint_timer_alpha(painter, text, right_x, centre_y, font_size, color, 0.55);
 }
 
 fn paint_timer_alpha(
     painter: &egui::Painter,
     text: &str,
-    x: f32,
+    right_x: f32,
     centre_y: f32,
     font_size: f32,
     color: Color32,
@@ -5611,11 +5610,12 @@ fn paint_timer_alpha(
     );
     // Through the same continuous placement as the rows it rides:
     // painted directly, the timer snapped to the pixel grid while
-    // its line glided smoothly beside it.
+    // its line glided smoothly beside it. The right edge is anchored
+    // (see `timer_gap`), so the text extends left from `right_x`.
     paint_galley(
         painter,
         Placement::Continuous,
-        pos2(x, centre_y - galley.size().y / 2.0),
+        pos2(right_x - galley.size().x, centre_y - galley.size().y / 2.0),
         galley,
         Color32::WHITE,
         Some(color.gamma_multiply(alpha.clamp(0.0, 1.0))),
@@ -9896,18 +9896,15 @@ mod tests {
         assert_eq!(centres[2] + font / 2.0, pause_dots_width(font));
     }
 
-    /// The timers anchor by their LEFT edge one font-size unit past
-    /// the content's right edge (the dump's ~24px at a 24px font), at
-    /// every width; the pause lead keeps its wider proportion.
+    /// The timers anchor by their RIGHT edge at the reference's fixed
+    /// offsets past the content's right edge (`right: -58px`, and
+    /// `-68px` for the pause lead), at every lyric font size.
     #[test]
-    fn timer_gaps_anchor_the_left_edge_at_one_font_unit() {
-        // At the 32px lyric font the timer's left edge sits 32px past
-        // the content's right edge (24px at the dump's 24px font);
-        // the pause lead keeps its wider proportion.
-        assert_eq!(super::timer_gap(32.0), 32.0);
-        assert_eq!(super::timer_gap(24.0), 24.0);
-        assert_eq!(super::pause_timer_gap(32.0), 38.0);
-        assert_eq!(super::pause_timer_gap(24.0), 28.5);
+    fn timer_gaps_are_the_reference_fixed_offsets() {
+        assert_eq!(super::timer_gap(32.0), 58.0);
+        assert_eq!(super::timer_gap(24.0), 58.0);
+        assert_eq!(super::pause_timer_gap(32.0), 68.0);
+        assert_eq!(super::pause_timer_gap(24.0), 68.0);
     }
 
     /// Karaoke words wipe by their own progress; past lines go quiet
