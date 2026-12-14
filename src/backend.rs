@@ -12935,6 +12935,7 @@ mod tests {
                         found_ids,
                         ..
                     },
+                ..
             } => found_ids,
             _ => panic!("expected the session 42 settle"),
         };
