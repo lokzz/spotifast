@@ -5398,6 +5398,7 @@ impl App {
         stop_on_hit: bool,
         prefetch: bool,
         reason: crate::lyrics_view::FetchReason,
+        captured_promotion: Option<u64>,
     ) {
         // A new painting request supersedes a still-running sweep for
         // this track: its overlay block turns cancelled (its deletion
@@ -5422,6 +5423,22 @@ impl App {
         let promote_session = if prefetch {
             self.lyrics_prefetch_session = Some((uri.clone(), generation));
             None
+        } else if let Some(promoted) = captured_promotion {
+            // The caller captured this promotion before a prefetch it
+            // issued in between overwrote the single recorded slot with
+            // the following track, so join it anyway. Clear the slot only
+            // when it still holds this promotion: the following track's
+            // prefetch recorded there stays joinable.
+            if self
+                .lyrics_prefetch_session
+                .as_ref()
+                .is_some_and(|(held_uri, held_generation)| {
+                    held_uri == &uri && *held_generation == promoted
+                })
+            {
+                self.lyrics_prefetch_session = None;
+            }
+            Some(promoted)
         } else {
             self.take_lyrics_promotion(&uri)
         };
@@ -5579,6 +5596,7 @@ impl App {
             true,
             false,
             crate::lyrics_view::FetchReason::ModeSwitch,
+            None,
         );
     }
 
@@ -5659,6 +5677,7 @@ impl App {
             } else {
                 crate::lyrics_view::FetchReason::RequestOne
             },
+            None,
         );
     }
 
@@ -5736,6 +5755,7 @@ impl App {
             true,
             true,
             crate::lyrics_view::FetchReason::Prefetch,
+            None,
         );
     }
 
@@ -5871,6 +5891,16 @@ impl App {
             self.lyrics_line_shown = None;
             self.lyrics_handoff = None;
         }
+        // Captured before the prefetch below can overwrite the single
+        // recorded prefetch session with the following track's: taking it
+        // at painting-send time would find that track's uri, never join
+        // this track's live prefetch, and run a second sweep instead.
+        // Peeked, not taken: the early returns below (already answered,
+        // offline, ...) must not consume a promotion they never use.
+        let captured_promotion = match &self.lyrics_prefetch_session {
+            Some((held_uri, generation)) if held_uri == &now.uri => Some(*generation),
+            _ => None,
+        };
         // Prefetch evaluation runs on every queue change, track change or
         // not (`index.js:1815-1833`): the next track warms ahead even when
         // this one is already answered, and the dedup inside makes repeat
@@ -5960,6 +5990,7 @@ impl App {
             true,
             false,
             reason,
+            captured_promotion,
         );
     }
 
@@ -19415,6 +19446,49 @@ mod tests {
         assert_eq!(app.take_lyrics_promotion("spotify:track:other"), None);
         assert_eq!(app.take_lyrics_promotion("spotify:track:next"), Some(42));
         assert_eq!(app.take_lyrics_promotion("spotify:track:next"), None);
+        app.backend.shutdown();
+    }
+
+    /// Regression: `request_lyrics` prefetches the following track before
+    /// its painting send, and that prefetch overwrote the single recorded
+    /// session, so the just-started track never joined its own prefetch.
+    /// The promotion is captured first and threaded into the send; the
+    /// following track's recorded prefetch survives for its own join.
+    #[test]
+    fn a_paint_request_still_joins_its_prefetch_after_prefetching_the_next_track() {
+        use crate::api::models::{Queue, Track};
+        let queued = |uri: &str| {
+            PlayableItem::Track(Track {
+                uri: uri.to_string(),
+                name: uri.to_string(),
+                ..Default::default()
+            })
+        };
+        let mut app = headless_app();
+        app.settings.lyrics_server_enabled = true;
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:now".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.queue = Loadable::Loaded(Queue {
+            currently_playing: Some(queued("spotify:track:now")),
+            queue: vec![queued("spotify:track:next")],
+        });
+        app.lyrics_generation = 10;
+        app.lyrics_prefetch_session = Some(("spotify:track:now".to_string(), 42));
+        app.request_lyrics();
+        assert_eq!(
+            app.lyrics_active_session,
+            Some(42),
+            "the painting request joins this track's prefetch"
+        );
+        assert_eq!(app.lyrics_request_session, Some(12));
+        assert_eq!(
+            app.lyrics_prefetch_session,
+            Some(("spotify:track:next".to_string(), 11)),
+            "the following track's prefetch stays recorded"
+        );
         app.backend.shutdown();
     }
 
