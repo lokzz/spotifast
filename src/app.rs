@@ -5772,7 +5772,17 @@ impl App {
                 .unwrap_or_default(),
             duration_ms: track.duration_ms,
         };
-        let slot = self.lyrics_track.explicit_mode;
+        // The slot is the NEXT track's remembered mode (its stashed
+        // explicit choice, else the lock it would open with), mirroring
+        // the reference's `mode: this.state.explicitMode` at prefetch
+        // time (`index.js:1825`) as reset from the lock on its change.
+        // The current track's explicit mode must not leak into another
+        // track's sweep.
+        let slot = self
+            .lyrics_tracks
+            .get(&track.uri)
+            .and_then(|held| held.explicit_mode)
+            .or(self.settings.lyrics_mode_lock);
         self.send_lyrics_request(
             track.uri.clone(),
             query,
