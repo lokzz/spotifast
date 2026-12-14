@@ -5371,10 +5371,13 @@ impl App {
     }
 
     /// The lyric transition period for `uri`: the pinned override when it
-    /// is on, else the track's measured tempo mapped to a period, else the
-    /// reference's default. The menu's readout and the renderer both read
+    /// is on, else the track's measured tempo mapped to a period, else
+    /// the 105 BPM reading `tempo_period_seconds` uses for a missing or
+    /// broken tempo. The menu's readout and the renderer both read
     /// this, so turning the override off shows (and uses) the song's own
-    /// tempo again instead of the pinned value.
+    /// tempo again instead of the pinned value — and with no measured
+    /// tempo the fallback is that reading, never the pin or its 0.25s
+    /// default, so off can never present a pinned period as the song's.
     pub fn lyrics_tempo_period(&self, uri: &str) -> f64 {
         if self.settings.lyrics_tempo_override {
             return f64::from(crate::settings::clamp_lyrics_tempo_value(
@@ -5389,7 +5392,7 @@ impl App {
         {
             return crate::lyrics_view::tempo_period_seconds(*bpm);
         }
-        0.25
+        crate::lyrics_view::tempo_period_seconds(105.0)
     }
 
     /// The total lyric delay for `uri` (global plus its own), clamped.
@@ -28224,6 +28227,16 @@ mod tests {
         assert!(
             (restored - never_touched).abs() < 1e-9,
             "override off kept {restored}, song tempo is {never_touched}"
+        );
+
+        // With no measured tempo at all, off falls back to the 105 BPM
+        // reading — never the pinned value or its 0.25s default.
+        app.lyrics_tempo_cache.clear();
+        let unknown = app.lyrics_tempo_period(uri);
+        let reading = crate::lyrics_view::tempo_period_seconds(105.0);
+        assert!(
+            (unknown - reading).abs() < 1e-9,
+            "override off with no tempo kept {unknown}, reading is {reading}"
         );
     }
 
