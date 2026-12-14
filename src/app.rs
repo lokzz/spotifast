@@ -3480,7 +3480,18 @@ impl App {
                                 self.store_lyrics_result(found);
                                 Loadable::Loaded(Some(legacy))
                             }
-                            Ok(None) => Loadable::Loaded(None),
+                            Ok(None) => {
+                                // Only a completed zero-result sweep
+                                // stamps the negative cache
+                                // (`fetch.js:247,343-347`): an errored
+                                // settle below (`Err`) never does, so a
+                                // failure cannot collapse into a cached
+                                // "No lyrics".
+                                if self.lyrics_track.results.is_empty() {
+                                    self.lyrics_track.empty_at = Some(Instant::now());
+                                }
+                                Loadable::Loaded(None)
+                            }
                             Err(error) => self.lyrics_failed(error, Instant::now()),
                         };
                     }
@@ -3531,13 +3542,11 @@ impl App {
                         }
                         match &event {
                             LyricsSweepEvent::Try { id, .. } => self.mark_lyrics_tried(id),
-                            LyricsSweepEvent::Settled { found_ids, .. }
-                                if found_ids.is_empty() && self.lyrics_track.results.is_empty() =>
-                            {
-                                // A completed sweep with nothing found is
-                                // believed for half a minute.
-                                self.lyrics_track.empty_at = Some(Instant::now());
-                            }
+                            // No negative-cache stamp here: a settled
+                            // progress event does not say whether the
+                            // sweep completed or threw. The settled
+                            // final (`Event::Lyrics`) stamps on
+                            // `Ok(None)` only.
                             _ => {}
                         }
                         // A mode clicked mid-sweep is re-asked now that
@@ -6088,16 +6097,19 @@ impl App {
         // (nothing left means show the cache block instead of a network
         // round trip); what the sweep itself asks for is the full enabled
         // list, because the server owns its cache.
+        // A fresh empty sweep short-circuits regardless of what the
+        // untried queue still holds (`fetch.js:594,610-615`): believing
+        // the completed zero-result sweep needs no network at all.
+        if fresh_empty {
+            self.lyrics = Loadable::Loaded(None);
+            self.spawn_local_cache_block(reason);
+            return;
+        }
         let untried = if self.lyrics_roster.is_empty() {
             None
         } else {
             Some(self.lyrics_untried_queue(wanted))
         };
-        if fresh_empty && untried.as_ref().is_none_or(|queued| queued.is_empty()) {
-            self.lyrics = Loadable::Loaded(None);
-            self.spawn_local_cache_block(reason);
-            return;
-        }
         if let Some(queued) = &untried
             && queued.is_empty()
             && !self.lyrics_track.results.is_empty()
