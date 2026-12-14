@@ -2070,6 +2070,34 @@ fn language_code(app: &mut App, result: Option<&FetchedLyrics>) -> Option<String
 
 // ---- Provider Server settings modal ------------------------------------------
 
+/// The modal rows' description column width. Text fields on modal rows
+/// are sized against it (A3): a field taking the whole 602px panel
+/// interior read far wider than the 300px description column beside it,
+/// while a field sharing its row with a button shrank under any guessed
+/// reserve. Fields now measure their trailing button and take the rest
+/// of the row, at least the label column's width where the row has room.
+const MODAL_LABEL_WIDTH: f32 = 300.0;
+
+/// The width a [`theme::pill_button`] labelled `label` will take,
+/// measured from the same medium 13px text it draws, plus its padding:
+/// reserving a guessed constant let a wider label push the button onto
+/// the next line, away from the field it belongs beside.
+fn pill_button_width(ui: &egui::Ui, label: &str) -> f32 {
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), theme::medium(13.0), Color32::WHITE)
+        .size()
+        .x;
+    text_w + 32.0
+}
+
+/// A modal-row text field's width: what is left of `available` after the
+/// trailing button(s) and their spacing, floored so the field never
+/// collapses under the label width the row allots it.
+fn modal_field_width(available: f32, reserve: f32) -> f32 {
+    (available - reserve).max(120.0)
+}
+
 /// One modal row: description (label plus its dim sub-note) on the left,
 /// the control right-aligned, in two fresh columns per row — no shared
 /// grid id for egui to warn about (the old menu reused one grid id for
@@ -2083,7 +2111,7 @@ fn modal_row(
 ) {
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
-            ui.set_width(300.0);
+            ui.set_width(MODAL_LABEL_WIDTH);
             theme::text(ui, label, theme::semibold(13.0), palette.text);
             if let Some(desc) = desc {
                 ui.add_space(2.0);
@@ -2786,7 +2814,10 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                             &item.label,
                                             &current,
                                             &item.hint.clone().unwrap_or_default(),
-                                            ui.available_width(),
+                                            // At least the modal label
+                                            // column's width, not the whole
+                                            // panel interior (A3).
+                                            MODAL_LABEL_WIDTH,
                                         ) {
                                             edited.push((
                                                 provider.id.clone(),
@@ -2840,7 +2871,10 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                 palette.text,
                             );
                             ui.horizontal(|ui| {
-                                let field_width = (ui.available_width() - 76.0).max(210.0);
+                                let field_width = modal_field_width(
+                                    ui.available_width(),
+                                    pill_button_width(ui, &gettext(locale, "Test")) + 8.0,
+                                );
                                 if let Some(value) = menu_text_field(
                                     ui,
                                     "server-url",
@@ -2896,7 +2930,10 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                 palette.text,
                             );
                             ui.horizontal(|ui| {
-                                let field_width = (ui.available_width() - 88.0).max(210.0);
+                                let field_width = modal_field_width(
+                                    ui.available_width(),
+                                    pill_button_width(ui, &gettext(locale, "Reset")) + 8.0,
+                                );
                                 if let Some(value) = menu_text_field(
                                     ui,
                                     "server-proxy-template",
@@ -2926,7 +2963,10 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                 palette.text,
                             );
                             ui.horizontal(|ui| {
-                                let field_width = (ui.available_width() - 88.0).max(210.0);
+                                let field_width = modal_field_width(
+                                    ui.available_width(),
+                                    pill_button_width(ui, &gettext(locale, "Reset")) + 8.0,
+                                );
                                 if let Some(value) = menu_text_field(
                                     ui,
                                     "server-flaresolverr",
