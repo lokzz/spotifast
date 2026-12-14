@@ -1617,12 +1617,48 @@ fn transport_tags(id: &str, transports: &[String]) -> Vec<(&'static str, Color32
 }
 
 fn provider_display_name(app: &App, id: &str) -> String {
-    app.lyrics_track
+    if let Some(result) = app
+        .lyrics_track
         .results
         .iter()
         .find(|result| result.source_id.as_deref() == Some(id))
-        .map(|result| provider_row_label(result, false, app.locale))
+    {
+        return provider_row_label(result, false, app.locale);
+    }
+    app.lyrics_roster
+        .iter()
+        .find(|provider| provider.id == id && !provider.display_name.is_empty())
+        .map(|provider| provider.display_name.clone())
         .unwrap_or_else(|| id.to_string())
+}
+
+/// The plain display name an overlay row paints (E3): the roster's
+/// registry name first (the reference's `displayName(id)`), then a
+/// stored result's own `source_name`, then whatever name the row
+/// carries, then the raw id. Never the row label's Fallback/current
+/// decorations: the reference underlines and prints the bare name.
+fn overlay_provider_name(app: &App, row: &crate::lyrics_view::OverlayRow) -> String {
+    if let Some(provider) = app
+        .lyrics_roster
+        .iter()
+        .find(|provider| provider.id == row.id && !provider.display_name.is_empty())
+    {
+        return provider.display_name.clone();
+    }
+    if let Some(name) = app
+        .lyrics_track
+        .results
+        .iter()
+        .find(|result| result.source_id.as_deref() == Some(row.id.as_str()))
+        .and_then(|result| result.source_name.as_deref())
+        .filter(|name| !name.is_empty())
+    {
+        return name.to_string();
+    }
+    if !row.name.is_empty() {
+        return row.name.clone();
+    }
+    row.id.clone()
 }
 
 fn weaker_letter(mode: LyricsMode) -> &'static str {
@@ -6329,7 +6365,8 @@ fn overlay_blocks_at(
             }
             let row_y = y + block_height - removal * line_height;
             let alpha = spawn * (1.0 - removal);
-            let prefix = overlay_row_parts(row, now_ms, app.locale);
+            let display_name = overlay_provider_name(app, row);
+            let prefix = overlay_row_parts(row, &display_name, now_ms, app.locale);
             // Row name shades are the reference's fixed greys on dark
             // (found #ccc, miss #888, searching #aaa); light palettes
             // keep the theme tones.
@@ -6374,9 +6411,11 @@ fn overlay_blocks_at(
                 faded,
             );
             if block.displayed_id.as_deref() == Some(row.id.as_str()) {
-                // The picked row's underline covers its provider name only.
+                // The picked row's underline covers its provider
+                // display name only (the name actually painted, whose
+                // width can differ from the raw id's).
                 let name_w = painter
-                    .layout_no_wrap(row.id.clone(), font.clone(), Color32::WHITE)
+                    .layout_no_wrap(display_name.clone(), font.clone(), Color32::WHITE)
                     .size()
                     .x;
                 let hc = header_color(block, palette);
@@ -6564,11 +6603,19 @@ fn paint_overlay_marker(
 /// them, whatever slots the row carries.
 fn overlay_row_parts(
     row: &crate::lyrics_view::OverlayRow,
+    display_name: &str,
     now_ms: u64,
     locale: crate::i18n::Locale,
 ) -> String {
     use crate::lyrics_view::OverlayRowStatus;
-    let mut text = row.id.clone();
+    // The display name the caller resolved (roster/results/row), so a
+    // row prints e.g. "Musixmatch", never the raw "musixmatch" id when
+    // a name is known.
+    let mut text = if display_name.is_empty() {
+        row.id.clone()
+    } else {
+        display_name.to_string()
+    };
     match row.status {
         OverlayRowStatus::Found => {}
         OverlayRowStatus::Searching => {
@@ -6812,6 +6859,7 @@ mod tests {
         ] {
             let row = OverlayRow {
                 id: "lrclib".to_string(),
+                name: "LRCLIB".to_string(),
                 status,
                 stage_n: 1,
                 stage_total: 1,
@@ -6820,8 +6868,11 @@ mod tests {
                 born_ms: 0,
                 removing_since_ms: None,
             };
-            let text = overlay_row_parts(&row, 0, crate::i18n::Locale::English);
-            assert!(text.starts_with("lrclib"), "row text: {text:?}");
+            let text = overlay_row_parts(&row, &row.name, 0, crate::i18n::Locale::English);
+            assert!(
+                text.starts_with("LRCLIB"),
+                "row text uses the display name, not the id: {text:?}"
+            );
             for glyph in ['\u{2713}', '\u{2717}', '\u{231b}'] {
                 assert!(!text.contains(glyph), "glyph mark in row text: {text:?}");
             }

@@ -1006,6 +1006,11 @@ pub fn reveal_progress(elapsed_ms: u64, duration_ms: u64, deletion: bool) -> f32
 #[derive(Clone, Debug)]
 pub struct OverlayRow {
     pub id: String,
+    /// The provider's display name (the registry/roster `displayName`,
+    /// OverlayManager.js:148-162), never the raw id when a name is
+    /// known. Rows synthesized before any name lands carry the id
+    /// until paint resolves a better one from roster/results.
+    pub name: String,
     pub status: OverlayRowStatus,
     pub stage_n: u32,
     pub stage_total: u32,
@@ -1124,6 +1129,7 @@ impl OverlayBlock {
         };
         self.rows.push(OverlayRow {
             id: id.to_string(),
+            name: id.to_string(),
             status: OverlayRowStatus::Searching,
             stage_n: 1,
             stage_total: 1,
