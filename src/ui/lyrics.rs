@@ -746,24 +746,26 @@ fn shown_mode(app: &App) -> Option<LyricsMode> {
     )
 }
 
-/// A mode tab's label: a bullet marks the shown tab (and, as in the
-/// reference, a pinned lock on any tab).
-fn mode_tab_label(app: &App, mode: LyricsMode, shown_mode: Option<LyricsMode>) -> String {
+/// A mode tab's label: a bullet marks the locked tab only, as in the
+/// reference (final_v4 TabBar.js prefixes `• ` to the lock link; the
+/// shown tab is marked by its brightness, not a bullet).
+fn mode_tab_label(app: &App, mode: LyricsMode, _shown_mode: Option<LyricsMode>) -> String {
     let name = match mode {
         LyricsMode::Karaoke => gettext(app.locale, "Karaoke"),
         LyricsMode::Synced => gettext(app.locale, "Synced"),
         LyricsMode::Unsynced => gettext(app.locale, "Unsynced"),
     };
-    if shown_mode == Some(mode) || app.settings.lyrics_mode_lock == Some(mode) {
+    if app.settings.lyrics_mode_lock == Some(mode) {
         format!("\u{2022} {name}")
     } else {
         name.to_string()
     }
 }
 
-/// One mode tab: plain text (no pill), bright when shown with its bullet;
-/// click chooses it for this track; double-click or right-click pins (or
-/// unpins) it as the persisted lock.
+/// One mode tab: plain text (no pill), bright when shown (a bullet
+/// marks the locked tab, whichever it is); click chooses it for this
+/// track; double-click or right-click pins (or unpins) it as the
+/// persisted lock.
 fn mode_tab(
     app: &mut App,
     ui: &mut egui::Ui,
