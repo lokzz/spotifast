@@ -3528,13 +3528,15 @@ fn centred_error(
 }
 
 /// The `(• _ • )` face for a mode no stored result fills, centred in
-/// the lyrics area like the other empty states.
+/// the lyrics area like the other empty states, at the reference's
+/// unavailable-page size and weight (final_v4 style.css:
+/// `font-size: 88px; font-weight: 700`).
 fn unavailable_face(ui: &mut egui::Ui, palette: &theme::Palette, viewport: Rect) {
     ui.painter().text(
         viewport.center(),
         egui::Align2::CENTER_CENTER,
         "(• _ • )",
-        theme::regular(20.0),
+        theme::bold(88.0),
         palette.secondary,
     );
 }
