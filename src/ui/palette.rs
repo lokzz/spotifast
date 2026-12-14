@@ -691,13 +691,16 @@ fn row(
     let left = art.right() + 10.0;
     let right = rect.right() - 4.0;
     // A trailing label (a song's duration) keeps the text clear of it.
+    // Its width budget is the space the text column actually has, not
+    // `right` itself: an absolute x (`rect.right() - 4`) as a width
+    // would only ellipsize past the window edge.
     let trailing_galley = trailing.map(|text| {
         widgets::ellipsized(
             ui,
             text,
             theme::regular(11.5),
             palette.secondary,
-            right.max(0.0),
+            (right - left).max(0.0),
             1,
         )
     });
