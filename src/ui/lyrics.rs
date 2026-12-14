@@ -4653,6 +4653,19 @@ fn paint_word_rows(
     // rows always fit the column while layout breaks (and the slot
     // heights taken from the ungrown layout) never move. At or under
     // the column width the factor is 1 and painting is unchanged.
+    //
+    // Deliberate deviation from the reference compact page, recorded
+    // under C7/G1: v4 compact slots pitch at a fixed line-height and
+    // its grown (scale 1.1) line overflows the column into the margins
+    // (CSS transform, fixed-pitch translateY slots), while v4 expanded
+    // wraps in flow and grows its slots — the scrolling list here
+    // matches expanded (scale 1.0, wraps at the column, slot grows).
+    // The cap above exists because the uncapped grown line clipped
+    // into the sidebar here (see the long-lines paint test), and the
+    // column margins are the user's own tuning; reproducing v4
+    // compact overflow/fixed pitch needs a user decision, not a guess.
+    // Layout breaks already match the quiet size either way: wrapping
+    // at width*scale breaks a scaled line where the quiet one breaks.
     let widest = row_widths.iter().copied().fold(0.0f32, f32::max);
     let fit = if widest > content.width() && widest > 0.0 && content.width() > 0.0 {
         content.width() / widest
