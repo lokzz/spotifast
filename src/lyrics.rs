@@ -350,6 +350,13 @@ impl FetchedLyrics {
                 .collect();
             // The view finds the active line by start time, so ingest
             // sorts: a server payload may list lines in any order.
+            // Sorting is load-bearing in this port (v4's normalize
+            // keeps provider order, `normalize.js:249-324`, because its
+            // render scans): `active_line_index` and
+            // `Lyrics::active_line` binary-search with
+            // `partition_point`, and the pause/window helpers walk
+            // array neighbours as time neighbours. Removing the sort
+            // needs those consumers rewritten to scan first.
             kept.sort_by_key(|line| line.at_ms);
             (!kept.is_empty()).then_some(kept)
         });
@@ -368,6 +375,7 @@ impl FetchedLyrics {
                     })
                 })
                 .collect();
+            // Load-bearing sort, as for karaoke above.
             kept.sort_by_key(|line| line.at_ms);
             (!kept.is_empty()).then_some(kept)
         });

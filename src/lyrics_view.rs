@@ -81,7 +81,10 @@ impl MakePause for KaraokeLine {
 /// has started. When a pause row and the text row after it share a start,
 /// the text row wins, so the handoff lands on the words. `None` before the
 /// first line (callers that always need an index pad a leading pause row,
-/// as the reference does).
+/// as the reference does). `lines` must be in start order: the
+/// `partition_point` below binary-searches, which is why ingest sorts
+/// (see `FetchedLyrics::from_server_payload`) even though the
+/// reference keeps provider line order.
 pub fn active_line_index<T: TimedLine>(lines: &[T], position_ms: u32) -> Option<usize> {
     if lines.is_empty() || position_ms < lines[0].start_ms() {
         return None;
