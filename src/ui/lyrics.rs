@@ -1359,11 +1359,47 @@ fn panel_popup_dropdown(
     picked
 }
 
-/// One labelled toggle as a panel row's right-aligned check.
-fn panel_toggle(ui: &mut egui::Ui, checked: bool, out: &mut Option<bool>) {
+/// One labelled toggle as a panel row's right-aligned check. Painted
+/// here rather than with egui's checkbox: inside the fastframe Menu
+/// (sizing pass, then discarded passes while it settles its size) the
+/// egui widget's tick did not follow the value it was given — the debug
+/// menu showed ticks with their settings off. The box and tick are
+/// drawn from `checked` directly, and a click reports the flipped
+/// value through `out`.
+fn panel_toggle(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    checked: bool,
+    out: &mut Option<bool>,
+) {
     let mut value = checked;
-    if ui.checkbox(&mut value, "").changed() {
+    let (rect, response) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+    if response.clicked() {
+        value = !value;
         *out = Some(value);
+    }
+    let painter = ui.painter();
+    let fill = if response.hovered() {
+        palette.surface_hover
+    } else {
+        palette.surface
+    };
+    painter.rect_filled(rect, 3.0, fill);
+    painter.rect_stroke(
+        rect,
+        3.0,
+        egui::Stroke::new(1.0, palette.outline),
+        egui::StrokeKind::Inside,
+    );
+    if value {
+        painter.add(egui::Shape::line(
+            vec![
+                pos2(rect.left() + 4.0, rect.center().y),
+                pos2(rect.center().x - 1.0, rect.bottom() - 4.0),
+                pos2(rect.right() - 4.0, rect.top() + 4.0),
+            ],
+            egui::Stroke::new(1.6, palette.text),
+        ));
     }
 }
 
@@ -1905,7 +1941,7 @@ fn translation_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                         );
                     }
                     panel_row(ui, palette, locale, &gettext(locale, "Convert"), |ui| {
-                        panel_toggle(ui, convert_on, &mut new_convert);
+                        panel_toggle(ui, palette, convert_on, &mut new_convert);
                     });
                     // Detection rates are not menu controls (the reference
                     // exposes them only on the Settings page, Advanced);
@@ -2055,10 +2091,10 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                         }
                     });
                     panel_row(ui, palette, locale, &gettext(locale, "Override"), |ui| {
-                        panel_toggle(ui, tempo_on, &mut new_tempo_on);
+                        panel_toggle(ui, palette, tempo_on, &mut new_tempo_on);
                     });
                     panel_row(ui, palette, locale, &gettext(locale, "Compact"), |ui| {
-                        panel_toggle(ui, centred, &mut new_centred);
+                        panel_toggle(ui, palette, centred, &mut new_centred);
                     });
                 });
             },
@@ -2203,9 +2239,12 @@ fn modal_section(ui: &mut egui::Ui, palette: &theme::Palette, title: &str) {
 }
 
 /// A switch as the reference draws it: a check button, lit when on.
+/// Off paints the empty square instead of a dimmed check, so the glyph
+/// never shows a tick the setting does not back.
 fn modal_switch(ui: &mut egui::Ui, palette: &theme::Palette, checked: bool) -> bool {
     let color = if checked { palette.text } else { palette.dim };
-    theme::icon_button(ui, Icon::Check, 16.0, palette.secondary, color, "").clicked()
+    let icon = if checked { Icon::Check } else { Icon::Square };
+    theme::icon_button(ui, icon, 16.0, palette.secondary, color, "").clicked()
 }
 
 /// The lyric server settings as a centred modal (the reference config
@@ -2915,8 +2954,9 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                         ui.with_layout(
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
-                                                let mut checked = on;
-                                                if ui.checkbox(&mut checked, "").changed() {
+                                                let mut new_on: Option<bool> = None;
+                                                panel_toggle(ui, palette, on, &mut new_on);
+                                                if let Some(checked) = new_on {
                                                     toggled
                                                         .push((provider.id.clone(), checked));
                                                 }
@@ -3492,7 +3532,7 @@ fn debug_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                         locale,
                         &gettext(locale, "Console logging"),
                         |ui| {
-                            panel_toggle(ui, console_logging, &mut new_console);
+                            panel_toggle(ui, palette, console_logging, &mut new_console);
                         },
                     );
                     panel_row(
@@ -3501,7 +3541,7 @@ fn debug_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                         locale,
                         &gettext(locale, "Keep overlay blocks"),
                         |ui| {
-                            panel_toggle(ui, no_remove, &mut new_no_remove);
+                            panel_toggle(ui, palette, no_remove, &mut new_no_remove);
                         },
                     );
                     panel_row(
@@ -3528,7 +3568,7 @@ fn debug_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                         locale,
                         &gettext(locale, "Start at deletion"),
                         |ui| {
-                            panel_toggle(ui, test_deletion, &mut new_test_deletion);
+                            panel_toggle(ui, palette, test_deletion, &mut new_test_deletion);
                         },
                     );
                     panel_row(
@@ -3555,7 +3595,7 @@ fn debug_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                         locale,
                         &gettext(locale, "Debug button"),
                         |ui| {
-                            panel_toggle(ui, debug_on, &mut new_debug);
+                            panel_toggle(ui, palette, debug_on, &mut new_debug);
                         },
                     );
                 });
