@@ -3156,10 +3156,12 @@ fn body(
         credit_caption(app, ui, palette, viewport, found);
     }
     overlay_blocks(app, ui, palette, viewport);
-    if let Some(mode) = playing_timed {
-        let every = if mode == LyricsMode::Karaoke { 50 } else { 100 };
+    if let Some(_mode) = playing_timed {
+        // The reference's position ticker runs at 50ms for both timed
+        // pages (final_v4 Pages.js `useTrackPosition`); the synced
+        // page kept 100ms here, which the timer and pause dots felt.
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(every));
+            .request_repaint_after(std::time::Duration::from_millis(50));
     }
 }
 
