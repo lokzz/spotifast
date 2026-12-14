@@ -1042,6 +1042,17 @@ fn menu_text_field(
 
 /// A titled narrow panel, the reference popups' shape: a heading, then
 /// label-left/control-right rows at a fixed width.
+///
+/// Backdrop treatment (A1): these popovers deliberately carry no dimmed
+/// backdrop, unlike the gear settings modal (`server_menu`). The modal is
+/// blocking: nothing behind it is usable while it is open, so it dims the
+/// whole app. These panels are the opposite: non-blocking anchored panels
+/// whose controls act on what is behind them (Providers shows the
+/// searching rows, Adjustments previews live), so dimming the app would
+/// hide exactly the lyrics and overlay the user is operating on. The
+/// surfaces still match the modal's treatment: the same panel fill, 1px
+/// outline and shadow ride on the hosting Menu (see the frame note
+/// below); only the backdrop differs, and only for this reason.
 fn titled_panel(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
@@ -6076,6 +6087,13 @@ fn unsynced_rows(
 /// Draws the fetch-overlay blocks over the body's top-left: header lines,
 /// provider rows with their slot letters, and the finished footer, with
 /// the reference's reveal curves running the spawns and removals.
+///
+/// Paint order against the popups (A1): this paints through the body Ui's
+/// own painter (the background layer), while every config-cluster Menu
+/// paints in a Foreground popover Area and `panel_popup_dropdown` paints
+/// its popup in an explicit Foreground Area. Layer order wins over call
+/// order, so the overlay always sits under an open popup even though
+/// `body` draws the cluster before calling this.
 fn overlay_blocks(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewport: Rect) {
     let now_ms = app.lyrics_now_ms();
     overlay_blocks_at(app, ui, palette, viewport, now_ms);
