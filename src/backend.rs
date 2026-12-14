@@ -5338,11 +5338,17 @@ impl Worker {
                 // on a completed stream, the fallback leg when it runs.
                 // A cached answer needs no END at all: its block converts
                 // to the cached timeline, which never waits for one
-                // (`OverlayManager.js:187`).
-                pump.progress(crate::lyrics_view::LyricsSweepEvent::Settled {
-                    session,
-                    found_ids: Vec::new(),
-                });
+                // (`OverlayManager.js:187`), and the cache path already
+                // settled above for the app's session bookkeeping. A
+                // live `Done` settled in the translator. Only the
+                // `Fallback` exits reach here unsettled, so gate on
+                // that: settle is exactly once per session.
+                if matches!(outcome, LyricsFetchOutcome::Fallback) {
+                    pump.progress(crate::lyrics_view::LyricsSweepEvent::Settled {
+                        session,
+                        found_ids: Vec::new(),
+                    });
+                }
             }
             // A prefetch starts no measurement (it paints nothing), but
             // once a painting request joins it, this track IS the
@@ -7597,18 +7603,17 @@ async fn run_server_sweep(
         if promoted_now(pump) {
             promote_paint(pump, stored);
         }
-        // A painting cache answer settles like a live sweep's: the
-        // overlay ignores `Settled` for a cached block (its phase is not
+        // Every cache answer settles here, exactly once: the overlay
+        // ignores `Settled` for a cached block (its phase is not
         // Fetching, and its timeline despawns regardless), but the app
-        // ends the session on it (find-all toast, active/request fields).
-        // An unpromoted prefetch settles in its caller instead, once.
-        if !prefetch || promoted_now(pump) {
-            let found_ids: Vec<String> = stored
-                .iter()
-                .filter_map(|result| result.source_id.clone())
-                .collect();
-            pump.progress(LyricsSweepEvent::Settled { session, found_ids });
-        }
+        // ends the session on it (find-all toast, active/request
+        // fields, prefetch record). The caller must not settle again
+        // for this path.
+        let found_ids: Vec<String> = stored
+            .iter()
+            .filter_map(|result| result.source_id.clone())
+            .collect();
+        pump.progress(LyricsSweepEvent::Settled { session, found_ids });
     };
     if seeded_fills {
         // The cached answer: the cache block converts any live block
