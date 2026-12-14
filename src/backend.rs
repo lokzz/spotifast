@@ -5321,6 +5321,17 @@ impl Worker {
                         }
                     }
                     LyricsFetchOutcome::Fallback => {
+                        // The fallback leg continues this session: relabel
+                        // it with the joining request's reason first, as
+                        // the sweep paths do via `promote_paint`, or the
+                        // header keeps showing `(prefetch)` for a live
+                        // song change.
+                        if let Some(waiter) = waiters.first() {
+                            pump.progress(crate::lyrics_view::LyricsSweepEvent::ReasonChanged {
+                                session,
+                                reason: waiter.reason,
+                            });
+                        }
                         let result =
                             run_lyrics_fallback(&pump, &http, engine.clone(), &request, &cache_dir)
                                 .await;
