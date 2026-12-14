@@ -851,6 +851,10 @@ pub struct App {
     lyrics_request_session: Option<u64>,
     /// The find-all sweep session awaiting its settle toast, if any.
     pub lyrics_find_all_session: Option<u64>,
+    /// A mode chosen while a sweep was running, to re-ask at its settle:
+    /// the click is remembered here instead of dropped. One-shot, taken
+    /// at the settle that consumes it.
+    lyrics_pending_mode: Option<crate::lyrics::LyricsMode>,
     /// The Provider Server roster and versions, once a sweep names them.
     pub lyrics_roster: Vec<crate::lyrics_server::RosterProvider>,
     pub lyrics_server_meta: Option<crate::lyrics_server::Meta>,
@@ -1734,6 +1738,7 @@ impl App {
             lyrics_active_session: None,
             lyrics_request_session: None,
             lyrics_find_all_session: None,
+            lyrics_pending_mode: None,
             lyrics_roster: Vec::new(),
             lyrics_server_meta: None,
             lyrics_server_unreachable: false,
@@ -3511,6 +3516,14 @@ impl App {
                                 self.lyrics_track.empty_at = Some(Instant::now());
                             }
                             _ => {}
+                        }
+                        // A mode clicked mid-sweep is re-asked now that
+                        // this session settled (one-shot; the re-ask
+                        // itself rechecks coverage and searching).
+                        if matches!(event, LyricsSweepEvent::Settled { .. })
+                            && let Some(mode) = self.lyrics_pending_mode.take()
+                        {
+                            self.after_lyrics_mode_change(mode);
                         }
                     }
                     let now_ms = self.lyrics_now_ms();
@@ -5562,7 +5575,14 @@ impl App {
             self.lyrics = Loadable::Loaded(Some(found.legacy()));
         }
         let fills = self.lyrics_track.results.iter().any(|r| r.fills(mode));
-        if fills || self.lyrics_searching() {
+        if fills {
+            return;
+        }
+        if self.lyrics_searching() {
+            // Mid-sweep clicks used to vanish: the mode was remembered
+            // but never re-asked. Park it; the settle handler re-asks
+            // once (see the `Settled` arm in the progress handler).
+            self.lyrics_pending_mode = Some(mode);
             return;
         }
         let Some(now) = self.now_playing() else {
@@ -5899,6 +5919,8 @@ impl App {
         if track_changed {
             self.stash_lyrics_track();
             self.load_lyrics_track(&now.uri);
+            // A pending mid-sweep mode belonged to the outgoing track.
+            self.lyrics_pending_mode = None;
             self.lyrics_retries = 0;
             self.lyrics_retry_at = None;
             self.lyrics_uri = Some(now.uri.clone());

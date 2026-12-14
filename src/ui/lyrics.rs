@@ -1367,6 +1367,9 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
     let mut picked: Option<String> = None;
     let mut find_one = false;
     let mut find_all = false;
+    // Find during a running sweep was silently dropped app-side; show
+    // that instead of offering a dead button.
+    let searching = app.lyrics_searching();
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-providers-menu"))
         .default_open(demo_lyrics_menu(app, "lyrics-providers-menu"))
@@ -1492,7 +1495,8 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             if ui
-                                .add(
+                                .add_enabled(
+                                    !searching,
                                     egui::Button::new(egui::RichText::new(gettext(
                                         locale,
                                         "Find one more",
@@ -1506,7 +1510,8 @@ fn providers_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
                             }
                             ui.add_space(8.0);
                             if ui
-                                .add(
+                                .add_enabled(
+                                    !searching,
                                     egui::Button::new(egui::RichText::new(gettext(
                                         locale, "Find all",
                                     )))
