@@ -3323,10 +3323,13 @@ fn body(
     }
 }
 
-/// The provider credit caption under the config-cluster buttons at the
-/// viewport's bottom right (the cluster rect ends 12px above the
-/// viewport bottom; the caption sits in that strip, a few px below the
-/// buttons, buttons unmoved): who provided the words, plus copyright.
+/// The provider credit caption at the viewport's bottom right, who
+/// provided the words plus copyright. It sits above the config cluster
+/// with a real 10px gap and fully inside the viewport, buttons unmoved:
+/// the strip below the cluster is only 12px tall, so a caption there
+/// either sat ~3px from the cluster and ran past the viewport bottom
+/// (the old placement) or overlapped the buttons. Above the cluster is
+/// the one placement that keeps all three constraints at once.
 fn credit_caption(
     app: &App,
     ui: &mut egui::Ui,
@@ -3357,9 +3360,13 @@ fn credit_caption(
             }
         }
     }
+    // The cluster rect's top edge (`config_cluster`: bottom-48), less a
+    // real 10px gap: the caption's bottom edge lands there, so the text
+    // (11px) sits fully inside the viewport above the buttons.
+    let caption_bottom = viewport.bottom() - 48.0 - 10.0;
     ui.painter().text(
-        pos2(viewport.right() - 16.0, viewport.bottom() - 9.0),
-        egui::Align2::RIGHT_TOP,
+        pos2(viewport.right() - 16.0, caption_bottom),
+        egui::Align2::RIGHT_BOTTOM,
         text,
         theme::regular(11.0),
         palette.dim,
