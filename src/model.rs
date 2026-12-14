@@ -1408,6 +1408,18 @@ pub enum Action {
     SetLyricsNextupScroll(bool),
     /// The countdown to the incoming line.
     SetLyricsNextlineTimer(bool),
+    /// Custom lyric background colour as `#rrggbb`/`#rrggbbaa`;
+    /// empty resets to the theme default.
+    SetLyricsBackgroundColor(String),
+    /// Custom active-line colour; empty resets to the theme default.
+    SetLyricsActiveColor(String),
+    /// Custom next-up colour; empty resets to the v4 default
+    /// (subtext at 0.8 alpha).
+    SetLyricsNextupColor(String),
+    /// Custom inactive-line colour; empty resets to the theme default.
+    SetLyricsInactiveColor(String),
+    /// Custom highlight colour; empty resets to the theme default.
+    SetLyricsHighlightColor(String),
     /// The global lyric delay in milliseconds.
     SetLyricsGlobalDelayMs(i32),
     /// Centred stack versus scrolling list for the timed tabs.

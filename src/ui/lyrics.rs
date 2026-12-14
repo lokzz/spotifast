@@ -622,6 +622,13 @@ fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
         .now_playing()
         .and_then(|now| preferred_backdrop_art(now.art_small, now.art_url));
     let painter = ui.painter().with_clip_rect(rect);
+    // A custom background colour is the base layer under the blurred
+    // art and its veil (the reference's --lyrics-color-background):
+    // visible wherever the art/veil lets it through, and the whole
+    // backdrop colour when no art paints.
+    if let Some(color) = parse_lyrics_color(&app.settings.lyrics_background_color) {
+        painter.rect_filled(rect, 0.0, color);
+    }
     let image = app
         .lyrics_backdrop
         .texture(ui.ctx(), app.backend.art(), art.as_deref())
@@ -2244,6 +2251,11 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     let lines_after = settings.lyrics_lines_after;
     let nextup_scroll = settings.lyrics_nextup_scroll;
     let timer_on = settings.lyrics_nextline_timer;
+    let background_color = settings.lyrics_background_color.clone();
+    let active_color = settings.lyrics_active_color.clone();
+    let nextup_color = settings.lyrics_nextup_color.clone();
+    let inactive_color = settings.lyrics_inactive_color.clone();
+    let highlight_color = settings.lyrics_highlight_color.clone();
     let ja_threshold = settings.lyrics_ja_threshold;
     let hans_threshold = settings.lyrics_hans_threshold;
     let server_enabled = settings.lyrics_server_enabled;
@@ -2278,6 +2290,11 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     let mut new_after: Option<u32> = None;
     let mut new_scroll: Option<bool> = None;
     let mut new_timer: Option<bool> = None;
+    let mut new_background_color: Option<String> = None;
+    let mut new_active_color: Option<String> = None;
+    let mut new_nextup_color: Option<String> = None;
+    let mut new_inactive_color: Option<String> = None;
+    let mut new_highlight_color: Option<String> = None;
     let mut new_ja: Option<u32> = None;
     let mut new_hans: Option<u32> = None;
     let mut toggled: Vec<(String, bool)> = Vec::new();
@@ -2586,6 +2603,141 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                 |ui| {
                                     if modal_switch(ui, palette, timer_on) {
                                         new_timer = Some(!timer_on);
+                                    }
+                                },
+                            );
+                            // The reference's five colour inputs
+                            // (Settings.js:1187-1217), as hex text
+                            // fields: empty resets that role to its
+                            // theme default, an unparseable entry is
+                            // ignored rather than stored.
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Background color"),
+                                None,
+                                |ui| {
+                                    if let Some(value) = menu_text_field(
+                                        ui,
+                                        "lyrics-background-color",
+                                        "",
+                                        &background_color,
+                                        "#rrggbb",
+                                        ui.available_width(),
+                                    ) {
+                                        let trimmed = value.trim();
+                                        if trimmed.is_empty() {
+                                            new_background_color = Some(String::new());
+                                        } else if let Some(color) =
+                                            parse_lyrics_color(trimmed)
+                                        {
+                                            new_background_color =
+                                                Some(format_lyrics_color(color));
+                                        }
+                                    }
+                                },
+                            );
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Active text color"),
+                                None,
+                                |ui| {
+                                    if let Some(value) = menu_text_field(
+                                        ui,
+                                        "lyrics-active-color",
+                                        "",
+                                        &active_color,
+                                        "#rrggbb",
+                                        ui.available_width(),
+                                    ) {
+                                        let trimmed = value.trim();
+                                        if trimmed.is_empty() {
+                                            new_active_color = Some(String::new());
+                                        } else if let Some(color) =
+                                            parse_lyrics_color(trimmed)
+                                        {
+                                            new_active_color =
+                                                Some(format_lyrics_color(color));
+                                        }
+                                    }
+                                },
+                            );
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Next-up text color"),
+                                Some("Synced lyrics: the line that is about to take over, during the lead time before its start."),
+                                |ui| {
+                                    if let Some(value) = menu_text_field(
+                                        ui,
+                                        "lyrics-nextup-color",
+                                        "",
+                                        &nextup_color,
+                                        "#rrggbb",
+                                        ui.available_width(),
+                                    ) {
+                                        let trimmed = value.trim();
+                                        if trimmed.is_empty() {
+                                            new_nextup_color = Some(String::new());
+                                        } else if let Some(color) =
+                                            parse_lyrics_color(trimmed)
+                                        {
+                                            new_nextup_color =
+                                                Some(format_lyrics_color(color));
+                                        }
+                                    }
+                                },
+                            );
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Inactive text color"),
+                                None,
+                                |ui| {
+                                    if let Some(value) = menu_text_field(
+                                        ui,
+                                        "lyrics-inactive-color",
+                                        "",
+                                        &inactive_color,
+                                        "#rrggbb",
+                                        ui.available_width(),
+                                    ) {
+                                        let trimmed = value.trim();
+                                        if trimmed.is_empty() {
+                                            new_inactive_color = Some(String::new());
+                                        } else if let Some(color) =
+                                            parse_lyrics_color(trimmed)
+                                        {
+                                            new_inactive_color =
+                                                Some(format_lyrics_color(color));
+                                        }
+                                    }
+                                },
+                            );
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Highlight text background"),
+                                None,
+                                |ui| {
+                                    if let Some(value) = menu_text_field(
+                                        ui,
+                                        "lyrics-highlight-color",
+                                        "",
+                                        &highlight_color,
+                                        "#rrggbb",
+                                        ui.available_width(),
+                                    ) {
+                                        let trimmed = value.trim();
+                                        if trimmed.is_empty() {
+                                            new_highlight_color = Some(String::new());
+                                        } else if let Some(color) =
+                                            parse_lyrics_color(trimmed)
+                                        {
+                                            new_highlight_color =
+                                                Some(format_lyrics_color(color));
+                                        }
                                     }
                                 },
                             );
@@ -3190,6 +3342,21 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     if let Some(on) = new_timer {
         app.actions.push(Action::SetLyricsNextlineTimer(on));
     }
+    if let Some(color) = new_background_color {
+        app.actions.push(Action::SetLyricsBackgroundColor(color));
+    }
+    if let Some(color) = new_active_color {
+        app.actions.push(Action::SetLyricsActiveColor(color));
+    }
+    if let Some(color) = new_nextup_color {
+        app.actions.push(Action::SetLyricsNextupColor(color));
+    }
+    if let Some(color) = new_inactive_color {
+        app.actions.push(Action::SetLyricsInactiveColor(color));
+    }
+    if let Some(color) = new_highlight_color {
+        app.actions.push(Action::SetLyricsHighlightColor(color));
+    }
     if let Some(threshold) = new_ja {
         app.actions.push(Action::SetLyricsJaThreshold(threshold));
     }
@@ -3410,10 +3577,50 @@ impl MakePause for TimedRow {
     }
 }
 
+/// Parses a stored lyric colour: `#rgb`, `#rrggbb` or `#rrggbbaa`
+/// (the reference's colour inputs accept CSS colour strings; hex is
+/// the subset this app stores back). Anything else reads as unset.
+fn parse_lyrics_color(text: &str) -> Option<Color32> {
+    let hex = text.trim().strip_prefix('#')?;
+    let pair = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
+    match hex.len() {
+        3 => {
+            let digit = |at: usize| {
+                u8::from_str_radix(hex.get(at..at + 1)?, 16)
+                    .ok()
+                    .map(|n| n * 16 + n)
+            };
+            Some(Color32::from_rgb(digit(0)?, digit(1)?, digit(2)?))
+        }
+        6 => Some(Color32::from_rgb(pair(0)?, pair(2)?, pair(4)?)),
+        8 => Some(Color32::from_rgba_unmultiplied(
+            pair(0)?,
+            pair(2)?,
+            pair(4)?,
+            pair(6)?,
+        )),
+        _ => None,
+    }
+}
+
+/// The stored spelling of a parsed lyric colour, for the settings
+/// field: `#rrggbb`, or `#rrggbbaa` when alpha carries information.
+fn format_lyrics_color(color: Color32) -> String {
+    if color.a() == 255 {
+        format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b())
+    } else {
+        format!("#{:02x}{:02x}{:02x}{:02x}", color.r(), color.g(), color.b(), color.a())
+    }
+}
+
 /// The view colours: the sung line takes the palette's text colour
 /// (white on dark, as the reference's active colour defaults to its text
-/// colour — never the accent), inactive lines the quiet tone, next-up its
-/// own step between them.
+/// colour — never the accent), inactive lines the quiet tone, next-up
+/// its own step between them. Each role takes the user's custom colour
+/// from settings when one is stored (the reference's five colour
+/// inputs); unset keeps the theme derivation, except next-up, whose
+/// unset default is the reference's own (subtext at 0.8 alpha,
+/// index.js:182 `rgba(var(--spice-rgb-subtext),0.8)`).
 struct RowColours {
     active: Color32,
     quiet: Color32,
@@ -3421,7 +3628,7 @@ struct RowColours {
 }
 
 fn row_colours(app: &App, palette: &theme::Palette) -> RowColours {
-    let quiet = if palette.dark {
+    let quiet_default = if palette.dark {
         palette
             .text
             .gamma_multiply(if app.milkdrop_behind_lyrics() {
@@ -3432,12 +3639,26 @@ fn row_colours(app: &App, palette: &theme::Palette) -> RowColours {
     } else {
         palette.secondary
     };
-    let active = palette.text;
+    let quiet = parse_lyrics_color(&app.settings.lyrics_inactive_color)
+        .unwrap_or(quiet_default);
+    // The reference's nextup-color default verbatim: the subtext
+    // colour at 0.8 alpha, replacing the old fixed blend between the
+    // quiet and active tones.
+    let next_up_default = palette.secondary.gamma_multiply(0.8);
+    let active =
+        parse_lyrics_color(&app.settings.lyrics_active_color).unwrap_or(palette.text);
     RowColours {
-        next_up: blend(quiet, active, 0.55),
+        next_up: parse_lyrics_color(&app.settings.lyrics_nextup_color)
+            .unwrap_or(next_up_default),
         active,
         quiet,
     }
+}
+
+/// The hover/highlight colour: the user's highlight colour when one
+/// is stored, else the active colour (the previous behaviour).
+fn lyrics_highlight_color(app: &App, fallback: Color32) -> Color32 {
+    parse_lyrics_color(&app.settings.lyrics_highlight_color).unwrap_or(fallback)
 }
 
 /// The words in the wide layout. `viewport` is the room the body gets;
@@ -6367,7 +6588,7 @@ fn unsynced_rows(
                             pos2(x0 + visual.main_width + gap, y + 1.5),
                         ),
                         0.0,
-                        colours.active,
+                        lyrics_highlight_color(app, colours.active),
                     );
                 }
             }
@@ -7866,6 +8087,37 @@ mod tests {
         assert_eq!(
             super::menu_text_field_value(Some("typed".into()), Some("old"), "new", true),
             "typed"
+        );
+    }
+
+    /// The lyric colour fields round-trip hex spellings and reject
+    /// anything that is not one.
+    #[test]
+    fn lyric_colours_parse_and_format_as_hex() {
+        use egui::Color32;
+        assert_eq!(
+            super::parse_lyrics_color("#1db954"),
+            Some(Color32::from_rgb(0x1d, 0xb9, 0x54))
+        );
+        assert_eq!(
+            super::parse_lyrics_color(" #abc "),
+            Some(Color32::from_rgb(0xaa, 0xbb, 0xcc))
+        );
+        assert_eq!(
+            super::parse_lyrics_color("#11223344"),
+            Some(Color32::from_rgba_unmultiplied(0x11, 0x22, 0x33, 0x44))
+        );
+        assert_eq!(super::parse_lyrics_color(""), None);
+        assert_eq!(super::parse_lyrics_color("red"), None);
+        assert_eq!(super::parse_lyrics_color("#12345"), None);
+        assert_eq!(super::parse_lyrics_color("#gggggg"), None);
+        assert_eq!(
+            super::format_lyrics_color(Color32::from_rgb(0x1d, 0xb9, 0x54)),
+            "#1db954"
+        );
+        assert_eq!(
+            super::format_lyrics_color(Color32::from_rgba_unmultiplied(0x11, 0x22, 0x33, 0x44)),
+            "#11223344"
         );
     }
 

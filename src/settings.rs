@@ -599,6 +599,20 @@ pub struct Settings {
     /// The one-decimal countdown to the incoming line.
     #[serde(default = "default_true")]
     pub lyrics_nextline_timer: bool,
+    /// Custom lyric colours as `#rrggbb`/`#rrggbbaa` strings (the
+    /// reference's ConfigInput colour fields): empty means the theme
+    /// default for that role. Background, active text, next-up text,
+    /// inactive text and highlight, in that order.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lyrics_background_color: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lyrics_active_color: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lyrics_nextup_color: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lyrics_inactive_color: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lyrics_highlight_color: String,
     /// Global lyric delay in milliseconds, added to the play position
     /// for every track.
     #[serde(default)]
@@ -921,6 +935,11 @@ impl Default for Settings {
             lyrics_nextup_time: LYRICS_NEXTUP_DEFAULT,
             lyrics_nextup_scroll: true,
             lyrics_nextline_timer: true,
+            lyrics_background_color: String::new(),
+            lyrics_active_color: String::new(),
+            lyrics_nextup_color: String::new(),
+            lyrics_inactive_color: String::new(),
+            lyrics_highlight_color: String::new(),
             lyrics_global_delay_ms: 0,
             lyrics_centred_stack: true,
             lyrics_mode_lock: None,

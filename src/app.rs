@@ -15852,6 +15852,26 @@ impl App {
                 self.settings.lyrics_nextline_timer = on;
                 self.mark_settings_dirty();
             }
+            Action::SetLyricsBackgroundColor(color) => {
+                self.settings.lyrics_background_color = color.trim().to_string();
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsActiveColor(color) => {
+                self.settings.lyrics_active_color = color.trim().to_string();
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsNextupColor(color) => {
+                self.settings.lyrics_nextup_color = color.trim().to_string();
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsInactiveColor(color) => {
+                self.settings.lyrics_inactive_color = color.trim().to_string();
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsHighlightColor(color) => {
+                self.settings.lyrics_highlight_color = color.trim().to_string();
+                self.mark_settings_dirty();
+            }
             Action::SetLyricsGlobalDelayMs(delay) => {
                 self.settings.lyrics_global_delay_ms =
                     crate::settings::clamp_lyrics_delay_ms(delay);
