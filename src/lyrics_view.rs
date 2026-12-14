@@ -957,17 +957,6 @@ pub enum LyricsSweepEvent {
     },
 }
 
-/// The slots whose overlay letters render yellow for a shown mode: the
-/// weaker slots a result could still gain from, per the reference wiring
-/// (Synced shows Unsynced yellow; Karaoke shows Synced and Unsynced).
-pub fn yellow_slots(mode: Option<LyricsMode>) -> Vec<LyricsMode> {
-    match mode {
-        Some(LyricsMode::Synced) => vec![LyricsMode::Unsynced],
-        Some(LyricsMode::Karaoke) => vec![LyricsMode::Synced, LyricsMode::Unsynced],
-        _ => Vec::new(),
-    }
-}
-
 /// The overlay's reveal curve, ported exactly: the first `in_share` rises
 /// in-expo to the handoff, the remainder eases out-expo to full. Deletion
 /// plays it in reverse with its own constants.
@@ -2547,20 +2536,6 @@ mod tests {
         );
         assert_eq!(FetchReason::RequestOne.as_str(), "request=one");
         assert_eq!(FetchReason::RequestAll.as_str(), "request=all");
-    }
-
-    #[test]
-    fn extra_slots_render_yellow_by_shown_mode() {
-        assert_eq!(
-            yellow_slots(Some(LyricsMode::Synced)),
-            [LyricsMode::Unsynced]
-        );
-        assert_eq!(
-            yellow_slots(Some(LyricsMode::Karaoke)),
-            [LyricsMode::Synced, LyricsMode::Unsynced]
-        );
-        assert!(yellow_slots(Some(LyricsMode::Unsynced)).is_empty());
-        assert!(yellow_slots(None).is_empty());
     }
 
     #[test]

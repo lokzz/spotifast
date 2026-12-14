@@ -6225,7 +6225,7 @@ fn unsynced_rows(
 // ---- fetch overlay ----------------------------------------------------------
 
 /// Draws the fetch-overlay blocks over the body's top-left: header lines,
-/// provider rows with their slot letters, and the finished footer, with
+/// provider rows, and the finished footer, with
 /// the reference's reveal curves running the spawns and removals.
 ///
 /// Paint order against the popups (A1): this paints through the body Ui's
@@ -6329,7 +6329,7 @@ fn overlay_blocks_at(
             }
             let row_y = y + block_height - removal * line_height;
             let alpha = spawn * (1.0 - removal);
-            let (prefix, slots) = overlay_row_parts(row, now_ms, app.locale);
+            let prefix = overlay_row_parts(row, now_ms, app.locale);
             // Row name shades are the reference's fixed greys on dark
             // (found #ccc, miss #888, searching #aaa); light palettes
             // keep the theme tones.
@@ -6373,51 +6373,6 @@ fn overlay_blocks_at(
                 font.clone(),
                 faded,
             );
-            // Slot letters ride after the name, green, or yellow for the
-            // shown mode's extra slots.
-            if !slots.is_empty() {
-                let yellow = crate::lyrics_view::yellow_slots(app.lyrics_mode());
-                let mut cursor_x = rect.right();
-                for (slot_index, mode) in slots.iter().enumerate() {
-                    let letter = match mode {
-                        LyricsMode::Karaoke => "K",
-                        LyricsMode::Synced => "S",
-                        LyricsMode::Unsynced => "U",
-                    };
-                    if slot_index > 0 {
-                        // The reference joins slot letters with ", "
-                        // in the row colour; letters carry slot colours.
-                        let comma = painter.text(
-                            pos2(cursor_x, row_y),
-                            egui::Align2::LEFT_TOP,
-                            ", ",
-                            font.clone(),
-                            faded,
-                        );
-                        cursor_x = comma.right();
-                    }
-                    let slot_color = if yellow.contains(mode) {
-                        Color32::from_rgb(0xff, 0xcc, 0x00)
-                    } else {
-                        Color32::from_rgb(0x1d, 0xb9, 0x54)
-                    };
-                    let drawn = painter.text(
-                        pos2(cursor_x, row_y),
-                        egui::Align2::LEFT_TOP,
-                        letter,
-                        font.clone(),
-                        slot_color.gamma_multiply(alpha),
-                    );
-                    cursor_x = drawn.right();
-                }
-                painter.text(
-                    pos2(cursor_x, row_y),
-                    egui::Align2::LEFT_TOP,
-                    "]",
-                    font.clone(),
-                    faded,
-                );
-            }
             if block.displayed_id.as_deref() == Some(row.id.as_str()) {
                 // The picked row's underline covers its provider name only.
                 let name_w = painter
@@ -6602,24 +6557,20 @@ fn paint_overlay_marker(
     }
 }
 
-/// One overlay row's plain text and its slot letters (drawn coloured by
-/// the caller). The status mark is drawn separately by the caller (see
-/// `paint_overlay_marker`), so the text starts at the provider name. A
-/// found row's text ends with the opening bracket the letters sit inside.
+/// One overlay row's plain text. The status mark is drawn separately by
+/// the caller (see `paint_overlay_marker`), so the text starts at the
+/// provider name. Slot letters ([S]/[U]/[K]) are dropdown-only visuals
+/// (the Providers menu's weaker-slot entries): overlay rows never paint
+/// them, whatever slots the row carries.
 fn overlay_row_parts(
     row: &crate::lyrics_view::OverlayRow,
     now_ms: u64,
     locale: crate::i18n::Locale,
-) -> (String, Vec<LyricsMode>) {
+) -> String {
     use crate::lyrics_view::OverlayRowStatus;
     let mut text = row.id.clone();
     match row.status {
-        OverlayRowStatus::Found => {
-            if !row.slots.is_empty() {
-                text.push_str(" / [");
-                return (text, row.slots.clone());
-            }
-        }
+        OverlayRowStatus::Found => {}
         OverlayRowStatus::Searching => {
             // The reference shows only its two verbs here (grab maps to
             // "Grabbing", everything else "Searching"), with the stage
@@ -6643,7 +6594,7 @@ fn overlay_row_parts(
         // reasons live in the header line only.
         OverlayRowStatus::Miss => {}
     }
-    (text, Vec::new())
+    text
 }
 
 #[cfg(test)]
@@ -6869,12 +6820,13 @@ mod tests {
                 born_ms: 0,
                 removing_since_ms: None,
             };
-            let (text, slots) = overlay_row_parts(&row, 0, crate::i18n::Locale::English);
+            let text = overlay_row_parts(&row, 0, crate::i18n::Locale::English);
             assert!(text.starts_with("lrclib"), "row text: {text:?}");
             for glyph in ['\u{2713}', '\u{2717}', '\u{231b}'] {
                 assert!(!text.contains(glyph), "glyph mark in row text: {text:?}");
             }
-            assert!(slots.is_empty());
+            // Slot letters are dropdown-only: no row status paints them.
+            assert!(!text.contains('['), "slot letters in row text: {text:?}");
         }
     }
 
@@ -7082,9 +7034,10 @@ mod tests {
             );
         }
         // Element-by-element text audit: every overlay text section is
-        // monospace 12, header in #ddd, found row in #ccc with the " / ["
-        // slot suffix, miss in #888 with no reason on the row, searching
-        // in #aaa with the verb suffix.
+        // monospace 12, header in #ddd, found row in #ccc as the bare
+        // provider name (slot letters are dropdown-only), miss in #888
+        // with no reason on the row, searching in #aaa with the verb
+        // suffix.
         let mut sections: Vec<(String, egui::Color32, f32, egui::FontFamily)> = Vec::new();
         fn collect_sections(
             shape: &egui::epaint::Shape,
@@ -7121,7 +7074,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no section {contains:?} in {color:?}: {sections:?}"))
         };
         let found = section("lrclib", egui::Color32::from_rgb(0xcc, 0xcc, 0xcc));
-        assert!(found.0.contains(" / ["), "found suffix: {:?}", found.0);
+        assert_eq!(found.0, "lrclib", "found row carries slot letters: {:?}", found.0);
         section("netease", egui::Color32::from_rgb(0x88, 0x88, 0x88));
         let searching = section("slow", egui::Color32::from_rgb(0xaa, 0xaa, 0xaa));
         assert!(
