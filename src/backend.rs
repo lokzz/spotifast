@@ -12933,9 +12933,10 @@ mod tests {
                     LyricsSweepEvent::Settled {
                         session: 42,
                         found_ids,
+                        ..
                     },
             } => found_ids,
-            other => panic!("expected the session 42 settle, got {other:?}"),
+            _ => panic!("expected the session 42 settle"),
         };
         assert_eq!(found_ids, &vec!["lrclib".to_string()]);
         settle_unpromoted_prefetch(&pump, &LyricsFetchOutcome::Fallback);
@@ -12946,7 +12947,7 @@ mod tests {
                 event: LyricsSweepEvent::Settled { found_ids, .. },
                 ..
             } => found_ids,
-            other => panic!("expected a settle, got {other:?}"),
+            _ => panic!("expected a settle"),
         };
         assert!(found_ids.is_empty());
     }
