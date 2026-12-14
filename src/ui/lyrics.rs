@@ -4819,8 +4819,19 @@ fn pause_dot_centre_x(block_x: f32, index: usize, font_size: f32) -> f32 {
     block_x + font_size / 2.0 + index as f32 * (font_size + font_size / 4.0)
 }
 
+/// How far one pause dot has lit at `progress`: it lights from its
+/// threshold over the next third of the pause — the reference's CSS
+/// transition duration (`pauseDuration / 3`, final_v4 Pages.js
+/// `getPauseIndicator` + style.css `--indicator-delay`), so in
+/// progress units the ramp spans 1/3 after the threshold. A stateless
+/// ramp of position, so seeking back moves the dots back along it.
+fn pause_dot_lit_fraction(progress: f32, threshold: f32) -> f32 {
+    ((progress - threshold) / (1.0 / 3.0)).clamp(0.0, 1.0)
+}
+
 /// Draws the pause dots centred on `centre_y` across the block starting
-/// at `x`, each lit by progress.
+/// at `x`, each lit by progress (easing over a third of the pause,
+/// as the reference's transition does).
 fn paint_pause_dots(
     painter: &egui::Painter,
     x: f32,
@@ -4831,12 +4842,12 @@ fn paint_pause_dots(
 ) {
     let diameter = font_size;
     for (index, threshold) in [0.05f32, 0.33, 0.66].into_iter().enumerate() {
-        let lit = progress >= threshold;
-        let scale = if lit { 0.7 } else { 0.5 };
+        let lit = pause_dot_lit_fraction(progress, threshold);
+        let scale = 0.5 + (0.7 - 0.5) * lit;
         let r = diameter * scale / 2.0;
         let cx = pause_dot_centre_x(x, index, font_size);
         let cy = centre_y;
-        let alpha = if lit { 1.0 } else { 0.5 };
+        let alpha = 0.5 + (1.0 - 0.5) * lit;
         painter.circle_filled(
             pos2(cx, cy),
             r,
@@ -9894,6 +9905,20 @@ mod tests {
         let centres: Vec<f32> = (0..3).map(|i| pause_dot_centre_x(0.0, i, font)).collect();
         assert_eq!(centres, [16.0, 56.0, 96.0]);
         assert_eq!(centres[2] + font / 2.0, pause_dots_width(font));
+    }
+
+    /// A pause dot eases from its threshold over the next third of
+    /// the pause (the reference's `pauseDuration / 3` transition),
+    /// not instantly: dark before, halfway a sixth in, lit by a third.
+    #[test]
+    fn pause_dots_ease_over_a_third_of_the_pause() {
+        use super::pause_dot_lit_fraction;
+        assert_eq!(pause_dot_lit_fraction(0.04, 0.05), 0.0);
+        assert!((pause_dot_lit_fraction(0.05 + 1.0 / 6.0, 0.05) - 0.5).abs() < 1e-6);
+        assert!((pause_dot_lit_fraction(0.05 + 1.0 / 3.0, 0.05) - 1.0).abs() < 1e-6);
+        assert_eq!(pause_dot_lit_fraction(1.0, 0.66), 1.0);
+        // The last dot starts easing at its own threshold.
+        assert_eq!(pause_dot_lit_fraction(0.66, 0.66), 0.0);
     }
 
     /// The timers anchor by their RIGHT edge at the reference's fixed
