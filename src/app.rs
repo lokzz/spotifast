@@ -5423,10 +5423,17 @@ impl App {
         reason: crate::lyrics_view::FetchReason,
         captured_promotion: Option<u64>,
     ) {
-        // A new painting request supersedes a still-running sweep for
-        // this track: its overlay block turns cancelled (its deletion
-        // still waits for its own settle).
-        if !prefetch && self.lyrics_searching() {
+        // A painting request joins any open session for this track
+        // (`fetch.js:585-589`): a recorded prefetch promotion, or the
+        // session this track is already searching in. Only a painting
+        // request that starts its own sweep supersedes the running one:
+        // its overlay block turns cancelled (its deletion still waits
+        // for its own settle).
+        let joins_live = !prefetch
+            && (captured_promotion.is_some()
+                || (self.lyrics_uri.as_deref() == Some(uri.as_str())
+                    && self.lyrics_searching()));
+        if !prefetch && !joins_live && self.lyrics_searching() {
             let previous = self.lyrics_active_session.unwrap_or(self.lyrics_generation);
             let now_ms = self.lyrics_now_ms();
             self.lyrics_overlay.apply(
@@ -5462,6 +5469,14 @@ impl App {
                 self.lyrics_prefetch_session = None;
             }
             Some(promoted)
+        } else if self.lyrics_uri.as_deref() == Some(uri.as_str())
+            && self.lyrics_searching()
+        {
+            // The session this track is already searching in: the join is
+            // by uri on the backend, and this names the block it paints
+            // into (an explicit slot it carries parks backend-side as
+            // the pending slot, `fetch.js:124-137`).
+            self.lyrics_active_session
         } else {
             self.take_lyrics_promotion(&uri)
         };
