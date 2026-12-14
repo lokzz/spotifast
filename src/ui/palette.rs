@@ -473,14 +473,27 @@ fn columns(
 }
 
 /// The loading spinner and text, centred in the block where the empty
-/// prompt sits, instead of left-aligned under the field.
+/// prompt sits, instead of left-aligned under the field. A horizontal row
+/// claims the full width, so a centred container cannot shift it: the
+/// centring is a leading space of half the leftover width, as in the login
+/// spinner row.
 fn centered_loading(ui: &mut egui::Ui, palette: &theme::Palette, locale: crate::i18n::Locale) {
     ui.add_space(48.0);
-    ui.vertical_centered(|ui| {
-        ui.horizontal(|ui| {
-            theme::spinner(ui, 18.0, palette.accent);
-            theme::subtle(ui, palette, &gettext(locale, "Loading…"));
-        });
+    ui.horizontal(|ui| {
+        let gap = ui.spacing().item_spacing.x;
+        let galley = crate::bidi::layout(
+            ui.painter(),
+            &gettext(locale, "Loading…"),
+            theme::regular(13.0),
+            palette.secondary,
+            (ui.available_width() - 18.0 - gap).max(0.0),
+            1,
+            Some(crate::bidi::ELLIPSIS),
+        );
+        let width = 18.0 + gap + galley.size().x;
+        ui.add_space((ui.available_width() - width).max(0.0) / 2.0);
+        theme::spinner(ui, 18.0, palette.accent);
+        ui.add(egui::Label::new(galley).selectable(false));
     });
 }
 
