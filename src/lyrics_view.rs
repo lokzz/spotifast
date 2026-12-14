@@ -673,10 +673,11 @@ fn strip_ws(text: &str) -> String {
 /// order and row rules are the reference's: pinyin attaches under the
 /// original when there is no translation; with both, the original stays
 /// main, the conversion stacks under it and the translation goes below;
-/// conversion alone replaces the main text, the original riding only
-/// as the below row in below mode (`index.js:1434-1435`,
-/// `Pages.js:531-548`); a translation alone replaces or goes below by
-/// the display mode. `below` is the translation display setting.
+/// conversion alone replaces the main text, except in below mode where
+/// the original stays main and the conversion goes below it
+/// (`index.js:1434-1435`, `Pages.js:531-548`); a translation alone
+/// replaces or goes below by the display mode. `below` is the
+/// translation display setting.
 pub fn compose_lines(
     original: &[SlotLine],
     alt: Option<&[SlotLine]>,
@@ -748,11 +749,14 @@ pub fn compose_lines(
             .collect();
     }
     // Conversion alone: the converted lines REPLACE the main text
-    // (`index.js:1434-1435`); the original rides only as the below row
-    // in below mode, and only when it actually differs from the
-    // converted main (`Pages.js:531-548` below-mode rule). A ruby
-    // conversion's base text equals the original, so it earns no below
-    // row — its readings ride in the main.
+    // (`index.js:1434-1435`), except in below mode, where the original
+    // stays main and the converted line goes below it. That is the
+    // reference's below rule for every line carrying an original:
+    // `Pages.js:537` keeps the original as the line text when showing
+    // translated below, and the below row paints the other text
+    // (`Pages.js:630-645`). A ruby conversion's base text equals the
+    // original, so it differs nowhere: it stays main in both modes
+    // and its readings ride in the main.
     if let Some(converted) = converted {
         return original
             .iter()
@@ -762,11 +766,15 @@ pub fn compose_lines(
                     return plain(line);
                 };
                 let differs = strip_ws(&converted.text.plain_text()) != strip_ws(&line.text);
+                let below_mode = display_below && differs;
                 ComposedLine {
-                    main: converted.text.clone(),
+                    main: if below_mode {
+                        RichText::plain(line.text.clone())
+                    } else {
+                        converted.text.clone()
+                    },
                     stacked: None,
-                    below: (display_below && differs)
-                        .then(|| RichText::plain(line.text.clone())),
+                    below: below_mode.then(|| converted.text.clone()),
                     at_ms: line.at_ms,
                     end_at_ms: line.end_at_ms,
                 }
@@ -2337,23 +2345,25 @@ mod tests {
     }
 
     #[test]
-    fn conversion_alone_replaces_the_main_original_only_below() {
+    fn conversion_alone_replaces_the_main_unless_below_mode_keeps_it() {
         let original = vec![slot(0, "\u{685c}")];
         let converted = vec![ConvertedLine {
             text: RichText::plain("sakura"),
             original_text: "\u{685c}".to_string(),
         }];
-        // Conversion alone replaces the main text (`index.js:1434-1435`);
-        // the original rides only as the below row in below mode.
+        // Conversion alone replaces the main text (`index.js:1434-1435`),
+        // except in below mode, where the original stays main and the
+        // converted line goes below it (`Pages.js:537`, `Pages.js:548`).
         let replaced = compose_lines(&original, None, Some(&converted), false, false);
         assert_eq!(composed_main(&replaced[0]), "sakura");
         assert_eq!(replaced[0].stacked, None);
         assert_eq!(replaced[0].below, None);
         let below = compose_lines(&original, None, Some(&converted), false, true);
-        assert_eq!(composed_main(&below[0]), "sakura");
+        assert_eq!(composed_main(&below[0]), "\u{685c}");
+        assert_eq!(below[0].stacked, None);
         assert_eq!(
             below[0].below.as_ref().map(|t| t.plain_text()),
-            Some("\u{685c}".to_string())
+            Some("sakura".to_string())
         );
         // A conversion identical to the original differs nowhere: no
         // below row in either mode.
