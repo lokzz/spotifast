@@ -2105,6 +2105,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     let settings = &app.settings;
     let font_size = crate::settings::clamp_lyrics_font_size(settings.lyrics_font_size);
     let line_spacing = crate::settings::clamp_lyrics_line_spacing(settings.lyrics_line_spacing);
+    let char_spacing = crate::settings::clamp_lyrics_char_spacing(settings.lyrics_char_spacing);
     let global_delay = crate::settings::clamp_lyrics_delay_ms(settings.lyrics_global_delay_ms);
     let nextup = crate::settings::clamp_lyrics_nextup_time(settings.lyrics_nextup_time);
     let alignment = settings.lyrics_alignment;
@@ -2139,6 +2140,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     let mut new_delay: Option<i32> = None;
     let mut new_font: Option<f32> = None;
     let mut new_line_spacing: Option<f32> = None;
+    let mut new_char_spacing: Option<f32> = None;
     let mut new_nextup: Option<f32> = None;
     let mut new_alignment: Option<LyricsAlignment> = None;
     let mut new_before: Option<u32> = None;
@@ -2317,6 +2319,28 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                         new_line_spacing = Some(
                                             crate::settings::clamp_lyrics_line_spacing(
                                                 line_spacing + step_delta(minus, plus, 4.0),
+                                            ),
+                                        );
+                                    }
+                                },
+                            );
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Lyrics character spacing"),
+                                Some("Character spacing in lyric lines. 1.0 is the font's natural spacing."),
+                                |ui| {
+                                    let (minus, plus) = panel_stepper(
+                                        ui,
+                                        palette,
+                                        &format!("{char_spacing:.1}x"),
+                                        &gettext(locale, "Decrease"),
+                                        &gettext(locale, "Increase"),
+                                    );
+                                    if minus || plus {
+                                        new_char_spacing = Some(
+                                            crate::settings::clamp_lyrics_char_spacing(
+                                                char_spacing + step_delta(minus, plus, 0.1),
                                             ),
                                         );
                                     }
@@ -2901,6 +2925,9 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     }
     if let Some(spacing) = new_line_spacing {
         app.actions.push(Action::SetLyricsLineSpacing(spacing));
+    }
+    if let Some(spacing) = new_char_spacing {
+        app.actions.push(Action::SetLyricsCharSpacing(spacing));
     }
     if let Some(seconds) = new_nextup {
         app.actions.push(Action::SetLyricsNextupTime(seconds));
@@ -3969,8 +3996,13 @@ fn layout_ruby_rows(
     let mut row_reading = 0.0f32;
     for segment in segments {
         let reading_galley = segment.reading.as_ref().map(|reading| {
+            // Readings track like the base text they sit over: same
+            // per-glyph spacing, then the row's growth scale.
             scaled(
-                painter.layout_no_wrap(reading.clone(), reading_font.clone(), color),
+                char_spaced(
+                    painter.layout_no_wrap(reading.clone(), reading_font.clone(), color),
+                    char_spacing,
+                ),
                 scale,
             )
         });
