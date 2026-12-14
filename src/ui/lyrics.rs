@@ -2327,7 +2327,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                             modal_row(
                                 ui,
                                 palette,
-                                &gettext(locale, "Lyrics character spacing"),
+                                &gettext(locale, "Char spacing"),
                                 Some("Character spacing in lyric lines. 1.0 is the font's natural spacing."),
                                 |ui| {
                                     let (minus, plus) = panel_stepper(
