@@ -2573,7 +2573,17 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                 for provider in &roster {
                                     let on = !disabled.contains(&provider.id);
                                     ui.horizontal(|ui| {
+                                        // Fixed text column: name, description
+                                        // and tags wrap/truncate inside the
+                                        // panel width minus the controls'
+                                        // reserve, so a long label (Musixmatch)
+                                        // cannot widen the row and push the
+                                        // chevrons/checkbox out of alignment
+                                        // row to row.
+                                        let text_width =
+                                            (ui.available_width() - 96.0).max(120.0);
                                         ui.vertical(|ui| {
+                                            ui.set_width(text_width);
                                             // Name, description and transport
                                             // tags stack at natural line
                                             // height with no extra gaps.
@@ -2596,6 +2606,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                                 transport_tags(&provider.id, &provider.transport);
                                             if !tags.is_empty() {
                                                 ui.horizontal(|ui| {
+                                                    ui.set_width(text_width);
                                                     for (tag, color) in tags {
                                                         theme::text(
                                                             ui,
