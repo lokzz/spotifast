@@ -1240,13 +1240,22 @@ impl OverlayManager {
                     // so conversion applies even when the live block was
                     // superseded (cancelled): the cached timeline despawns
                     // regardless, where a cancelled Fetching block with no
-                    // settle would strand until the TTL. Conversion is
-                    // only sound before any row exists; the seed check
-                    // runs before the first row either way.
+                    // settle would strand until the TTL. Rows already
+                    // present do not block conversion: a promoted
+                    // prefetch's body leg runs the disk-seed check only
+                    // after the warm sweep's rows have landed, so the
+                    // cache answer arrives for a Fetching block with
+                    // rows (refusing conversion there left it Live:
+                    // no `[cached]` header, and no cache-path settle,
+                    // whose defer/pending-slot gates hold it for a
+                    // caller settle that may never come). The rows are
+                    // kept and their spawn stagger restarts from the
+                    // conversion, like a fresh cached block's; the
+                    // cache rows that follow update them in place
+                    // (`rows_block_mut` admits `CachedSpawn`).
                     if *kind == OverlaySessionKind::CacheHit
                         && block.kind != OverlaySessionKind::CacheHit
                         && block.phase == OverlayPhase::Fetching
-                        && block.rows.is_empty()
                     {
                         block.kind = OverlaySessionKind::CacheHit;
                         block.queue_size = *queue_size;
@@ -1254,6 +1263,10 @@ impl OverlayManager {
                         block.artist = artist.clone();
                         block.phase = OverlayPhase::CachedSpawn;
                         block.phase_at_ms = now_ms;
+                        for (index, row) in block.rows.iter_mut().enumerate() {
+                            row.born_ms = now_ms + 500 + index as u64 * 100;
+                            row.removing_since_ms = None;
+                        }
                     }
                     return;
                 }
@@ -2424,6 +2437,119 @@ mod tests {
         assert!(
             manager.blocks.is_empty(),
             "the cancelled cached block never vanished"
+        );
+    }
+
+    #[test]
+    fn a_cached_prefetch_block_with_warm_rows_converts_and_despawns_without_a_settle() {
+        // The stuck `(prefetch)` overlay: the warm prefetch sweep opened
+        // the block live and its rows landed, a painting request promoted
+        // it, then the body leg's disk seed answered with a cache-hit
+        // start for the same session. Conversion must not be refused for
+        // the rows already present: the block becomes the cached block
+        // (its header paints `done! [cached] (~~prefetch~~ songChange)`,
+        // the CacheHit branch in the header galley) and runs the cached
+        // spawn/hold/despawn timeline with no Settled ever arriving, as
+        // `OverlayManager.js:187` requires of cached blocks. (A cached
+        // block carries no `Finished!` footer in the reference: `end()`
+        // returns before `_arm()` sets one, and the paint here likewise
+        // reserves the footer for non-cache blocks. The live `Done`
+        // footer is the refused-conversion outcome this replaces.)
+        let mut manager = OverlayManager::default();
+        manager.apply(
+            &LyricsSweepEvent::SessionStarted {
+                session: 24,
+                kind: OverlaySessionKind::Live,
+                queue_size: 3,
+                reason: FetchReason::Prefetch,
+                title: "Song".to_string(),
+                artist: "Artist".to_string(),
+            },
+            0,
+        );
+        // Warm sweep rows land before the promotion and the body leg.
+        manager.apply(
+            &LyricsSweepEvent::Try {
+                session: 24,
+                id: "a".to_string(),
+            },
+            100,
+        );
+        manager.apply(
+            &LyricsSweepEvent::StoredRow {
+                session: 24,
+                id: "a".to_string(),
+                slots: vec![LyricsMode::Synced],
+            },
+            200,
+        );
+        manager.apply(
+            &LyricsSweepEvent::MissRow {
+                session: 24,
+                id: "b".to_string(),
+            },
+            300,
+        );
+        // The painting request joins the prefetch: promotion relabels it.
+        manager.apply(
+            &LyricsSweepEvent::ReasonChanged {
+                session: 24,
+                reason: FetchReason::SongChange,
+            },
+            400,
+        );
+        // The body leg's disk seed answers as a cache block.
+        manager.apply(&started(24, OverlaySessionKind::CacheHit, 2), 1000);
+        let block = &manager.blocks[0];
+        assert_eq!(block.kind, OverlaySessionKind::CacheHit);
+        assert_eq!(block.phase, OverlayPhase::CachedSpawn);
+        assert_eq!(
+            block.reason_history,
+            [FetchReason::Prefetch, FetchReason::SongChange]
+        );
+        // Warm rows are kept, restaggered from the conversion.
+        let born: Vec<u64> = block.rows.iter().map(|row| row.born_ms).collect();
+        assert_eq!(born, [1500, 1600]);
+        // The cache answer's own rows follow and update in place.
+        manager.apply(
+            &LyricsSweepEvent::StoredRow {
+                session: 24,
+                id: "a".to_string(),
+                slots: vec![LyricsMode::Synced],
+            },
+            1000,
+        );
+        manager.apply(
+            &LyricsSweepEvent::MissRow {
+                session: 24,
+                id: "b".to_string(),
+            },
+            1000,
+        );
+        assert_eq!(manager.blocks[0].rows.len(), 2);
+        // No Settled is ever applied: the cached timeline alone must
+        // carry the block from spawn through despawn to dropped.
+        manager.tick(1600);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedWait);
+        manager.tick(4599);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedWait);
+        manager.tick(4600);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedDespawn);
+        manager.tick(4700);
+        assert_eq!(manager.blocks[0].rows[1].removing_since_ms, Some(4600));
+        assert_eq!(manager.blocks[0].rows[0].removing_since_ms, Some(4700));
+        manager.tick(4800);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedHeaderHold);
+        manager.tick(5550);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
+        manager.tick(6600);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
+        manager.tick(6899);
+        assert_eq!(manager.blocks.len(), 1);
+        manager.tick(6900);
+        assert!(
+            manager.blocks.is_empty(),
+            "the promoted cached prefetch block never despawned without a settle"
         );
     }
 
