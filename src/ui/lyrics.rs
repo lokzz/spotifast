@@ -5854,7 +5854,18 @@ fn scrolling_list(
                 if focused {
                     scroll_target = Some(rect);
                     let in_view = ui.clip_rect().contains(rect.center());
-                    if was_unpositioned || in_view {
+                    // Expanded intro-skip: a leading pause less than
+                    // 300ms before the first line is never centred —
+                    // the reference skips focusing its initial empty
+                    // row then (final_v4 Pages.js), and the first line
+                    // takes the centre instead. Stateless here (no
+                    // initial-scroll flag beyond `was_unpositioned`):
+                    // the row is not scrolled to while that holds.
+                    let intro_skip = row.pause()
+                        && rows[..index].iter().all(|prior| prior.pause())
+                        && find_next_line_start(rows, index)
+                            .is_some_and(|next| next.saturating_sub(position) < 300);
+                    if !intro_skip && (was_unpositioned || in_view) {
                         let target = Rect::from_center_size(rect.center(), vec2(1.0, 1.0));
                         ui.scroll_to_rect_animation(target, Some(Align::Center), animation);
                     }
