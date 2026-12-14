@@ -5855,7 +5855,13 @@ impl App {
             Some(uri) if uri == now.uri.as_str() => crate::lyrics_view::FetchReason::Retry,
             Some(_) => crate::lyrics_view::FetchReason::SongChange,
         };
-        if self.lyrics_uri.as_deref() != Some(now.uri.as_str()) {
+        // Captured before the stash below overwrites `lyrics_uri`: the
+        // already-loaded guard after it must still tell a track change
+        // from a re-ask for the same track. Keying it on `lyrics_uri`
+        // after the assignment made it vacuously true on every change,
+        // so the previous track's loaded lyrics were never cleared.
+        let track_changed = self.lyrics_uri.as_deref() != Some(now.uri.as_str());
+        if track_changed {
             self.stash_lyrics_track();
             self.load_lyrics_track(&now.uri);
             self.lyrics_retries = 0;
@@ -5870,7 +5876,7 @@ impl App {
         // this one is already answered, and the dedup inside makes repeat
         // evaluations free.
         self.prefetch_next_lyrics(&now);
-        if self.lyrics_uri.as_deref() == Some(now.uri.as_str())
+        if !track_changed
             && !matches!(self.lyrics, Loadable::NotLoaded | Loadable::Failed(_))
         {
             return;
