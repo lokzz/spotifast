@@ -17,6 +17,53 @@ pub(super) const QUICK_SEARCH_SHORTCUT: &str = platform_shortcut("Ctrl+K", "Cmd+
 pub(super) const QUIT_SHORTCUT: &str = platform_shortcut("Ctrl+Q", "Cmd+Q");
 pub(super) const WINAMP_SHORTCUT: &str = platform_shortcut("Ctrl+M", "Cmd+Shift+M");
 
+/// The fullscreen hotkey a v4-style setting names (`f12` was the
+/// reference default, index.js:210; this app's own default is F):
+/// empty or unrecognized keeps F, so unset behaviour is unchanged.
+pub(super) fn fullscreen_key(setting: &str) -> Key {
+    match setting.trim().to_ascii_lowercase().as_str() {
+        "f1" => Key::F1,
+        "f2" => Key::F2,
+        "f3" => Key::F3,
+        "f4" => Key::F4,
+        "f5" => Key::F5,
+        "f6" => Key::F6,
+        "f7" => Key::F7,
+        "f8" => Key::F8,
+        "f9" => Key::F9,
+        "f10" => Key::F10,
+        "f11" => Key::F11,
+        "f12" => Key::F12,
+        "a" => Key::A,
+        "b" => Key::B,
+        "c" => Key::C,
+        "d" => Key::D,
+        "e" => Key::E,
+        "f" => Key::F,
+        "g" => Key::G,
+        "h" => Key::H,
+        "i" => Key::I,
+        "j" => Key::J,
+        "k" => Key::K,
+        "l" => Key::L,
+        "m" => Key::M,
+        "n" => Key::N,
+        "o" => Key::O,
+        "p" => Key::P,
+        "q" => Key::Q,
+        "r" => Key::R,
+        "s" => Key::S,
+        "t" => Key::T,
+        "u" => Key::U,
+        "v" => Key::V,
+        "w" => Key::W,
+        "x" => Key::X,
+        "y" => Key::Y,
+        "z" => Key::Z,
+        _ => Key::F,
+    }
+}
+
 pub fn handle(app: &mut App, ctx: &egui::Context) {
     if app.soloist_view() != crate::app::SoloistView::App {
         // Setup owns navigation, but the window must still close and quit.
@@ -162,7 +209,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             key(Modifiers::NONE, Key::Slash, Action::FocusSearch);
             key(
                 Modifiers::NONE,
-                Key::F,
+                fullscreen_key(&app.settings.lyrics_fullscreen_key),
                 Action::SetLyricsFullscreen(app.lyrics_fullscreen.is_none()),
             );
         }
@@ -602,6 +649,16 @@ mod tests {
         app.dialog = None;
         app.backend.shutdown();
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_fullscreen_key_setting_defaults_to_f_and_names_f_keys() {
+        // Unset keeps this app's current default key exactly.
+        assert_eq!(fullscreen_key(""), Key::F);
+        assert_eq!(fullscreen_key("nonsense"), Key::F);
+        assert_eq!(fullscreen_key("f12"), Key::F12);
+        assert_eq!(fullscreen_key("F1"), Key::F1);
+        assert_eq!(fullscreen_key(" f "), Key::F);
     }
 
     #[test]

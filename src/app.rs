@@ -16336,6 +16336,10 @@ impl App {
                     self.leave_lyrics_fullscreen_to_page(ctx);
                 }
             }
+            Action::SetLyricsFullscreenKey(key) => {
+                self.settings.lyrics_fullscreen_key = key.trim().to_ascii_lowercase();
+                self.mark_settings_dirty();
+            }
             Action::LyricsLineShown(line) => {
                 // A line reported by a surface we just left is stale: drop
                 // it so the reset still lets the returning panel position.

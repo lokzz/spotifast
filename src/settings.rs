@@ -613,6 +613,10 @@ pub struct Settings {
     pub lyrics_inactive_color: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lyrics_highlight_color: String,
+    /// Fullscreen hotkey as a v4-style key name (`f12`, `f`, ...):
+    /// empty keeps this app's current default key behaviour.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lyrics_fullscreen_key: String,
     /// Global lyric delay in milliseconds, added to the play position
     /// for every track.
     #[serde(default)]
@@ -940,6 +944,7 @@ impl Default for Settings {
             lyrics_nextup_color: String::new(),
             lyrics_inactive_color: String::new(),
             lyrics_highlight_color: String::new(),
+            lyrics_fullscreen_key: String::new(),
             lyrics_global_delay_ms: 0,
             lyrics_centred_stack: true,
             lyrics_mode_lock: None,

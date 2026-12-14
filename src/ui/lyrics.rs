@@ -2247,6 +2247,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     let global_delay = crate::settings::clamp_lyrics_delay_ms(settings.lyrics_global_delay_ms);
     let nextup = crate::settings::clamp_lyrics_nextup_time(settings.lyrics_nextup_time);
     let alignment = settings.lyrics_alignment;
+    let fullscreen_key_setting = settings.lyrics_fullscreen_key.clone();
     let lines_before = settings.lyrics_lines_before;
     let lines_after = settings.lyrics_lines_after;
     let nextup_scroll = settings.lyrics_nextup_scroll;
@@ -2286,6 +2287,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     let mut new_char_spacing: Option<f32> = None;
     let mut new_nextup: Option<f32> = None;
     let mut new_alignment: Option<LyricsAlignment> = None;
+    let mut new_fullscreen_key: Option<String> = None;
     let mut new_before: Option<u32> = None;
     let mut new_after: Option<u32> = None;
     let mut new_scroll: Option<bool> = None;
@@ -2549,6 +2551,41 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                             "right" => LyricsAlignment::Right,
                                             _ => LyricsAlignment::Centre,
                                         });
+                                    }
+                                },
+                            );
+                            // Fullscreen hotkey (Settings.js:1146-1149
+                            // ConfigHotkey; default f12 there, while
+                            // unset here keeps this app's F key).
+                            let mut hotkey_options: Vec<(String, String)> = vec![(
+                                gettext(locale, "F (default)").to_string(),
+                                String::new(),
+                            )];
+                            for n in 1..=12 {
+                                hotkey_options
+                                    .push((format!("F{n}"), format!("f{n}")));
+                            }
+                            let hotkey_label = if fullscreen_key_setting.is_empty() {
+                                gettext(locale, "F (default)").to_string()
+                            } else {
+                                fullscreen_key_setting.to_ascii_uppercase()
+                            };
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Fullscreen hotkey"),
+                                None,
+                                |ui| {
+                                    if let Some(value) = panel_popup_dropdown(
+                                        ui,
+                                        palette,
+                                        "modal-fullscreen-key",
+                                        &hotkey_label,
+                                        &hotkey_options,
+                                        &fullscreen_key_setting,
+                                        150.0,
+                                    ) {
+                                        new_fullscreen_key = Some(value);
                                     }
                                 },
                             );
@@ -3329,6 +3366,9 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     }
     if let Some(alignment) = new_alignment {
         app.actions.push(Action::SetLyricsAlignment(alignment));
+    }
+    if let Some(key) = new_fullscreen_key {
+        app.actions.push(Action::SetLyricsFullscreenKey(key));
     }
     if let Some(count) = new_before {
         app.actions.push(Action::SetLyricsLinesBefore(count));

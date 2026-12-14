@@ -1525,6 +1525,9 @@ pub enum Action {
     /// Show or hide what friends are listening to, in the right panel.
     ToggleFriendsPanel,
     SetLyricsFullscreen(bool),
+    /// The fullscreen hotkey as a v4-style key name; empty resets to
+    /// the current default key.
+    SetLyricsFullscreenKey(String),
     LyricsLineShown(Option<usize>),
     FollowLyrics,
     PauseLyricsFollow,
