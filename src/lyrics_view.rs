@@ -1040,7 +1040,8 @@ pub enum OverlayPhase {
     RemoveHits,
     /// Header held after the last hit.
     HeaderHold,
-    /// Header lines leaving, one per step.
+    /// Footer gone, then both header lines leaving together as
+    /// grouped ghosts, until the last ghost finishes.
     RemoveHeader,
     /// Cached rows spawning on their stagger.
     CachedSpawn,
@@ -1082,8 +1083,10 @@ pub struct OverlayBlock {
     /// footer's frozen denominator (OverlayManager.js:272-274 sets
     /// the footer string then and never revisits it).
     pub cancelled_total: usize,
-    /// Header removal steps taken: 1 = footer gone, 2 = bottom header
-    /// line gone, 3 = top line gone too.
+    /// Header removal steps taken: 1 = footer gone, 2 = both header
+    /// lines gone together (the grouped removal,
+    /// OverlayManager.js:322-338; the view still ghosts the two lines
+    /// staggered bottom-first).
     pub header_removed: usize,
     /// When the header finished leaving; the block drops one deletion
     /// curve after this.
@@ -1519,8 +1522,13 @@ fn tick_block(block: &mut OverlayBlock, now_ms: u64, frozen: bool) -> bool {
                 return false;
             }
             if now_ms >= block.phase_at_ms + 750 {
-                block.phase = OverlayPhase::Gone;
-                block.gone_at_ms = Some(now_ms);
+                // Cached blocks run the same removal steps as live
+                // ones after their shorter hold (OverlayManager.js
+                // cached-despawn -> removing-header), instead of
+                // vanishing straight into the collapse.
+                block.phase = OverlayPhase::RemoveHeader;
+                block.phase_at_ms = now_ms;
+                block.header_removed = 0;
             }
             false
         }
@@ -1605,15 +1613,20 @@ fn tick_block(block: &mut OverlayBlock, now_ms: u64, frozen: bool) -> bool {
             if frozen {
                 return false;
             }
-            // Three 250 ms steps: the footer first, then the header's
-            // bottom line, then its top line alone (the reference splits
-            // the grouped header back into two ghosts, bottom first).
-            while block.header_removed < 3
+            // Footer first (250 ms), then both header lines leave
+            // together as one group (OverlayManager.js:322-338); the
+            // view ghosts them bottom-first, staggered 250 ms, so the
+            // last ghost finishes at phase + 750 + animation. The
+            // animation slot is held until that finish, never released
+            // when a ghost merely starts.
+            while block.header_removed < 2
                 && now_ms >= block.phase_at_ms + (block.header_removed as u64 + 1) * 250
             {
                 block.header_removed += 1;
             }
-            if block.header_removed >= 3 {
+            if block.header_removed >= 2
+                && now_ms >= block.phase_at_ms + 750 + block.animation_ms()
+            {
                 block.phase = OverlayPhase::Gone;
                 block.gone_at_ms = Some(now_ms);
                 block.anim_slot = false;
@@ -2201,16 +2214,24 @@ mod tests {
         assert_eq!(manager.blocks[0].phase, OverlayPhase::HeaderHold);
         manager.tick(4701);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
-        // Footer, bottom line, then top line: three 250 ms steps.
+        // Footer at +250, then both header lines together at +500:
+        // two steps, and the slot is held until the last ghost
+        // finishes at +750 + animation (4701 + 750 + 1500 = 6951).
         manager.tick(4951);
         assert_eq!(manager.blocks[0].header_removed, 1);
         manager.tick(5201);
         assert_eq!(manager.blocks[0].header_removed, 2);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
         manager.tick(5451);
+        assert_eq!(
+            manager.blocks[0].phase,
+            OverlayPhase::RemoveHeader,
+            "the slot released before the deleting ghosts finished"
+        );
+        manager.tick(6951);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
         // The block drops one deletion curve after the header left.
-        manager.tick(6951);
+        manager.tick(8451);
         assert!(manager.blocks.is_empty());
     }
 
@@ -2290,9 +2311,15 @@ mod tests {
         assert_eq!(manager.blocks[0].rows[0].removing_since_ms, Some(4850));
         manager.tick(5100);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedHeaderHold);
+        // The 750ms cached hold runs the same header-removal steps as
+        // a live block (footer step, grouped lines, ghosts to
+        // completion at +750 + 300ms cached animation), not a
+        // straight jump to Gone.
         manager.tick(5850);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
+        manager.tick(6900);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
-        manager.tick(6150);
+        manager.tick(7200);
         assert!(manager.blocks.is_empty());
     }
 
