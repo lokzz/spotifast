@@ -3301,6 +3301,14 @@ fn render_body(
     let display_below =
         settings.lyrics_translation_display == crate::settings::LyricsTranslationDisplay::Below;
     let colours = row_colours(app, palette);
+    // Leading pause rows, prepended after `process_pause_lines` so
+    // they are always there whatever the first line's start: two in
+    // the centred stack, one in the scrolling list — the reference's
+    // compact page prepends two empty lines to the processed lyrics
+    // and its expanded page one (final_v4 Pages.js), where ours
+    // prepended before processing and dropped the row whenever the
+    // first line started sooner than the 8s pause threshold.
+    let leading_pauses = if settings.lyrics_centred_stack { 2 } else { 1 };
 
     match mode {
         LyricsMode::Unsynced => {
@@ -3312,12 +3320,14 @@ fn render_body(
         LyricsMode::Synced => {
             let lines = result.synced.clone().unwrap_or_default();
             let composed = compose_for(app, &result, mode, &lines, display_below);
-            let mut with_leading = vec![ComposedLine::pause_at(0, 0)];
-            with_leading.extend(composed);
-            let rows: Vec<TimedRow> = process_pause_lines(&with_leading)
-                .into_iter()
-                .map(TimedRow::Text)
+            let mut rows: Vec<TimedRow> = (0..leading_pauses)
+                .map(|_| TimedRow::Text(ComposedLine::pause_at(0, 0)))
                 .collect();
+            rows.extend(
+                process_pause_lines(&composed)
+                    .into_iter()
+                    .map(TimedRow::Text),
+            );
             timed_rows(
                 app,
                 ui,
@@ -3350,24 +3360,18 @@ fn render_body(
                     display_below,
                 )
             };
-            let mut with_leading = vec![KaraokeLine {
-                at_ms: 0,
-                ..KaraokeLine::default()
-            }];
-            with_leading.extend(lines);
-            let processed = process_pause_lines(&with_leading);
-            let rows: Vec<TimedRow> = processed
-                .iter()
-                .enumerate()
-                .map(|(index, line)| {
-                    let below = if display_below {
-                        karaoke_below_text(&material, line.at_ms, index, &line.plain_text())
-                    } else {
-                        None
-                    };
-                    TimedRow::Kara(line.clone(), below)
-                })
+            let processed = process_pause_lines(&lines);
+            let mut rows: Vec<TimedRow> = (0..leading_pauses)
+                .map(|_| TimedRow::Kara(KaraokeLine::pause_at(0, 0), None))
                 .collect();
+            rows.extend(processed.iter().enumerate().map(|(index, line)| {
+                let below = if display_below {
+                    karaoke_below_text(&material, line.at_ms, index, &line.plain_text())
+                } else {
+                    None
+                };
+                TimedRow::Kara(line.clone(), below)
+            }));
             timed_rows(
                 app,
                 ui,
