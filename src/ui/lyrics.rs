@@ -6333,13 +6333,26 @@ fn overlay_blocks_at(
                 block_height += (h + 2.0) * (1.0 - progress);
             }
         }
-        if !block.title.is_empty() || !block.artist.is_empty() {
+        // The query line always renders (OverlayManager.js:136): a
+        // missing title or artist substitutes "?", never an omitted
+        // line or a blank side of the pipe.
+        {
             let progress = header_progress(1);
             if progress < 1.0 {
+                let title = if block.title.is_empty() {
+                    "?"
+                } else {
+                    block.title.as_str()
+                };
+                let artist = if block.artist.is_empty() {
+                    "?"
+                } else {
+                    block.artist.as_str()
+                };
                 painter.text(
                     pos2(x, y + block_height - progress * line_height),
                     egui::Align2::LEFT_TOP,
-                    format!("> Query: {} | {}", block.title, block.artist),
+                    format!("> Query: {title} | {artist}"),
                     font.clone(),
                     header_col.gamma_multiply(1.0 - progress),
                 );
