@@ -236,8 +236,12 @@ fn line_pitch(slot_height: f32, item_spacing_y: f32, line_spacing: f32) -> f32 {
 /// before growth scaling, so scaling can never move a slot.)
 
 /// How far one karaoke word has wiped at `position`: 0 before its start,
-/// 1 by its end, blended between. A past line reads quiet unless it is
-/// still the focused line past its end, which stays lit.
+/// 1 by its end, blended between. Mid-word progress runs over the word
+/// duration plus 0.05s — the reference's wipe transition is
+/// `calc(var(--word-duration) + 0.05s)` (final_v4 style.css), with the
+/// word snapping complete at its end (its completed wipe carries a 0s
+/// transition and the active class). A past line reads quiet unless it
+/// is still the focused line past its end, which stays lit.
 fn karaoke_word_blend(
     position: u32,
     word_start: u32,
@@ -255,7 +259,11 @@ fn karaoke_word_blend(
     if duration == 0 {
         return if position >= word_start { 1.0 } else { 0.0 };
     }
-    (position.saturating_sub(word_start) as f32 / duration as f32).clamp(0.0, 1.0)
+    if position >= word_start.saturating_add(duration) {
+        return 1.0;
+    }
+    let span = duration.saturating_add(50);
+    (position.saturating_sub(word_start) as f32 / span as f32).clamp(0.0, 1.0)
 }
 
 /// The words as a page of their own, filling the room under the top bar.
@@ -9935,9 +9943,12 @@ mod tests {
     /// unless still focused past their end.
     #[test]
     fn karaoke_words_blend_by_their_own_progress() {
-        // Before the word: quiet. Mid-word: halfway. After: lit.
+        // Before the word: quiet. Mid-word: over duration + 50ms, so
+        // halfway through a 1000ms word reads 500/1050. After: lit,
+        // snapping complete at the word's end.
         assert_eq!(karaoke_word_blend(500, 1000, 1000, true, None, 0), 0.0);
-        assert_eq!(karaoke_word_blend(1500, 1000, 1000, true, None, 0), 0.5);
+        let mid = karaoke_word_blend(1500, 1000, 1000, true, None, 0);
+        assert!((mid - 500.0 / 1050.0).abs() < 1e-6, "mid-word {mid}");
         assert_eq!(karaoke_word_blend(2000, 1000, 1000, true, None, 0), 1.0);
         // Past its end and not focused: quiet even mid-word-progress.
         assert_eq!(
