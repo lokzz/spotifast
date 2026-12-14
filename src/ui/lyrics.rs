@@ -2716,12 +2716,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                             })
                                             .unwrap_or_default();
                                         if item.kind == "select" && !item.options.is_empty() {
-                                            panel_row(
-                                                ui,
-                                                palette,
-                                                locale,
-                                                &item.label,
-                                                |ui| {
+                                            modal_row(ui, palette, &item.label, None, |ui| {
                                                     let options: Vec<(String, String)> =
                                                         item.options
                                                             .iter()
@@ -2808,22 +2803,39 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                                     ));
                                                 }
                                             });
-                                        } else if let Some(value) = menu_text_field(
-                                            ui,
-                                            &format!("{}:{}", provider.id, item.key),
-                                            &item.label,
-                                            &current,
-                                            &item.hint.clone().unwrap_or_default(),
-                                            // At least the modal label
-                                            // column's width, not the whole
-                                            // panel interior (A3).
-                                            MODAL_LABEL_WIDTH,
-                                        ) {
-                                            edited.push((
-                                                provider.id.clone(),
-                                                item.key.clone(),
-                                                value,
-                                            ));
+                                        } else {
+                                            // Label left, field right in
+                                            // the full control column (the
+                                            // label column's width less its
+                                            // spacing at this panel width),
+                                            // like every other modal row.
+                                            let mut field_edit = None;
+                                            modal_row(
+                                                ui,
+                                                palette,
+                                                &item.label,
+                                                None,
+                                                |ui| {
+                                                    field_edit = menu_text_field(
+                                                        ui,
+                                                        &format!(
+                                                            "{}:{}",
+                                                            provider.id, item.key
+                                                        ),
+                                                        "",
+                                                        &current,
+                                                        &item.hint.clone().unwrap_or_default(),
+                                                        ui.available_width(),
+                                                    );
+                                                },
+                                            );
+                                            if let Some(value) = field_edit {
+                                                edited.push((
+                                                    provider.id.clone(),
+                                                    item.key.clone(),
+                                                    value,
+                                                ));
+                                            }
                                         }
                                     }
                                     ui.add_space(8.0);
@@ -2864,38 +2876,43 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                     }
                                 },
                             );
-                            theme::text(
+                            // Label left, controls right, like every
+                            // other modal row: inside the right-to-left
+                            // control cell the button lands at the right
+                            // edge and the field fills what is left of it.
+                            modal_row(
                                 ui,
-                                gettext(locale, "Server URL"),
-                                theme::semibold(13.0),
-                                palette.text,
+                                palette,
+                                &gettext(locale, "Server URL"),
+                                None,
+                                |ui| {
+                                    let field_width = modal_field_width(
+                                        ui.available_width(),
+                                        pill_button_width(ui, &gettext(locale, "Test")) + 8.0,
+                                    );
+                                    if theme::pill_button(
+                                        ui,
+                                        palette,
+                                        &gettext(locale, "Test"),
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        test_server = true;
+                                    }
+                                    ui.add_space(8.0);
+                                    if let Some(value) = menu_text_field(
+                                        ui,
+                                        "server-url",
+                                        "",
+                                        &server_url,
+                                        crate::settings::DEFAULT_LYRICS_SERVER_URL,
+                                        field_width,
+                                    ) {
+                                        new_url = Some(value);
+                                    }
+                                },
                             );
-                            ui.horizontal(|ui| {
-                                let field_width = modal_field_width(
-                                    ui.available_width(),
-                                    pill_button_width(ui, &gettext(locale, "Test")) + 8.0,
-                                );
-                                if let Some(value) = menu_text_field(
-                                    ui,
-                                    "server-url",
-                                    "",
-                                    &server_url,
-                                    crate::settings::DEFAULT_LYRICS_SERVER_URL,
-                                    field_width,
-                                ) {
-                                    new_url = Some(value);
-                                }
-                                if theme::pill_button(
-                                    ui,
-                                    palette,
-                                    &gettext(locale, "Test"),
-                                    false,
-                                )
-                                .clicked()
-                                {
-                                    test_server = true;
-                                }
-                            });
                             modal_row(
                                 ui,
                                 palette,
@@ -2923,71 +2940,72 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                 palette.dim,
                             );
                             ui.add_space(6.0);
-                            theme::text(
+                            modal_row(
                                 ui,
-                                gettext(locale, "CORS Proxy"),
-                                theme::semibold(13.0),
-                                palette.text,
+                                palette,
+                                &gettext(locale, "CORS Proxy"),
+                                None,
+                                |ui| {
+                                    let field_width = modal_field_width(
+                                        ui.available_width(),
+                                        pill_button_width(ui, &gettext(locale, "Reset")) + 8.0,
+                                    );
+                                    if theme::pill_button(
+                                        ui,
+                                        palette,
+                                        &gettext(locale, "Reset"),
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        reset_template = true;
+                                    }
+                                    ui.add_space(8.0);
+                                    if let Some(value) = menu_text_field(
+                                        ui,
+                                        "server-proxy-template",
+                                        "",
+                                        &proxy_template,
+                                        "CORS Proxy Template",
+                                        field_width,
+                                    ) {
+                                        new_template = Some(value);
+                                    }
+                                },
                             );
-                            ui.horizontal(|ui| {
-                                let field_width = modal_field_width(
-                                    ui.available_width(),
-                                    pill_button_width(ui, &gettext(locale, "Reset")) + 8.0,
-                                );
-                                if let Some(value) = menu_text_field(
-                                    ui,
-                                    "server-proxy-template",
-                                    "",
-                                    &proxy_template,
-                                    "CORS Proxy Template",
-                                    field_width,
-                                ) {
-                                    new_template = Some(value);
-                                }
-                                if theme::pill_button(
-                                    ui,
-                                    palette,
-                                    &gettext(locale, "Reset"),
-                                    false,
-                                )
-                                .clicked()
-                                {
-                                    reset_template = true;
-                                }
-                            });
-                            ui.add_space(8.0);
-                            theme::text(
+                            modal_row(
                                 ui,
-                                gettext(locale, "FlareSolverr"),
-                                theme::semibold(13.0),
-                                palette.text,
+                                palette,
+                                &gettext(locale, "FlareSolverr"),
+                                None,
+                                |ui| {
+                                    let field_width = modal_field_width(
+                                        ui.available_width(),
+                                        pill_button_width(ui, &gettext(locale, "Reset")) + 8.0,
+                                    );
+                                    if theme::pill_button(
+                                        ui,
+                                        palette,
+                                        &gettext(locale, "Reset"),
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        reset_flare = true;
+                                    }
+                                    ui.add_space(8.0);
+                                    if let Some(value) = menu_text_field(
+                                        ui,
+                                        "server-flaresolverr",
+                                        "",
+                                        &flare_url,
+                                        "FlareSolverr URL",
+                                        field_width,
+                                    ) {
+                                        new_flare = Some(value);
+                                    }
+                                },
                             );
-                            ui.horizontal(|ui| {
-                                let field_width = modal_field_width(
-                                    ui.available_width(),
-                                    pill_button_width(ui, &gettext(locale, "Reset")) + 8.0,
-                                );
-                                if let Some(value) = menu_text_field(
-                                    ui,
-                                    "server-flaresolverr",
-                                    "",
-                                    &flare_url,
-                                    "FlareSolverr URL",
-                                    field_width,
-                                ) {
-                                    new_flare = Some(value);
-                                }
-                                if theme::pill_button(
-                                    ui,
-                                    palette,
-                                    &gettext(locale, "Reset"),
-                                    false,
-                                )
-                                .clicked()
-                                {
-                                    reset_flare = true;
-                                }
-                            });
 
                             // > Debug
                             modal_section(ui, palette, &gettext(locale, "Debug"));
