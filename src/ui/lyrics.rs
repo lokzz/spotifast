@@ -3646,10 +3646,19 @@ fn parse_lyrics_color(text: &str) -> Option<Color32> {
 /// The stored spelling of a parsed lyric colour, for the settings
 /// field: `#rrggbb`, or `#rrggbbaa` when alpha carries information.
 fn format_lyrics_color(color: Color32) -> String {
-    if color.a() == 255 {
-        format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b())
+    // `Color32` stores premultiplied alpha, so `r()`/`g()`/`b()` are
+    // the premultiplied bytes, not the unmultiplied CSS values the
+    // stored spelling holds: writing those back darkened every
+    // translucent colour (`#11223344` was stored as `#05090e44`).
+    // Convert back to unmultiplied first. That conversion is exact
+    // at alpha 255 and lossy below it (premultiplication to `u8`
+    // cannot be undone exactly, and alpha 0 discards the RGB), which
+    // is ecolor's documented behaviour for this pair of conversions.
+    let [r, g, b, a] = color.to_srgba_unmultiplied();
+    if a == 255 {
+        format!("#{:02x}{:02x}{:02x}", r, g, b)
     } else {
-        format!("#{:02x}{:02x}{:02x}{:02x}", color.r(), color.g(), color.b(), color.a())
+        format!("#{:02x}{:02x}{:02x}{:02x}", r, g, b, a)
     }
 }
 
@@ -8173,9 +8182,25 @@ mod tests {
             super::format_lyrics_color(Color32::from_rgb(0x1d, 0xb9, 0x54)),
             "#1db954"
         );
+        // Formatting gives unmultiplied values back, but through the
+        // stored premultiplied bytes: 0x11/0x22/0x33 at alpha 0x44 are
+        // stored as 0x05/0x09/0x0e, which unmultiply to 0x13/0x22/0x35.
+        // (0x11 and 0x13 at this alpha store identically, so no spelling
+        // can recover 0x11 from the `Color32` alone; ecolor documents
+        // this rounding for translucent colours.)
         assert_eq!(
             super::format_lyrics_color(Color32::from_rgba_unmultiplied(0x11, 0x22, 0x33, 0x44)),
-            "#11223344"
+            "#13223544"
+        );
+        // Opaque alpha is exact and drops to the 6-digit spelling.
+        assert_eq!(
+            super::format_lyrics_color(Color32::from_rgba_unmultiplied(0x11, 0x22, 0x33, 0xff)),
+            "#112233"
+        );
+        // Alpha 0 stores as transparent black, discarding the RGB.
+        assert_eq!(
+            super::format_lyrics_color(Color32::from_rgba_unmultiplied(0x11, 0x22, 0x33, 0x00)),
+            "#00000000"
         );
     }
 
