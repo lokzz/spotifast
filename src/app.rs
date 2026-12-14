@@ -5642,11 +5642,16 @@ impl App {
         self.lyrics_conversions.clear();
         self.lyrics_language_cache = None;
         let now_ms = self.lyrics_now_ms();
+        // The block this request paints into, as `lyrics_searching`
+        // resolves it: a joined prefetch keeps its own session, and
+        // `lyrics_generation` also counts cache spawns and prefetches
+        // for other tracks, so it names no live block.
+        let session = self
+            .lyrics_active_session
+            .or(self.lyrics_request_session)
+            .unwrap_or(self.lyrics_generation);
         self.lyrics_overlay.apply(
-            &crate::lyrics_view::LyricsSweepEvent::Displayed {
-                session: self.lyrics_generation,
-                id: id.to_string(),
-            },
+            &crate::lyrics_view::LyricsSweepEvent::Displayed { session, id: id.to_string() },
             now_ms,
         );
         if let Some(found) = self.lyrics_displayed_result() {
