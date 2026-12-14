@@ -2692,7 +2692,34 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                             },
                                         );
                                     });
-                                    for item in &provider.config {
+                                    // Musixmatch keeps its token field
+                                    // even when the roster declares no
+                                    // token item: synthesize the one item
+                                    // shape the branch below keys on, so
+                                    // the field (and its Refresh mint
+                                    // path) exists either way.
+                                    let synthetic_token;
+                                    let config_items: &[crate::lyrics_server::RosterConfigItem] =
+                                        if provider.id == "musixmatch"
+                                            && !provider
+                                                .config
+                                                .iter()
+                                                .any(|item| item.key == "token")
+                                        {
+                                            synthetic_token = vec![
+                                                crate::lyrics_server::RosterConfigItem {
+                                                    key: "token".to_string(),
+                                                    label: "User token".to_string(),
+                                                    kind: "secret".to_string(),
+                                                    generated: true,
+                                                    ..Default::default()
+                                                },
+                                            ];
+                                            &synthetic_token
+                                        } else {
+                                            &provider.config
+                                        };
+                                    for item in config_items {
                                         // Generated items are client-supplied
                                         // (the reference excludes them from
                                         // its fields too): the Spotify token
@@ -2767,8 +2794,20 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                             // width and pushed the button
                                             // out from under the field.
                                             ui.horizontal(|ui| {
-                                                let field_width =
-                                                    (ui.available_width() - 118.0).max(160.0);
+                                                // Measured reserve, not a
+                                                // guessed constant: the
+                                                // Refresh button stays
+                                                // beside its field instead
+                                                // of wrapping under it
+                                                // when the reserve undershoots
+                                                // the button's real width.
+                                                let field_width = modal_field_width(
+                                                    ui.available_width(),
+                                                    pill_button_width(
+                                                        ui,
+                                                        &gettext(locale, "Refresh token"),
+                                                    ) + 8.0,
+                                                );
                                                 let field_edit = menu_text_field(
                                                     ui,
                                                     &format!("{}:{}", provider.id, item.key),
