@@ -1129,17 +1129,19 @@ impl OverlayManager {
                     // exactly one of `session-started` / `cache-hit` per
                     // session (`fetch.js:183-192` vs `:270-279`), and a
                     // cached block then runs its own scripted timeline
-                    // with no settle event at all (`OverlayManager.js:187`
-                    // `end()` returns immediately for cached blocks).
-                    // Leaving the live block to wait for that settle is
-                    // what stranded the overlay on screen. Conversion is
+                    // (`OverlayManager.js:187` `end()` returns immediately
+                    // for cached blocks). Leaving the live block to wait
+                    // for a settle is what stranded the overlay on screen,
+                    // so conversion applies even when the live block was
+                    // superseded (cancelled): the cached timeline despawns
+                    // regardless, where a cancelled Fetching block with no
+                    // settle would strand until the TTL. Conversion is
                     // only sound before any row exists; the seed check
                     // runs before the first row either way.
                     if *kind == OverlaySessionKind::CacheHit
                         && block.kind != OverlaySessionKind::CacheHit
                         && block.phase == OverlayPhase::Fetching
                         && block.rows.is_empty()
-                        && !block.cancelled
                     {
                         block.kind = OverlaySessionKind::CacheHit;
                         block.queue_size = *queue_size;
@@ -2201,6 +2203,36 @@ mod tests {
         assert!(
             manager.blocks.is_empty(),
             "the cached block never vanished without an end event"
+        );
+    }
+
+    #[test]
+    fn a_cached_answer_converts_a_cancelled_live_block() {
+        // Superseded before any row landed, then the disk seed answers:
+        // conversion must not be refused for the cancelled flag, or the
+        // Fetching block waits for a settle the cache path never sends
+        // until its TTL.
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(23, OverlaySessionKind::Live, 3), 0);
+        manager.apply(&LyricsSweepEvent::Superseded { session: 23 }, 1);
+        assert!(manager.blocks[0].cancelled);
+        manager.apply(&started(23, OverlaySessionKind::CacheHit, 2), 100);
+        assert_eq!(manager.blocks[0].kind, OverlaySessionKind::CacheHit);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedSpawn);
+        manager.apply(
+            &LyricsSweepEvent::StoredRow {
+                session: 23,
+                id: "a".to_string(),
+                slots: vec![LyricsMode::Synced],
+            },
+            110,
+        );
+        for step in 0..60 {
+            manager.tick(200 + step * 250);
+        }
+        assert!(
+            manager.blocks.is_empty(),
+            "the cancelled cached block never vanished"
         );
     }
 

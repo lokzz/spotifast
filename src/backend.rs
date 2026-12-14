@@ -7578,13 +7578,25 @@ async fn run_server_sweep(
         if promoted_now(pump) {
             promote_paint(pump, stored);
         }
+        // A painting cache answer settles like a live sweep's: the
+        // overlay ignores `Settled` for a cached block (its phase is not
+        // Fetching, and its timeline despawns regardless), but the app
+        // ends the session on it (find-all toast, active/request fields).
+        // An unpromoted prefetch settles in its caller instead, once.
+        if !prefetch || promoted_now(pump) {
+            let found_ids: Vec<String> = stored
+                .iter()
+                .filter_map(|result| result.source_id.clone())
+                .collect();
+            pump.progress(LyricsSweepEvent::Settled { session, found_ids });
+        }
     };
     if seeded_fills {
         // The cached answer: the cache block converts any live block
         // already opened for this session and then runs its own
-        // spawn/hold/despawn timeline (`OverlayManager.js:404-435`).
-        // No `Settled` follows, by design: a cached block never receives
-        // an end event (`OverlayManager.js:187`).
+        // spawn/hold/despawn timeline (`OverlayManager.js:404-435`); a
+        // cancelled live block converts too, so its cached timeline
+        // despawns instead of stranding in Fetching until the TTL.
         finish_cache(pump, &stored);
         return LyricsFetchOutcome::Done(stored);
     }
