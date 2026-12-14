@@ -5344,9 +5344,28 @@ impl Worker {
                     found_ids: Vec::new(),
                 });
             }
+            // A prefetch starts no measurement (it paints nothing), but
+            // once a painting request joins it, this track IS the
+            // painting track: measure now, under the same bound, or it
+            // keeps the fallback period forever. A prefetch nobody
+            // promoted was not painting anything.
+            let mut tempo_task = tempo_task;
+            if promoted
+                && tempo_task.is_none()
+                && request.known_tempo.is_none()
+                && !request.tempo_pinned
+                && let Some(engine) = engine.clone()
+            {
+                let tempo_uri = request.uri.clone();
+                tempo_task = Some(tokio::spawn(async move {
+                    within(LYRICS_SIDE_TIMEOUT, engine.audio_tempo(&tempo_uri))
+                        .await
+                        .and_then(Result::ok)
+                        .flatten()
+                }));
+            }
             // The measured tempo rides along for the animation tempo; a
-            // failed ask simply leaves the fallback period in place. A
-            // prefetch nobody promoted was not painting anything.
+            // failed ask simply leaves the fallback period in place.
             let tempo_bpm = if answers.is_empty() {
                 None
             } else if let Some(known) = request.known_tempo {
