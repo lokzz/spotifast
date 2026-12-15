@@ -4475,13 +4475,60 @@ impl WordRows {
 
 /// The scaled space advance between words: the font's own space width
 /// times the (clamped) character-spacing multiplier — the space glyph
-/// scales with every other glyph. At 1.0 this is exactly the natural
-/// advance the single-galley layout produced.
+/// scales with every other English glyph. At 1.0 this is exactly the
+/// natural advance the single-galley layout produced. Callers charge
+/// it only beside an English word (see `galley_has_english`); between
+/// two non-English words the natural advance stands.
 fn char_space_advance(space_width: f32, multiplier: f32) -> f32 {
     space_width * crate::settings::clamp_lyrics_char_spacing(multiplier)
 }
 
-/// Scales every glyph's advance (its position and advance width) by
+/// Whether `chr` is drawn by the English (interface) face, and so takes
+/// the character spacing and height multipliers. epaint's laid-out
+/// `Glyph` carries only the character, never the face that drew it
+/// (no font name or family rides along), and the family key cannot be
+/// trusted either: the Inter keys in `theme::install_fonts` hold
+/// JetBrains Mono bytes. So the script decides: printable ASCII
+/// (letters, digits, punctuation, space), the Latin-1 supplement,
+/// Latin Extended-A and -B, Latin Extended Additional, and combining
+/// marks (which ride on a Latin base). Every other script (CJK, kana,
+/// hangul, Arabic, Hebrew, emoji, icons) stays natural. Limits: a
+/// Greek or Cyrillic glyph JetBrains Mono does draw stays natural,
+/// and a rare Latin-range glyph only a fallback face draws scales.
+fn is_english_glyph(chr: char) -> bool {
+    matches!(
+        chr,
+        '\u{20}'..='\u{7e}'
+            | '\u{a0}'..='\u{ff}'
+            | '\u{100}'..='\u{17f}'
+            | '\u{180}'..='\u{24f}'
+            | '\u{300}'..='\u{36f}'
+            | '\u{1e00}'..='\u{1eff}'
+    )
+}
+
+/// The natural advance total of the English glyphs in `galley`: the
+/// part of its width the spacing multiplier stretches.
+fn english_advance_sum(galley: &egui::Galley) -> f32 {
+    galley
+        .rows
+        .iter()
+        .flat_map(|placed| placed.row.glyphs.iter())
+        .filter(|glyph| is_english_glyph(glyph.chr))
+        .map(|glyph| glyph.advance_width)
+        .sum()
+}
+
+/// Whether any glyph in `galley` is drawn by the English face.
+fn galley_has_english(galley: &egui::Galley) -> bool {
+    galley
+        .rows
+        .iter()
+        .flat_map(|placed| placed.row.glyphs.iter())
+        .any(|glyph| is_english_glyph(glyph.chr))
+}
+
+/// Scales every English glyph's advance (its position and width) by
 /// the character-spacing multiplier, leaving glyph ink sizes alone:
 /// tracking without resizing the letters. At 1.0 the galley is
 /// returned untouched, so the default rendering is byte-identical to
@@ -4491,7 +4538,7 @@ fn char_space_advance(space_width: f32, multiplier: f32) -> f32 {
 /// is glyph position plus an offset inside the glyph, so multiplying
 /// vertex x positions would stretch or squeeze the letter shapes
 /// themselves. Instead each glyph's vertices are moved by the same
-/// delta its position moves (`pos.x * (multiplier - 1)`), leaving
+/// delta its position moves, leaving
 /// every inside-glyph offset, the ink, exactly as shaped. Vertex
 /// ranges come from `Glyph::first_vertex` (the mesh is built glyph by
 /// glyph in `row.glyphs` order, extra combining glyphs right after
@@ -4511,6 +4558,15 @@ fn char_space_advance(space_width: f32, multiplier: f32) -> f32 {
 /// ink overflows its line box instead of moving neighbour lines,
 /// exactly as a paint-time growth scale already may. At 1.0 both
 /// multipliers leave the galley byte-identical to the natural layout.
+///
+/// Both multipliers reach English glyphs only (see
+/// `is_english_glyph`): a non-English glyph keeps its natural
+/// advance, ink height and metrics, and moves only by the extra
+/// advance its English neighbours to its left gained. Horizontal
+/// shifts therefore accumulate in visual (left to right) order,
+/// grouping glyphs that share an x position (a combining mark
+/// rides its base letter's shift), rather than scaling positions
+/// about the row origin as a uniform run would.
 fn char_spaced(
     galley: std::sync::Arc<egui::Galley>,
     multiplier: f32,
@@ -4522,11 +4578,25 @@ fn char_spaced(
         return galley;
     }
     let mut galley = (*galley).clone();
+    let mut any_english = false;
+    let mut widest_right: Option<f32> = None;
     for placed in &mut galley.rows {
         // The row's placement and the tessellated ink both move: epaint
         // paints from the mesh, so scaling only the layout would leave
         // the letters where they were drawn and spread only the gaps.
-        placed.pos.x *= multiplier;
+        // A row with no English glyph stays where it was laid out.
+        let english: Vec<bool> = placed
+            .row
+            .glyphs
+            .iter()
+            .map(|glyph| is_english_glyph(glyph.chr))
+            .collect();
+        let row_has_english = english.iter().any(|&flag| flag);
+        any_english |= row_has_english;
+        if row_has_english {
+            placed.pos.x *= multiplier;
+        }
+        let placed_origin = placed.pos.x;
         let row = std::sync::Arc::make_mut(&mut placed.row);
         // The vertical anchor, in row-local coordinates like both the
         // glyph positions and the mesh vertices: the topmost glyph
@@ -4542,19 +4612,54 @@ fn char_spaced(
             .iter()
             .map(|glyph| glyph.first_vertex as usize)
             .collect();
-        let mut deltas: Vec<f32> = Vec::with_capacity(row.glyphs.len());
-        for glyph in &mut row.glyphs {
-            deltas.push(glyph.pos.x * (multiplier - 1.0));
-            glyph.pos.x *= multiplier;
-            glyph.advance_width *= multiplier;
-            if vertical != 1.0 && row_top.is_finite() {
-                glyph.pos.y = row_top + (glyph.pos.y - row_top) * vertical;
-                glyph.line_height *= vertical;
-                glyph.font_ascent *= vertical;
-                glyph.font_face_ascent *= vertical;
-                glyph.font_face_height *= vertical;
-                glyph.uv_rect.offset.y *= vertical;
-                glyph.uv_rect.size.y *= vertical;
+        // Horizontal shifts accumulate from the left in visual order:
+        // a glyph moves by the extra advance of the English glyphs
+        // left of it, so a non-English run keeps its natural advances
+        // and a following English glyph starts after them. Glyphs at
+        // the same x (a combining mark on its base) share one shift.
+        let mut order: Vec<usize> = (0..row.glyphs.len()).collect();
+        order.sort_by(|&left, &right| {
+            row.glyphs[left]
+                .pos
+                .x
+                .partial_cmp(&row.glyphs[right].pos.x)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let mut deltas = vec![0.0f32; row.glyphs.len()];
+        let mut cumulative = 0.0f32;
+        let mut total_extra = 0.0f32;
+        let mut group_start = 0;
+        while group_start < order.len() {
+            let x = row.glyphs[order[group_start]].pos.x;
+            let mut group_end = group_start + 1;
+            while group_end < order.len() && row.glyphs[order[group_end]].pos.x == x {
+                group_end += 1;
+            }
+            for &index in &order[group_start..group_end] {
+                deltas[index] = cumulative;
+            }
+            for &index in &order[group_start..group_end] {
+                if english[index] {
+                    let extra = row.glyphs[index].advance_width * (multiplier - 1.0);
+                    cumulative += extra;
+                    total_extra += extra;
+                }
+            }
+            group_start = group_end;
+        }
+        for (index, glyph) in row.glyphs.iter_mut().enumerate() {
+            glyph.pos.x += deltas[index];
+            if english[index] {
+                glyph.advance_width *= multiplier;
+                if vertical != 1.0 && row_top.is_finite() {
+                    glyph.pos.y = row_top + (glyph.pos.y - row_top) * vertical;
+                    glyph.line_height *= vertical;
+                    glyph.font_ascent *= vertical;
+                    glyph.font_face_ascent *= vertical;
+                    glyph.font_face_height *= vertical;
+                    glyph.uv_rect.offset.y *= vertical;
+                    glyph.uv_rect.size.y *= vertical;
+                }
             }
         }
         // Recompute the bounds from the shifted glyph vertices rather
@@ -4573,7 +4678,7 @@ fn char_spaced(
                 if *delta != 0.0 {
                     vertex.pos.x += delta;
                 }
-                if vertical != 1.0 && row_top.is_finite() {
+                if english[index] && vertical != 1.0 && row_top.is_finite() {
                     vertex.pos.y = row_top + (vertex.pos.y - row_top) * vertical;
                 }
             }
@@ -4592,9 +4697,11 @@ fn char_spaced(
         match bounds {
             Some(bounds) => row.visuals.mesh_bounds = bounds,
             None => {
-                row.visuals.mesh_bounds.min.x *= multiplier;
-                row.visuals.mesh_bounds.max.x *= multiplier;
-                if vertical != 1.0 && row_top.is_finite() {
+                // No ink to measure (a whitespace-only row): the left
+                // edge keeps its place and the right edge takes the
+                // English extra, as the shifted vertices would have.
+                row.visuals.mesh_bounds.max.x += total_extra;
+                if row_has_english && vertical != 1.0 && row_top.is_finite() {
                     row.visuals.mesh_bounds.min.y =
                         row_top + (row.visuals.mesh_bounds.min.y - row_top) * vertical;
                     row.visuals.mesh_bounds.max.y =
@@ -4602,10 +4709,20 @@ fn char_spaced(
                 }
             }
         }
-        row.size.x *= multiplier;
+        row.size.x += total_extra;
+        let right = placed_origin + row.size.x;
+        widest_right = Some(match widest_right {
+            Some(widest) => widest.max(right),
+            None => right,
+        });
     }
-    galley.rect.min.x *= multiplier;
-    galley.rect.max.x *= multiplier;
+    if any_english {
+        galley.rect.min.x *= multiplier;
+    }
+    match widest_right {
+        Some(right) => galley.rect.max.x = right.max(galley.rect.min.x),
+        None => galley.rect.max.x *= multiplier,
+    }
     std::sync::Arc::new(galley)
 }
 
@@ -4632,10 +4749,23 @@ fn layout_word_rows(
         // Arabic phrase: any RTL run means the whole line must be shaped
         // and reordered as one, or the phrase's words come out in logical
         // order instead of reading order.
-        // The multiplier is charged into the wrap width: every glyph
-        // advance scales, so a layout wrapped at the plain width would
-        // paint wider than the column at any spacing above 1.0.
-        let spaced_wrap = wrap.max(1.0) / crate::settings::clamp_lyrics_char_spacing(char_spacing);
+        // The English share of the multiplier is charged into the wrap
+        // width: non-English advances stay natural, so a layout wrapped
+        // at the plain width would paint wider than the column by the
+        // English extra alone. The share is measured on the whole line
+        // (rows may vary a little around it).
+        let spaced_wrap = {
+            let multiplier = crate::settings::clamp_lyrics_char_spacing(char_spacing);
+            let laid_once = painter.layout_no_wrap(text.to_string(), font.clone(), color);
+            let natural: f32 = laid_once.rows.iter().map(|row| row.row.size.x).sum();
+            let english = english_advance_sum(&laid_once);
+            let effective = if natural > 0.0 {
+                (natural + english * (multiplier - 1.0)) / natural
+            } else {
+                1.0
+            };
+            wrap.max(1.0) / effective
+        };
         let laid = crate::bidi::layout(painter, text, font, color, spaced_wrap, usize::MAX, None);
         let ungrown_rows: Vec<f32> = laid.rows.iter().map(|row| row.row.size.y).collect();
         let galley = scaled(char_spaced(laid, char_spacing, char_height), scale);
@@ -4675,6 +4805,7 @@ fn layout_word_rows(
         .size()
         .x;
     let advance = char_space_advance(space_unscaled * scale, char_spacing);
+    let natural_space = space_unscaled * scale;
     let wrap_scaled = wrap.max(1.0) * scale;
     // First pass: scaled word widths and row breaks. A token wider than
     // the column (a Japanese sentence with no spaces, a long URL) is cut
@@ -4709,10 +4840,20 @@ fn layout_word_rows(
     let mut current: Vec<usize> = Vec::new();
     let mut current_width = 0.0f32;
     for (index, (_, w, _, glue)) in laid.iter().enumerate() {
+        // A word gap takes the spacing multiplier only beside an
+        // English word: the space wears the English face, but a gap
+        // between two non-English words is part of their natural
+        // layout and stays at 1.0.
         let gap = if current.is_empty() || *glue {
             0.0
-        } else {
+        } else if galley_has_english(&laid[index].0)
+            || current
+                .last()
+                .is_some_and(|&previous| galley_has_english(&laid[previous].0))
+        {
             advance
+        } else {
+            natural_space
         };
         if !current.is_empty() && current_width + gap + w > wrap_scaled {
             rows.push(std::mem::take(&mut current));
@@ -4743,7 +4884,14 @@ fn layout_word_rows(
             row_ungrown = row_ungrown.max(*ungrown);
             let pitch = if position + 1 < row.len() {
                 let next_glue = laid[row[position + 1]].3;
-                w + if next_glue { 0.0 } else { advance }
+                let gap = if galley_has_english(galley)
+                    || galley_has_english(&laid[row[position + 1]].0)
+                {
+                    advance
+                } else {
+                    natural_space
+                };
+                w + if next_glue { 0.0 } else { gap }
             } else {
                 *w
             };
@@ -4783,12 +4931,12 @@ fn layout_ruby_rows(
     let spacing = crate::settings::clamp_lyrics_char_spacing(char_spacing);
     let wrap_scaled = wrap.max(1.0) * scale;
     let measure = |text: &str| {
-        painter
-            .layout_no_wrap(text.to_string(), font.clone(), color)
-            .size()
-            .x
-            * spacing
-            * scale
+        // The width the spaced galley will actually take: natural
+        // width plus the spacing extra on its English glyphs alone.
+        let laid = painter.layout_no_wrap(text.to_string(), font.clone(), color);
+        let natural: f32 = laid.rows.iter().map(|row| row.row.size.x).sum();
+        let english = english_advance_sum(&laid);
+        (natural + english * (spacing - 1.0)) * scale
     };
     let mut rows: Vec<String> = Vec::new();
     let mut row_widths: Vec<f32> = Vec::new();
@@ -4799,8 +4947,8 @@ fn layout_ruby_rows(
     let mut row_reading = 0.0f32;
     for segment in segments {
         let reading_galley = segment.reading.as_ref().map(|reading| {
-            // Readings track like the base text they sit over: same
-            // per-glyph spacing, then the row's growth scale.
+            // Readings take the same English-only spacing as the base
+            // text they sit over, then the row's growth scale.
             scaled(
                 char_spaced(
                     painter.layout_no_wrap(reading.clone(), reading_font.clone(), color),
@@ -5158,6 +5306,7 @@ fn layout_karaoke_row(
         .size()
         .x;
     let advance = char_space_advance(space_unscaled * scale, char_spacing);
+    let natural_space = space_unscaled * scale;
     // The fourth field is the count of plaintext spaces before the
     // piece: leading spaces of its part, plus trailing spaces of
     // every part since the previous piece, all-space parts included.
@@ -5212,10 +5361,18 @@ fn layout_karaoke_row(
     let mut current: Vec<usize> = Vec::new();
     let mut current_width = 0.0f32;
     for (index, (_, w, _, spaces, _, _)) in laid.iter().enumerate() {
+        // As in layout_word_rows: a gap scales only beside an
+        // English piece.
         let gap = if current.is_empty() {
             0.0
-        } else {
+        } else if galley_has_english(&laid[index].0)
+            || current
+                .last()
+                .is_some_and(|&previous| galley_has_english(&laid[previous].0))
+        {
             *spaces as f32 * advance
+        } else {
+            *spaces as f32 * natural_space
         };
         if !current.is_empty() && current_width + gap + w > wrap {
             rows.push(std::mem::take(&mut current));
@@ -5271,7 +5428,14 @@ fn layout_karaoke_row(
             row_height = row_height.max(galley.size().y);
             row_ungrown = row_ungrown.max(*word_ungrown);
             let pitch = if position + 1 < row.len() {
-                w + laid[row[position + 1]].3 as f32 * advance
+                let gap = if galley_has_english(galley)
+                    || galley_has_english(&laid[row[position + 1]].0)
+                {
+                    advance
+                } else {
+                    natural_space
+                };
+                w + laid[row[position + 1]].3 as f32 * gap
             } else {
                 *w
             };
@@ -8837,6 +9001,91 @@ mod tests {
                 (clamped_ink.height() / natural_ink.height() - 3.0).abs() < 0.02,
                 "an out-of-range height was not clamped to 3.0"
             );
+        })
+        .textures_delta
+        .clear();
+    }
+
+    /// Both character controls reach English glyphs only, at the
+    /// `char_spaced` seam: in a mixed Latin, CJK and kana run at
+    /// spacing and height 2.0, the Latin glyphs double their advances
+    /// and stretch their ink, while the CJK and kana glyphs keep
+    /// their natural advance and ink height. At 1.0 both, the galley
+    /// comes back untouched.
+    #[test]
+    fn char_controls_scale_latin_glyphs_only() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = crate::theme::bold(32.0);
+            let laid =
+                ui.painter()
+                    .layout_no_wrap("Aa漢あ".to_string(), font, egui::Color32::WHITE);
+            assert!(std::sync::Arc::ptr_eq(
+                &laid,
+                &super::char_spaced(laid.clone(), 1.0, 1.0)
+            ));
+            let spaced = super::char_spaced(laid.clone(), 2.0, 2.0);
+            let advance = |galley: &std::sync::Arc<egui::Galley>, chr: char| {
+                galley.rows[0]
+                    .row
+                    .glyphs
+                    .iter()
+                    .find(|glyph| glyph.chr == chr)
+                    .unwrap_or_else(|| panic!("no glyph for {chr:?}"))
+                    .advance_width
+            };
+            let ink_height = |galley: &std::sync::Arc<egui::Galley>, chr: char| {
+                let row = &galley.rows[0].row;
+                let position = row
+                    .glyphs
+                    .iter()
+                    .position(|glyph| glyph.chr == chr)
+                    .unwrap_or_else(|| panic!("no glyph for {chr:?}"));
+                let start = row.glyphs[position].first_vertex as usize;
+                let end = row
+                    .glyphs
+                    .get(position + 1)
+                    .map_or(row.visuals.mesh.vertices.len(), |next| {
+                        next.first_vertex as usize
+                    });
+                let mut top = f32::INFINITY;
+                let mut bottom = f32::NEG_INFINITY;
+                for vertex in &row.visuals.mesh.vertices[start..end] {
+                    top = top.min(vertex.pos.y);
+                    bottom = bottom.max(vertex.pos.y);
+                }
+                bottom - top
+            };
+            for chr in ['A', 'a'] {
+                let natural_advance = advance(&laid, chr);
+                let scaled_advance = advance(&spaced, chr);
+                assert!(
+                    (scaled_advance - 2.0 * natural_advance).abs() < 0.01,
+                    "{chr:?} advance at spacing 2.0 is {scaled_advance}, expected {}",
+                    2.0 * natural_advance
+                );
+                let natural_ink = ink_height(&laid, chr);
+                let scaled_ink = ink_height(&spaced, chr);
+                assert!(
+                    natural_ink > 0.0 && (scaled_ink / natural_ink - 2.0).abs() < 0.02,
+                    "{chr:?} ink height at height 2.0 is {scaled_ink}, expected 2x {natural_ink}"
+                );
+            }
+            for chr in ['漢', 'あ'] {
+                let natural_advance = advance(&laid, chr);
+                let scaled_advance = advance(&spaced, chr);
+                assert!(
+                    (scaled_advance - natural_advance).abs() < 0.01,
+                    "{chr:?} advance moved to {scaled_advance} from {natural_advance}"
+                );
+                let natural_ink = ink_height(&laid, chr);
+                let scaled_ink = ink_height(&spaced, chr);
+                assert!(
+                    natural_ink > 0.0 && (scaled_ink - natural_ink).abs() < 0.01,
+                    "{chr:?} ink height moved to {scaled_ink} from {natural_ink}"
+                );
+            }
         })
         .textures_delta
         .clear();
