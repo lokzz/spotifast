@@ -3825,12 +3825,17 @@ fn body(
         credit_caption(app, ui, palette, viewport, found);
     }
     overlay_blocks(app, ui, palette, viewport);
-    if playing_timed.is_some() || app.lyrics_overlay.has_animating_block() {
+    if app.lyrics_overlay.has_animating_block() {
+        // Overlay motion paints at 60fps while any block animates,
+        // including its final margin collapse in `Gone` and even
+        // paused or showing unsynced lyrics.
+        ui.ctx()
+            .request_repaint_after(crate::lyrics_view::OVERLAY_FPS_RATE);
+    }
+    if playing_timed.is_some() {
         // The reference's position ticker runs at 50ms for both timed
         // pages (final_v4 Pages.js `useTrackPosition`); the synced
         // page kept 100ms here, which the timer and pause dots felt.
-        // The overlay shares that cadence while any block animates,
-        // even paused or showing unsynced lyrics.
         ui.ctx()
             .request_repaint_after(crate::lyrics_view::APP_FPS_RATE);
     }

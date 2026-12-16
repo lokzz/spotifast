@@ -17679,7 +17679,7 @@ impl App {
         let overlay = self
             .lyrics_overlay
             .has_animating_block()
-            .then_some(crate::lyrics_view::APP_FPS_RATE);
+            .then_some(crate::lyrics_view::OVERLAY_FPS_RATE);
         // No wait while a list is on its way: its answer wakes the logic.
         let soloist = (self.soloist_device_retry_soon()
             && self.is_connected()

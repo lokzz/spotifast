@@ -1242,9 +1242,12 @@ impl OverlayBlock {
     }
 }
 
-/// The app frame cadence: 20 fps, matching the timed-lyrics position
-/// ticker and the overlay's animation clock.
+/// The timed-lyrics position ticker cadence: 20 fps.
 pub(crate) const APP_FPS_RATE: Duration = Duration::from_millis(50);
+
+/// The fetch overlay's motion cadence: 60 fps, the same 16 ms step the
+/// lyric animations use, while any block is still painting motion.
+pub(crate) const OVERLAY_FPS_RATE: Duration = Duration::from_millis(16);
 
 /// The fetch overlay: one block per session, fed purely by sweep events.
 /// The view reads blocks and clocks; this type owns the lifecycle timings
@@ -1652,11 +1655,11 @@ impl OverlayManager {
     }
 
     /// Whether any block still animates or advances through a lifecycle
-    /// hold; a block in `Gone` only waits to drop and paints no motion.
+    /// hold. A `Gone` block keeps its margin collapsing over
+    /// `animation_ms`; `tick` drops it only once that window passes, so
+    /// every block still in the list is painting motion.
     pub fn has_animating_block(&self) -> bool {
-        self.blocks
-            .iter()
-            .any(|block| block.phase != OverlayPhase::Gone)
+        !self.blocks.is_empty()
     }
 
     /// Whether any block currently holds the green/header animation slot.
@@ -2602,7 +2605,10 @@ mod tests {
         assert!(manager.has_animating_block(), "header ghosts still animate");
         manager.tick(6300);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
-        assert!(!manager.has_animating_block(), "gone block still active");
+        assert!(manager.has_animating_block(), "gone collapse still animates");
+        manager.tick(6599);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
+        assert!(manager.has_animating_block(), "gone collapse still animates");
         manager.tick(6600);
         assert!(manager.blocks.is_empty());
         assert!(!manager.has_animating_block(), "dropped block still active");
