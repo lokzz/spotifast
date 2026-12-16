@@ -13,6 +13,8 @@ pub const RESTORE_FOR: Duration = Duration::from_secs(2);
 pub const SONGS_NEED_WIDTH: f32 = 300.0;
 /// The songs shown while the column is folded.
 pub const FOLDED_SONGS: usize = 4;
+/// How many of Spotify's top songs may earn a direct-match promotion.
+pub const DIRECT_MATCH_DEPTH: usize = 3;
 
 /// Where the keyboard is in the palette.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -403,8 +405,53 @@ fn levenshtein(a: &str, b: &str) -> usize {
     previous[b.len()]
 }
 
-/// Final rule: an artist whose name is close enough, then a consensus artist
-/// when the two signals name different artists, then Spotify's first song.
+/// 0 for an exact title match, 1 for an exact artist match, 2 otherwise.
+/// Both sides are compared through [`normalise`].
+fn direct_match_rank(query: &str, track: &Track) -> u8 {
+    if normalise(&track.name) == query {
+        0
+    } else if track
+        .artists
+        .iter()
+        .any(|artist| normalise(&artist.name) == query)
+    {
+        1
+    } else {
+        2
+    }
+}
+
+/// Promote exact matches within Spotify's first [`DIRECT_MATCH_DEPTH`] songs:
+/// title matches first, then artist matches, each in Spotify order. Every
+/// other song keeps its Spotify order.
+pub fn prioritise(query: &str, results: &mut SearchResults) {
+    let query = normalise(query.trim());
+    if query.is_empty() {
+        return;
+    }
+    let Some(page) = results.tracks.as_mut() else {
+        return;
+    };
+    let depth = page.items.len().min(DIRECT_MATCH_DEPTH);
+    let mut sources: Vec<Option<Track>> = std::mem::take(&mut page.items)
+        .into_iter()
+        .map(Some)
+        .collect();
+    let mut order: Vec<usize> = (0..sources.len()).collect();
+    order[..depth].sort_by_key(|&index| {
+        sources[index]
+            .as_ref()
+            .map_or(2, |track| direct_match_rank(&query, track))
+    });
+    page.items = order
+        .into_iter()
+        .filter_map(|index| sources[index].take())
+        .collect();
+}
+
+/// Final rule: an exact title match in Spotify's top songs, then an artist
+/// whose name is close enough, then a consensus artist when the two signals
+/// name different artists, then Spotify's first song.
 pub fn best_bet(query: &str, results: &SearchResults) -> Option<BestBet> {
     let tracks: &[Track] = results
         .tracks
@@ -417,6 +464,13 @@ pub fn best_bet(query: &str, results: &SearchResults) -> Option<BestBet> {
     let query = normalise(query.trim());
     if query.is_empty() {
         return None;
+    }
+    if let Some(track) = tracks
+        .iter()
+        .take(DIRECT_MATCH_DEPTH)
+        .find(|track| direct_match_rank(&query, track) == 0)
+    {
+        return Some(BestBet::Track(track.clone()));
     }
     let threshold = if query.chars().count() < 5 {
         0.60
@@ -755,6 +809,127 @@ mod tests {
         assert_eq!(
             best_bet("portishead", &found),
             Some(BestBet::Artist(artist("Portishead")))
+        );
+    }
+
+    fn ordered(found: &SearchResults, query: &str) -> Vec<String> {
+        let mut found = found.clone();
+        prioritise(query, &mut found);
+        found
+            .tracks
+            .expect("tracks")
+            .items
+            .into_iter()
+            .map(|track| format!("{} / {}", track.name, track.artist_names()))
+            .collect()
+    }
+
+    #[test]
+    fn exact_title_match_outranks_exact_artist_match() {
+        let found = results(
+            vec![
+                song("Glory Box", "Portishead"),
+                song("Portishead", "Nobody"),
+            ],
+            vec![artist("Portishead")],
+        );
+        assert_eq!(
+            ordered(&found, "PORTISHEAD"),
+            vec!["Portishead / Nobody", "Glory Box / Portishead"]
+        );
+        assert_eq!(
+            best_bet("PORTISHEAD", &found),
+            Some(BestBet::Track(song("Portishead", "Nobody")))
+        );
+    }
+
+    #[test]
+    fn direct_match_priority_stops_after_the_spotify_top_three() {
+        let found = results(
+            vec![
+                song("Warmup", "Nobody"),
+                song("Song", "Target"),
+                song("Filler", "Nobody"),
+                song("Target", "Late"),
+            ],
+            vec![artist("Target")],
+        );
+        assert_eq!(
+            ordered(&found, "target"),
+            vec![
+                "Song / Target",
+                "Warmup / Nobody",
+                "Filler / Nobody",
+                "Target / Late",
+            ]
+        );
+        assert_eq!(
+            best_bet("target", &found),
+            Some(BestBet::Artist(artist("Target")))
+        );
+    }
+
+    #[test]
+    fn exact_title_match_ignores_case_spacing_and_punctuation() {
+        let found = results(
+            vec![
+                song("Warmup", "Nobody"),
+                song("  bOhEmIaN   RhApSoDy! ", "Queen"),
+            ],
+            vec![],
+        );
+        assert_eq!(
+            ordered(&found, "Bohemian Rhapsody"),
+            vec!["  bOhEmIaN   RhApSoDy!  / Queen", "Warmup / Nobody"]
+        );
+        assert_eq!(
+            best_bet("BOHEMIAN RHAPSODY", &found),
+            Some(BestBet::Track(song(
+                "  bOhEmIaN   RhApSoDy! ",
+                "Queen"
+            )))
+        );
+    }
+
+    #[test]
+    fn direct_matches_keep_their_spotify_order_within_each_group() {
+        let found = results(
+            vec![
+                song("Target!", "First"),
+                song("Song", "Target"),
+                song("target", "Second"),
+            ],
+            vec![],
+        );
+        assert_eq!(
+            ordered(&found, "target"),
+            vec![
+                "Target! / First",
+                "target / Second",
+                "Song / Target",
+            ]
+        );
+    }
+
+    #[test]
+    fn songs_without_a_direct_match_keep_spotify_order() {
+        let found = results(
+            vec![
+                song("First", "Alpha"),
+                song("Second", "Beta"),
+                song("Third", "Gamma"),
+                song("Fourth", "Delta"),
+            ],
+            vec![],
+        );
+        assert_eq!(
+            ordered(&found, "zzz"),
+            vec![
+                "First / Alpha",
+                "Second / Beta",
+                "Third / Gamma",
+                "Fourth / Delta",
+            ]
         );
     }
 

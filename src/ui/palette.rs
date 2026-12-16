@@ -79,7 +79,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let box_rect = geometry(ctx.content_rect());
     let width = box_rect.width();
     let height = box_rect.height();
-    let results = app.quick_search.results.clone();
+    let results = app.quick_search.results.clone().map(|mut results| {
+        quick_search::prioritise(&app.quick_search.query, &mut results);
+        results
+    });
     let best = results
         .as_ref()
         .and_then(|results| quick_search::best_bet(&app.quick_search.query, results));
