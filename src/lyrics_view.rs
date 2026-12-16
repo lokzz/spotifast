@@ -9,6 +9,7 @@
 
 use std::collections::HashSet;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use crate::lyrics::{FetchedLyrics, KaraokeLine, LyricsMode, SlotLine, is_pause_text};
 
@@ -1241,6 +1242,10 @@ impl OverlayBlock {
     }
 }
 
+/// The app frame cadence: 20 fps, matching the timed-lyrics position
+/// ticker and the overlay's animation clock.
+pub(crate) const APP_FPS_RATE: Duration = Duration::from_millis(50);
+
 /// The fetch overlay: one block per session, fed purely by sweep events.
 /// The view reads blocks and clocks; this type owns the lifecycle timings
 /// (holds, staggers, the serialized green/header sequence, TTL).
@@ -1644,6 +1649,14 @@ impl OverlayManager {
         self.blocks
             .iter_mut()
             .find(|block| block.session == session)
+    }
+
+    /// Whether any block still animates or advances through a lifecycle
+    /// hold; a block in `Gone` only waits to drop and paints no motion.
+    pub fn has_animating_block(&self) -> bool {
+        self.blocks
+            .iter()
+            .any(|block| block.phase != OverlayPhase::Gone)
     }
 
     /// Whether any block currently holds the green/header animation slot.
@@ -2570,6 +2583,29 @@ mod tests {
         // The block drops one deletion curve after the header left.
         manager.tick(8451);
         assert!(manager.blocks.is_empty());
+    }
+
+    #[test]
+    fn overlay_animation_is_active_until_the_block_is_gone() {
+        let mut manager = OverlayManager::default();
+        assert!(!manager.has_animating_block(), "empty overlay asked to repaint");
+        manager.apply(&started(7, OverlaySessionKind::CacheHit, 0), 1000);
+        assert!(manager.has_animating_block(), "spawned block is not active");
+        manager.tick(1500);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedWait);
+        manager.tick(4500);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedDespawn);
+        manager.tick(4500);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedHeaderHold);
+        manager.tick(5250);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
+        assert!(manager.has_animating_block(), "header ghosts still animate");
+        manager.tick(6300);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
+        assert!(!manager.has_animating_block(), "gone block still active");
+        manager.tick(6600);
+        assert!(manager.blocks.is_empty());
+        assert!(!manager.has_animating_block(), "dropped block still active");
     }
 
     /// The debug freeze holds a cache-hit block too: its wait, despawn,

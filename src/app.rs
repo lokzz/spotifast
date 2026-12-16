@@ -17676,6 +17676,10 @@ impl App {
         let pushed = self
             .remote_push_due()
             .map(|due| due.saturating_duration_since(Instant::now()));
+        let overlay = self
+            .lyrics_overlay
+            .has_animating_block()
+            .then_some(crate::lyrics_view::APP_FPS_RATE);
         // No wait while a list is on its way: its answer wakes the logic.
         let soloist = (self.soloist_device_retry_soon()
             && self.is_connected()
@@ -17686,7 +17690,7 @@ impl App {
                     SOLOIST_DEVICE_RETRY.saturating_sub(at.elapsed())
                 })
             });
-        [playing, pending, polling, timers, pushed, soloist]
+        [playing, pending, polling, timers, pushed, overlay, soloist]
             .into_iter()
             .flatten()
             .min()
