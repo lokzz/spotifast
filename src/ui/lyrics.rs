@@ -7057,10 +7057,11 @@ fn overlay_blocks_at(
         let fetching = block.phase == crate::lyrics_view::OverlayPhase::Fetching;
         let mut block_height = 0.0f32;
         // Header removal animates like the rows: footer, query line and
-        // fetching line ghost out bottom-up, staggered 250ms, each
-        // collapsing and sliding up over the deletion curve instead
-        // of snapping away at its step. In the reference they are
-        // deleting line elements exactly like provider rows.
+        // fetching line ghost out bottom-up, staggered
+        // OVERLAY_HEADER_STEP_MS, each collapsing and sliding up over
+        // the deletion curve instead of snapping away at its step. In
+        // the reference they are deleting line elements exactly like
+        // provider rows.
         let header_progress = |step: u64| -> f32 {
             if !matches!(
                 block.phase,
@@ -7069,7 +7070,8 @@ fn overlay_blocks_at(
             ) {
                 return 0.0;
             }
-            let start = block.phase_at_ms + (step + 1) * 250;
+            let start = block.phase_at_ms
+                + (step + 1) * crate::lyrics_view::OVERLAY_HEADER_STEP_MS;
             if now_ms < start {
                 0.0
             } else {
@@ -8083,7 +8085,7 @@ mod tests {
             0,
         );
         // Walk the lifecycle: Done hold -> reds (none) -> slot ->
-        // hits -> 1.75s header hold -> header removal.
+        // hits -> 750ms header hold -> header removal.
         for now in [2000u64, 2100, 2200, 4150] {
             app.lyrics_overlay.tick(now);
         }
@@ -8131,7 +8133,7 @@ mod tests {
             }
             texts
         };
-        // Just after the footer step (removal + 250ms): footer
+        // Just after the footer step (removal + 150ms + 60ms): footer
         // ghosting but present, query and fetching lines untouched.
         // Measured against the settled footer: it has slid up and lost
         // opacity, and keeps moving up and fading as the step runs.
@@ -8178,11 +8180,12 @@ mod tests {
             }
             found
         };
+        let step = crate::lyrics_view::OVERLAY_HEADER_STEP_MS;
         app.lyrics_overlay.tick(removal_start);
         let settled_footer = footer_at(&mut app, removal_start).expect("footer before its step");
-        app.lyrics_overlay.tick(removal_start + 310);
+        app.lyrics_overlay.tick(removal_start + step + 60);
         let ghosting_footer =
-            footer_at(&mut app, removal_start + 310).expect("footer mid-ghost at its step");
+            footer_at(&mut app, removal_start + step + 60).expect("footer mid-ghost at its step");
         assert!(
             ghosting_footer.1 > 180,
             "the footer snapped away at its removal step instead of ghosting: alpha {}",
@@ -8194,7 +8197,7 @@ mod tests {
             settled_footer.0,
             ghosting_footer.0
         );
-        let at_first_step = texts_at(&mut app, removal_start + 310);
+        let at_first_step = texts_at(&mut app, removal_start + step + 60);
         for wanted in ["Finished!", "Query:", "Fetching providers"] {
             assert!(
                 at_first_step.iter().any(|text| text.contains(wanted)),
@@ -8229,7 +8232,7 @@ mod tests {
             fading_footer.1
         );
         // After the last ghost's curve ends the block drops whole.
-        let mut end = removal_start + 750 + 1500 + 100;
+        let mut end = removal_start + crate::lyrics_view::OVERLAY_HEADER_FINISH_MS + 1500 + 100;
         loop {
             app.lyrics_overlay.tick(end);
             if app.lyrics_overlay.blocks.is_empty() || end > removal_start + 6000 {
