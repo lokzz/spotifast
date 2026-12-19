@@ -7277,11 +7277,10 @@ fn overlay_blocks_at(
                     },
                 );
             }
-            let rect = painter.galley(
-                pos2(x + OVERLAY_MARKER_SIZE + OVERLAY_MARKER_GAP, row_y),
-                painter.layout_job(job),
-                faded,
-            );
+            let text_pos = pos2(x + OVERLAY_MARKER_SIZE + OVERLAY_MARKER_GAP, row_y);
+            let galley = painter.layout_job(job);
+            let rect = Rect::from_min_size(text_pos, galley.size());
+            painter.galley(text_pos, galley, faded);
             if block.displayed_id.as_deref() == Some(row.id.as_str()) {
                 // The picked row's underline covers its provider
                 // display name only (the name actually painted, whose
@@ -7604,6 +7603,7 @@ fn overlay_row_pieces(
 
 /// One overlay row's plain text (all pieces joined): used by tests and
 /// diagnostics.
+#[cfg(test)]
 fn overlay_row_parts(
     row: &crate::lyrics_view::OverlayRow,
     display_name: &str,
