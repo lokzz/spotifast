@@ -1107,6 +1107,11 @@ pub struct LyricsRequest {
     /// painting request joins that overlay block (relabelled) instead of
     /// opening a second one. `None` opens a fresh session.
     pub promote_session: Option<u64>,
+    /// Lowercase provider ids the client already knows for this track and
+    /// slot: stored result ids plus every tried ledger id for the slot
+    /// (`fetch.js:860-868` `_knownIds`). Sent as `known` in the sweep body
+    /// and kept out of the overlay rows and found count.
+    pub known_ids: Vec<String>,
     /// Provider ids this track's ledger already tried and missed (fresh
     /// stamps): a seeded cache block lists them as its red rows after the
     /// found ones, as the reference's cached payload rows do.
@@ -5388,6 +5393,7 @@ impl Worker {
                     reason: request.reason,
                     generation: session,
                     promote_session: None,
+                    known_ids: request.known_ids.clone(),
                     known_misses: Vec::new(),
                     known_tempo: request.known_tempo,
                     tempo_pinned: request.tempo_pinned,
@@ -7654,6 +7660,13 @@ struct SweepTranslator<'a> {
     server_version: String,
     seen_try: Vec<String>,
     seen_outcome: Vec<String>,
+    /// Providers already known for this track and slot: their stored data
+    /// still ingests, but they add no overlay rows and do not count as
+    /// fresh found hits (`ProviderServer.js:281-350`).
+    known: Vec<String>,
+    /// Providers whose roster modes exclude the requested slot: their
+    /// frames are hidden from the overlay.
+    unsupported: Vec<String>,
     stored: Vec<crate::lyrics::FetchedLyrics>,
     done_seen: bool,
     done_answers: Option<DoneAnswers>,
@@ -7664,8 +7677,19 @@ impl<'a> SweepTranslator<'a> {
         use crate::lyrics_server::WireEvent;
         use crate::lyrics_view::LyricsSweepEvent;
         let session = self.session;
+        let id_lower = event.id().map(str::to_ascii_lowercase);
+        if id_lower
+            .as_ref()
+            .is_some_and(|id| self.unsupported.contains(id))
+        {
+            return;
+        }
+        let is_known = id_lower
+            .as_ref()
+            .is_some_and(|id| self.known.contains(id));
         // An outcome must never reach the overlay before its try.
         if event.is_outcome()
+            && !is_known
             && let Some(id) = event.id()
             && !self.seen_try.iter().any(|seen| seen == id)
         {
@@ -7677,12 +7701,18 @@ impl<'a> SweepTranslator<'a> {
         }
         match event {
             WireEvent::Try { id } => {
+                if is_known {
+                    return;
+                }
                 if !self.seen_try.contains(&id) {
                     self.seen_try.push(id.clone());
                 }
                 self.pump.progress(LyricsSweepEvent::Try { session, id });
             }
             WireEvent::Stage { id, n, total, name } => {
+                if is_known {
+                    return;
+                }
                 self.pump.progress(LyricsSweepEvent::Stage {
                     session,
                     id,
@@ -7707,6 +7737,7 @@ impl<'a> SweepTranslator<'a> {
                     false,
                     cached,
                     self.prefetch,
+                    is_known,
                     &self.uri.clone(),
                     &self.cache_dir.clone(),
                     &self.server_version.clone(),
@@ -7724,6 +7755,7 @@ impl<'a> SweepTranslator<'a> {
                     true,
                     false,
                     self.prefetch,
+                    is_known,
                     &self.uri.clone(),
                     &self.cache_dir.clone(),
                     &self.server_version.clone(),
@@ -7732,20 +7764,26 @@ impl<'a> SweepTranslator<'a> {
             }
             WireEvent::Miss { id, .. } => {
                 self.seen_outcome.push(id.clone());
-                self.pump.progress(LyricsSweepEvent::MissRow {
-                    session,
-                    id,
-                });
+                if !is_known {
+                    self.pump.progress(LyricsSweepEvent::MissRow {
+                        session,
+                        id,
+                    });
+                }
             }
             WireEvent::LateDropped { id, .. } => {
                 self.seen_outcome.push(id.clone());
-                self.pump.progress(LyricsSweepEvent::MissRow {
-                    session,
-                    id,
-                });
+                if !is_known {
+                    self.pump.progress(LyricsSweepEvent::MissRow {
+                        session,
+                        id,
+                    });
+                }
             }
             WireEvent::Parked { id } => {
-                self.pump.progress(LyricsSweepEvent::Parked { session, id });
+                if !is_known {
+                    self.pump.progress(LyricsSweepEvent::Parked { session, id });
+                }
             }
             WireEvent::Done { .. } => {
                 self.done_seen = true;
@@ -7761,10 +7799,15 @@ impl<'a> SweepTranslator<'a> {
     }
 
     /// The ids with a validated stored result, for the settled footer.
+    /// Known and unsupported providers do not count as fresh hits.
     fn found_ids(&self) -> Vec<String> {
         self.stored
             .iter()
             .filter_map(|result| result.source_id.clone())
+            .filter(|id| {
+                let lower = id.to_ascii_lowercase();
+                !self.known.contains(&lower) && !self.unsupported.contains(&lower)
+            })
             .collect()
     }
 
@@ -7780,6 +7823,10 @@ impl<'a> SweepTranslator<'a> {
         }
         let found_ids = self.found_ids();
         for id in queue {
+            let lower = id.to_ascii_lowercase();
+            if self.known.contains(&lower) || self.unsupported.contains(&lower) {
+                continue;
+            }
             if !self.seen_outcome.contains(id) && !found_ids.contains(id) {
                 if !self.seen_try.contains(id) {
                     self.pump.progress(LyricsSweepEvent::Try {
@@ -7844,18 +7891,41 @@ async fn run_server_sweep(
     // `prefetch`, a track change `songChange`, a find `request=one` /
     // `request=all`. Nothing here invents one.
     let reason = request.reason;
+    let known: Vec<String> = request
+        .known_ids
+        .iter()
+        .map(|id| id.to_ascii_lowercase())
+        .collect();
+    // Only providers the track has not already seen get overlay rows, so
+    // the block's total counts the visible ones (`fetch.js:181-184`).
+    let visible_count = |queue: &[String]| {
+        queue
+            .iter()
+            .filter(|id| !known.contains(&id.to_ascii_lowercase()))
+            .count()
+    };
+    // Standalone find/find-one-more blocks stay notification-only when
+    // every provider is already known locally (`fetch.js:435-447`).
+    let standalone_find = matches!(
+        request.reason,
+        crate::lyrics_view::FetchReason::RequestAll
+            | crate::lyrics_view::FetchReason::RequestOne
+    );
     // A request that already knows its queue needs nothing from the roster:
     // open the overlay's session before the lookups so its header is up
     // while they run.
     if let Some(queue) = &request.queue {
-        pump.progress(LyricsSweepEvent::SessionStarted {
-            session,
-            kind,
-            queue_size: queue.len(),
-            reason,
-            title: request.query.title.clone(),
-            artist: request.query.artist.clone(),
-        });
+        let visible = visible_count(queue);
+        if !(standalone_find && visible == 0) {
+            pump.progress(LyricsSweepEvent::SessionStarted {
+                session,
+                kind,
+                queue_size: visible,
+                reason,
+                title: request.query.title.clone(),
+                artist: request.query.artist.clone(),
+            });
+        }
     }
     let (meta, roster, _from_cache) = match crate::lyrics_server::fetch_prep(http, config).await {
         Ok(prep) => prep,
@@ -7881,17 +7951,21 @@ async fn run_server_sweep(
                     .cloned()
                     .collect()
             });
-            if request.queue.is_none() {
+            let failed_visible = visible_count(&failed_queue);
+            if request.queue.is_none() && !(standalone_find && failed_visible == 0) {
                 pump.progress(LyricsSweepEvent::SessionStarted {
                     session,
                     kind,
-                    queue_size: failed_queue.len(),
+                    queue_size: failed_visible,
                     reason,
                     title: request.query.title.clone(),
                     artist: request.query.artist.clone(),
                 });
             }
             for id in &failed_queue {
+                if known.contains(&id.to_ascii_lowercase()) {
+                    continue;
+                }
                 pump.progress(LyricsSweepEvent::Try {
                     session,
                     id: id.clone(),
@@ -7919,10 +7993,13 @@ async fn run_server_sweep(
     let queue = request
         .queue
         .clone()
-        .unwrap_or_else(|| config.merged_queue(&roster));
+        .unwrap_or_else(|| config.queue_for_slot(&roster, request.slot));
     if queue.is_empty() {
         return LyricsFetchOutcome::Fallback;
     }
+    // A standalone find with no visible rows stays notification-only, even
+    // if the disk seed answers (`fetch.js:435-447`).
+    let open_block = !(standalone_find && visible_count(&queue) == 0);
     // Best effort: tell the server our values so its cache follows them.
     // An unchanged configuration is not sent again before every sweep.
     let _ = crate::lyrics_server::push_config_once(http, config, &queue).await;
@@ -8004,7 +8081,9 @@ async fn run_server_sweep(
         }
     };
     let finish_cache = |pump: &LyricsPump, stored: &[crate::lyrics::FetchedLyrics]| {
-        emit_cache_block(pump, stored);
+        if open_block {
+            emit_cache_block(pump, stored);
+        }
         if promoted_now(pump) {
             promote_paint(pump, stored);
         }
@@ -8036,14 +8115,27 @@ async fn run_server_sweep(
         return LyricsFetchOutcome::Done(stored);
     }
     let sweep_queue: Vec<String> = queue.clone();
+    // Providers whose roster modes exclude the requested slot are already
+    // left out of the request queue; hide any frame that still arrives for
+    // one of them from the overlay too.
+    let unsupported: Vec<String> = wanted
+        .map(|slot| {
+            roster
+                .iter()
+                .filter(|provider| !provider.supports_mode(slot))
+                .map(|provider| provider.id.to_ascii_lowercase())
+                .collect()
+        })
+        .unwrap_or_default();
     // A request that already knew its queue opened the session before
     // the lookups; starting it again here is a duplicate the manager
     // drops, so only a roster-derived queue starts the session here.
-    if request.queue.is_none() {
+    if request.queue.is_none() && open_block {
+        let visible = visible_count(&sweep_queue);
         pump.progress(LyricsSweepEvent::SessionStarted {
             session,
             kind,
-            queue_size: sweep_queue.len(),
+            queue_size: visible,
             reason,
             title: request.query.title.clone(),
             artist: request.query.artist.clone(),
@@ -8053,6 +8145,7 @@ async fn run_server_sweep(
         uri: request.uri.clone(),
         info: crate::lyrics_server::track_info(&request.uri, &request.query),
         queue: sweep_queue.clone(),
+        known: known.clone(),
         slot: wanted.map(|mode| mode.name().to_string()),
         stop_on_hit: request.stop_on_hit,
         // Server-mode prefetches are warm-only (`fetch.js:198-208`,
@@ -8090,6 +8183,8 @@ async fn run_server_sweep(
         server_version: meta.server_version.clone(),
         seen_try: Vec::new(),
         seen_outcome: Vec::new(),
+        known,
+        unsupported,
         stored,
         done_seen: false,
         done_answers,
@@ -8147,6 +8242,7 @@ fn ingest_stored(
     late: bool,
     cached: bool,
     prefetch: bool,
+    hidden: bool,
     _uri: &str,
     _cache_dir: &std::path::Path,
     _server_version: &str,
@@ -8165,25 +8261,29 @@ fn ingest_stored(
                     Some(result) => {
                         let slots = filled_modes(&result);
                         stored.push(result);
-                        pump.progress(if late {
-                            LyricsSweepEvent::LateRow {
-                                session,
-                                id: id.to_string(),
-                                slots,
-                            }
-                        } else {
-                            LyricsSweepEvent::StoredRow {
-                                session,
-                                id: id.to_string(),
-                                slots,
-                            }
-                        });
+                        if !hidden {
+                            pump.progress(if late {
+                                LyricsSweepEvent::LateRow {
+                                    session,
+                                    id: id.to_string(),
+                                    slots,
+                                }
+                            } else {
+                                LyricsSweepEvent::StoredRow {
+                                    session,
+                                    id: id.to_string(),
+                                    slots,
+                                }
+                            });
+                        }
                     }
                     None => {
-                        pump.progress(LyricsSweepEvent::MissRow {
-                            session,
-                            id: id.to_string(),
-                        });
+                        if !hidden {
+                            pump.progress(LyricsSweepEvent::MissRow {
+                                session,
+                                id: id.to_string(),
+                            });
+                        }
                     }
                 }
             }
@@ -8194,6 +8294,42 @@ fn ingest_stored(
                     .iter()
                     .filter_map(|slot| crate::lyrics::LyricsMode::from_name(slot))
                     .collect();
+                if !hidden {
+                    pump.progress(if late {
+                        LyricsSweepEvent::LateRow {
+                            session,
+                            id: id.to_string(),
+                            slots,
+                        }
+                    } else {
+                        LyricsSweepEvent::StoredRow {
+                            session,
+                            id: id.to_string(),
+                            slots,
+                        }
+                    });
+                }
+            }
+        }
+        return;
+    }
+    let Some(payload) = payload else {
+        if !hidden {
+            pump.progress(LyricsSweepEvent::MissRow {
+                session,
+                id: id.to_string(),
+            });
+        }
+        return;
+    };
+    match crate::lyrics::FetchedLyrics::from_server_payload(&payload, id) {
+        Some(result) => {
+            // No disk write: only the displayed provider is persisted,
+            // by the app on track change (`LyricCache.js:93-114`).
+            let slots = filled_modes(&result);
+            pump.stored(result.clone(), cached, late);
+            stored.push(result);
+            if !hidden {
                 pump.progress(if late {
                     LyricsSweepEvent::LateRow {
                         session,
@@ -8209,41 +8345,13 @@ fn ingest_stored(
                 });
             }
         }
-        return;
-    }
-    let Some(payload) = payload else {
-        pump.progress(LyricsSweepEvent::MissRow {
-            session,
-            id: id.to_string(),
-        });
-        return;
-    };
-    match crate::lyrics::FetchedLyrics::from_server_payload(&payload, id) {
-        Some(result) => {
-            // No disk write: only the displayed provider is persisted,
-            // by the app on track change (`LyricCache.js:93-114`).
-            let slots = filled_modes(&result);
-            pump.stored(result.clone(), cached, late);
-            stored.push(result);
-            pump.progress(if late {
-                LyricsSweepEvent::LateRow {
-                    session,
-                    id: id.to_string(),
-                    slots,
-                }
-            } else {
-                LyricsSweepEvent::StoredRow {
-                    session,
-                    id: id.to_string(),
-                    slots,
-                }
-            });
-        }
         None => {
-            pump.progress(LyricsSweepEvent::MissRow {
-                session,
-                id: id.to_string(),
-            });
+            if !hidden {
+                pump.progress(LyricsSweepEvent::MissRow {
+                    session,
+                    id: id.to_string(),
+                });
+            }
         }
     }
 }
@@ -12657,6 +12765,8 @@ mod tests {
             server_version: "1.0.0".to_string(),
             seen_try: Vec::new(),
             seen_outcome: Vec::new(),
+            known: Vec::new(),
+            unsupported: Vec::new(),
             stored: Vec::new(),
             done_seen: false,
             done_answers: None,
@@ -12783,6 +12893,8 @@ mod tests {
             server_version: "1.0.0".to_string(),
             seen_try: Vec::new(),
             seen_outcome: Vec::new(),
+            known: Vec::new(),
+            unsupported: Vec::new(),
             stored: Vec::new(),
             done_seen: false,
             done_answers: None,

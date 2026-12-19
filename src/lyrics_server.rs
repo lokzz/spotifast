@@ -234,6 +234,30 @@ impl ServerConfig {
         }
         queue
     }
+
+    /// The sweep queue for `slot`: [`Self::merged_queue`] minus roster
+    /// providers whose declared `modes` exclude the slot. With no slot, or
+    /// a provider whose roster entry declares no modes, the queue is
+    /// unchanged (`fetch.js:876-888` `_desiredQueue`).
+    pub fn queue_for_slot(
+        &self,
+        roster: &[RosterProvider],
+        slot: Option<crate::lyrics::LyricsMode>,
+    ) -> Vec<String> {
+        let queue = self.merged_queue(roster);
+        let Some(slot) = slot else {
+            return queue;
+        };
+        queue
+            .into_iter()
+            .filter(|id| {
+                roster
+                    .iter()
+                    .find(|provider| &provider.id == id)
+                    .is_none_or(|provider| provider.supports_mode(slot))
+            })
+            .collect()
+    }
 }
 
 /// Stable digest of one provider's user-editable settings, credentials
@@ -312,9 +336,11 @@ pub struct RosterConfigItem {
     pub hint: Option<String>,
 }
 
-/// One roster provider: id, display name, description, transports and
-/// config schema. The roster declares no per-provider slots, so mode tabs
-/// cannot be derived from it.
+/// One roster provider: id, display name, description, transports, config
+/// schema and the slots it supports. `modes` is the server's declared
+/// subset of `karaoke`, `synced` and `unsynced` (`ProviderFields.js:120`);
+/// an empty list means an older server that declared none, so the client
+/// keeps its previous all-slots behaviour.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RosterProvider {
@@ -325,6 +351,21 @@ pub struct RosterProvider {
     pub transport: Vec<String>,
     #[serde(default)]
     pub config: Vec<RosterConfigItem>,
+    #[serde(default)]
+    pub modes: Vec<String>,
+}
+
+impl RosterProvider {
+    /// Whether this provider supports `mode`. When the roster declared
+    /// `modes`, that list is authoritative over the client's static copy
+    /// (`fetch.js:876-888`); without declared modes every slot is allowed.
+    pub fn supports_mode(&self, mode: crate::lyrics::LyricsMode) -> bool {
+        self.modes.is_empty()
+            || self
+                .modes
+                .iter()
+                .any(|declared| declared.eq_ignore_ascii_case(mode.name()))
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -414,6 +455,11 @@ pub struct SweepBody {
     pub uri: String,
     pub info: serde_json::Value,
     pub queue: Vec<String>,
+    /// Lowercase provider ids the client already knows for this track and
+    /// slot (stored results plus tried ledger). They stay in `queue` for
+    /// the server cache, but a cached hit from one never stops a find-one
+    /// (`ProviderServer.js:403-407`, `core/sweep.js`).
+    pub known: Vec<String>,
     /// The wanted slot's wire name, or `None` for auto.
     pub slot: Option<String>,
     pub stop_on_hit: bool,
@@ -453,6 +499,7 @@ impl SweepBody {
             "uri": self.uri,
             "info": self.info,
             "queue": self.queue,
+            "known": self.known,
             "slot": self.slot,
             "stopOnHit": self.stop_on_hit,
             "prefetch": self.prefetch,
@@ -977,6 +1024,7 @@ mod tests {
             uri: "spotify:track:x".to_string(),
             info: serde_json::json!({}),
             queue: vec!["spotify".to_string()],
+            known: Vec::new(),
             slot: None,
             stop_on_hit: true,
             prefetch: false,
@@ -1030,6 +1078,59 @@ mod tests {
         assert_eq!(config.merged_queue(&roster), ["c", "a"]);
         config.providers = vec!["b".to_string()];
         assert_eq!(config.merged_queue(&roster), ["a", "c"]);
+    }
+
+    /// Roster-declared modes filter the queue per slot (providers without
+    /// declared modes keep the old all-slots fallback), and the known list
+    /// rides in the sweep body.
+    #[test]
+    fn roster_modes_filter_the_queue_and_known_rides_in_the_body() {
+        use crate::lyrics::LyricsMode;
+        let roster = vec![
+            RosterProvider {
+                id: "karaokeonly".to_string(),
+                modes: vec!["karaoke".to_string()],
+                ..RosterProvider::default()
+            },
+            RosterProvider {
+                id: "legacy".to_string(),
+                ..RosterProvider::default()
+            },
+            RosterProvider {
+                id: "lrclib".to_string(),
+                modes: vec!["synced".to_string(), "unsynced".to_string()],
+                ..RosterProvider::default()
+            },
+        ];
+        let config = ServerConfig::default();
+        assert_eq!(
+            config.queue_for_slot(&roster, Some(LyricsMode::Karaoke)),
+            ["karaokeonly", "legacy"]
+        );
+        assert_eq!(
+            config.queue_for_slot(&roster, Some(LyricsMode::Synced)),
+            ["legacy", "lrclib"]
+        );
+        assert_eq!(
+            config.queue_for_slot(&roster, None),
+            ["karaokeonly", "legacy", "lrclib"]
+        );
+        let body = SweepBody {
+            uri: "spotify:track:x".to_string(),
+            info: serde_json::json!({}),
+            queue: vec!["lrclib".to_string()],
+            known: vec!["lrclib".to_string()],
+            slot: Some("karaoke".to_string()),
+            stop_on_hit: true,
+            prefetch: false,
+            budget_ms: BUDGET_MS,
+            park_ms: PARK_MS,
+            sweep_id: "s1".to_string(),
+        };
+        assert_eq!(
+            body.request_json(&config, None)["known"],
+            serde_json::json!(["lrclib"])
+        );
     }
 
     #[test]
@@ -1120,6 +1221,7 @@ mod tests {
                 },
             ),
             queue: vec!["lrclib".to_string(), "slow".to_string()],
+            known: Vec::new(),
             slot: None,
             stop_on_hit: true,
             prefetch: false,

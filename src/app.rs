@@ -5647,13 +5647,14 @@ impl App {
         }
     }
 
-    /// The providers worth sweeping for `slot`: the merged roster minus
+    /// The providers worth sweeping for `slot`: the merged roster for the
+    /// slot (providers whose declared modes exclude it are left out) minus
     /// conclusive ones (a stored result) and ones whose miss stamp for
     /// the slot is younger than ten minutes.
     pub fn lyrics_untried_queue(&self, slot: Option<crate::lyrics::LyricsMode>) -> Vec<String> {
         let merged = self
             .lyrics_server_config()
-            .merged_queue(&self.lyrics_roster);
+            .queue_for_slot(&self.lyrics_roster, slot);
         let slot_key = slot.unwrap_or(crate::lyrics::LyricsMode::Synced);
         merged
             .into_iter()
@@ -5674,18 +5675,63 @@ impl App {
     }
 
     /// The provider list a server sweep carries: every enabled provider for
-    /// the track, in order. The server owns its result/miss cache and only
-    /// runs what it has not seen, so the client never shrinks the list for
-    /// it (the reference's `_desiredQueue`). `None` when the roster is not
-    /// known yet, so the server merges its own.
-    pub fn lyrics_sweep_queue(&self) -> Option<Vec<String>> {
+    /// the requested `slot`, in order (providers whose declared roster
+    /// `modes` exclude the slot are filtered out, `fetch.js:876-888`). The
+    /// server owns its result/miss cache and only runs what it has not
+    /// seen, so the client never shrinks the list for it (the reference's
+    /// `_desiredQueue`). `None` when the roster is not known yet, so the
+    /// server merges its own.
+    pub fn lyrics_sweep_queue(
+        &self,
+        slot: Option<crate::lyrics::LyricsMode>,
+    ) -> Option<Vec<String>> {
         if self.lyrics_roster.is_empty() {
             return None;
         }
         Some(
             self.lyrics_server_config()
-                .merged_queue(&self.lyrics_roster),
+                .queue_for_slot(&self.lyrics_roster, slot),
         )
+    }
+
+    /// Providers the client already knows for `uri` and `slot`: stored
+    /// result ids plus every tried ledger id for the slot (the slot
+    /// defaults to synced when auto), lowercased and deduplicated. Sent to
+    /// the server as `known` and hidden from the overlay rows
+    /// (`fetch.js:860-868` `_knownIds`).
+    pub fn lyrics_known_ids(
+        &self,
+        uri: &str,
+        slot: Option<crate::lyrics::LyricsMode>,
+    ) -> Vec<String> {
+        let track = if self.lyrics_uri.as_deref() == Some(uri) {
+            &self.lyrics_track
+        } else if let Some(held) = self.lyrics_tracks.get(uri) {
+            held
+        } else if self.lyrics_uri.is_none() {
+            &self.lyrics_track
+        } else {
+            return Vec::new();
+        };
+        let scope = slot.unwrap_or(crate::lyrics::LyricsMode::Synced);
+        let mut ids: Vec<String> = Vec::new();
+        let mut push = |id: &str| {
+            let id = id.to_ascii_lowercase();
+            if !id.is_empty() && !ids.contains(&id) {
+                ids.push(id);
+            }
+        };
+        for result in &track.results {
+            if let Some(id) = result.source_id.as_deref() {
+                push(id);
+            }
+        }
+        for miss in &track.misses {
+            if miss.slot == scope {
+                push(&miss.id);
+            }
+        }
+        ids
     }
 
     /// Whether a sweep for the current track is still running (the
@@ -5842,6 +5888,7 @@ impl App {
                 _ => {}
             }
         }
+        let known_ids = self.lyrics_known_ids(&uri, slot);
         let known_misses = if prefetch {
             Vec::new()
         } else {
@@ -5872,6 +5919,7 @@ impl App {
             reason,
             generation,
             promote_session,
+            known_ids,
             known_misses,
             known_tempo,
             tempo_pinned,
@@ -5991,7 +6039,7 @@ impl App {
         // request). With it off there is no local provider to sweep, so the
         // ledger's untried set is all there is to ask.
         let queue = if self.settings.lyrics_server_enabled {
-            self.lyrics_sweep_queue()
+            self.lyrics_sweep_queue(Some(mode))
         } else {
             let untried = self.lyrics_untried_queue(Some(mode));
             if untried.is_empty() {
@@ -6070,7 +6118,7 @@ impl App {
         }
         let slot = self.lyrics_mode();
         let queue = if self.settings.lyrics_server_enabled {
-            self.lyrics_sweep_queue()
+            self.lyrics_sweep_queue(slot)
         } else {
             let untried = self.lyrics_untried_queue(slot);
             if untried.is_empty() {
@@ -6424,7 +6472,7 @@ impl App {
             self.spawn_local_cache_block(reason);
             return;
         }
-        let queue = self.lyrics_sweep_queue();
+        let queue = self.lyrics_sweep_queue(wanted);
         self.lyrics = match self.lyrics_displayed_result() {
             Some(found) => Loadable::Loaded(Some(found.legacy())),
             None => Loadable::Loading,
@@ -19769,12 +19817,47 @@ mod tests {
         );
         // The sweep still asks for all three.
         assert_eq!(
-            app.lyrics_sweep_queue(),
+            app.lyrics_sweep_queue(None),
             Some(vec![
                 "lrclib".to_string(),
                 "musixmatch".to_string(),
                 "netease".to_string()
             ])
+        );
+        app.backend.shutdown();
+    }
+
+    /// Known ids are the stored result ids plus the tried ledger for the
+    /// requested slot (synced when auto), lowercased and deduplicated.
+    #[test]
+    fn known_ids_cover_results_and_the_slots_tried_ledger() {
+        use crate::lyrics::{FetchedLyrics, LyricsMode};
+        let mut app = test_app("lyrics-known-ids");
+        app.store_lyrics_result(FetchedLyrics {
+            source_id: Some("LRCLIB".to_string()),
+            ..FetchedLyrics::default()
+        });
+        app.lyrics_track.misses.push(LyricsMiss {
+            id: "Netease".to_string(),
+            slot: LyricsMode::Synced,
+            at: Instant::now(),
+        });
+        app.lyrics_track.misses.push(LyricsMiss {
+            id: "musixmatch".to_string(),
+            slot: LyricsMode::Karaoke,
+            at: Instant::now(),
+        });
+        assert_eq!(
+            app.lyrics_known_ids("spotify:track:x", Some(LyricsMode::Synced)),
+            ["lrclib", "netease"]
+        );
+        assert_eq!(
+            app.lyrics_known_ids("spotify:track:x", None),
+            ["lrclib", "netease"]
+        );
+        assert_eq!(
+            app.lyrics_known_ids("spotify:track:x", Some(LyricsMode::Karaoke)),
+            ["lrclib", "musixmatch"]
         );
         app.backend.shutdown();
     }

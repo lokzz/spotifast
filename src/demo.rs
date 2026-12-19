@@ -1002,6 +1002,7 @@ fn demo_seed_roster(app: &mut App) {
             display_name: "Musixmatch".to_string(),
             desc: "Fully compatible with Spotify. Requires a token that can be retrieved from the official Musixmatch app.".to_string(),
             transport: vec!["CORS".to_string()],
+            modes: Vec::new(),
             config: vec![
                 RosterConfigItem {
                     key: "token".to_string(),
@@ -1030,6 +1031,7 @@ fn demo_seed_roster(app: &mut App) {
             display_name: "Spotify".to_string(),
             desc: "Lyrics sourced from official Spotify API.".to_string(),
             transport: vec!["DIRECT".to_string()],
+            modes: Vec::new(),
             config: Vec::new(),
         },
         RosterProvider {
@@ -1037,6 +1039,7 @@ fn demo_seed_roster(app: &mut App) {
             display_name: "lrclib".to_string(),
             desc: "Lyrics sourced from lrclib.net. Supports both synced and unsynced lyrics.".to_string(),
             transport: vec!["DIRECT".to_string()],
+            modes: Vec::new(),
             config: vec![RosterConfigItem {
                 key: "api-key".to_string(),
                 label: "API key".to_string(),
