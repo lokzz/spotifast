@@ -2561,14 +2561,14 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                     let (minus, plus) = panel_stepper(
                                         ui,
                                         palette,
-                                        &format!("{char_spacing:.1}x"),
+                                        &format!("{char_spacing:.2}x"),
                                         &gettext(locale, "Decrease"),
                                         &gettext(locale, "Increase"),
                                     );
                                     if minus || plus {
                                         new_char_spacing = Some(
                                             crate::settings::clamp_lyrics_char_spacing(
-                                                char_spacing + step_delta(minus, plus, 0.1),
+                                                char_spacing + step_delta(minus, plus, 0.05),
                                             ),
                                         );
                                     }

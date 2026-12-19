@@ -179,7 +179,7 @@ pub fn clamp_lyrics_detect_threshold(value: u32) -> u32 {
 pub const LYRICS_TEMPO_VALUE_MAX: f32 = 0.4;
 pub const LYRICS_TEMPO_VALUE_DEFAULT: f32 = 0.25;
 
-/// The lyric character-spacing multiplier's range (step 0.1 in the
+/// The lyric character-spacing multiplier's range (step 0.05 in the
 /// control); 1.0 is the font's natural glyph advances.
 pub const LYRICS_CHAR_SPACING_MIN: f32 = 0.3;
 pub const LYRICS_CHAR_SPACING_MAX: f32 = 3.0;
