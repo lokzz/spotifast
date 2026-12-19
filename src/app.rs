@@ -2839,7 +2839,18 @@ impl App {
             _ => remote.state.is_playing,
         };
         let position = match self.pending_remote_position {
-            Some((position, at)) if at.elapsed() < OPTIMISTIC_HOLD => position,
+            // The optimistic seek advances while the remote device plays, so
+            // the lyrics keep following instead of holding still until the
+            // first poll after the command comes back.
+            Some((position, at)) if at.elapsed() < OPTIMISTIC_HOLD => {
+                if remote.state.is_playing {
+                    let elapsed = u32::try_from(at.elapsed().as_millis()).unwrap_or(u32::MAX);
+                    let limit = item.duration_ms().max(position);
+                    position.saturating_add(elapsed).min(limit)
+                } else {
+                    position
+                }
+            }
             _ => {
                 let base = remote.state.progress_ms.unwrap_or(0);
                 if remote.state.is_playing {
@@ -33194,6 +33205,48 @@ mod tests {
         app.handle_local(confirmed_state);
         assert_eq!(app.pending_local_position, None);
         assert_eq!(app.now_playing().map(|n| n.position_ms), Some(95_200));
+    }
+
+    /// A line click on a remote device shows the clicked moment at once and
+    /// keeps the clock (and so the lyrics) advancing while Spotify catches up,
+    /// instead of holding the picture still until the optimistic hold ends.
+    #[test]
+    fn optimistic_remote_seek_keeps_the_lyrics_clock_moving() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.remote = Some(RemoteSnapshot {
+            state: crate::api::models::PlaybackState {
+                is_playing: true,
+                progress_ms: Some(10_000),
+                item: Some(crate::api::models::PlayableItem::Track(
+                    crate::api::models::Track {
+                        uri: "spotify:track:test1234".into(),
+                        duration_ms: 180_000,
+                        ..Default::default()
+                    },
+                )),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.seek(95_000);
+        assert_eq!(
+            app.pending_remote_position.map(|(pos, _)| pos),
+            Some(95_000)
+        );
+        app.pending_remote_position = app
+            .pending_remote_position
+            .map(|(pos, _)| (pos, Instant::now() - Duration::from_millis(500)));
+        let playing = app.now_playing().expect("now playing");
+        assert!(
+            playing.position_ms >= 95_400 && playing.position_ms < 96_000,
+            "the optimistic position froze at {} instead of advancing",
+            playing.position_ms
+        );
+        app.remote.as_mut().unwrap().state.is_playing = false;
+        let paused = app.now_playing().expect("now playing");
+        assert_eq!(paused.position_ms, 95_000, "a paused seek holds its spot");
+        app.backend.shutdown();
     }
 
     fn seed_playlist(app: &mut App, id: &str) {
