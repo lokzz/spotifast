@@ -6414,11 +6414,11 @@ fn centred_stack(
                 row_transition_seconds(anim_index(index), tempo_period) as f32,
             ),
         );
-        if visible < 0.999 {
-            fading = true;
-        }
         if visible <= 0.001 {
             continue;
+        }
+        if visible < 0.999 {
+            fading = true;
         }
         let y = content.top() + offset + tops[prepared_index];
         let row_rect = Rect::from_min_max(
