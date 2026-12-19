@@ -1006,9 +1006,11 @@ fn song_columns(
             .painted(),
         );
     }
+    // Keeps its "heart" key so saved column widths and orders stay valid;
+    // it now holds Add to queue and Add to playlist side by side.
     columns.push(
         Column::new(column::HEART, "")
-            .width(36.0)
+            .width(72.0)
             .resizable(false)
             .painted(),
     );
@@ -1686,8 +1688,9 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
             // Centred in the cell, drawn without a Ui (`Button::show_at`):
             // a row moving aside for a drop only moves the rect.
             column::HEART => {
-                let id = cell.id.with("heart");
-                widgets::heart_button_at(ui, id, full, app, &track_row, &look);
+                let id = cell.id.with("actions");
+                let popup_id = cell.id.with("add-to-playlist-popup");
+                widgets::track_actions_at(ui, app, &track_row, &look, full, id, popup_id);
             }
             column::DURATION => widgets::duration_cell(ui, &palette, &track_row, full),
             // Centred in the 36 points the song lists gave it.

@@ -1,7 +1,7 @@
 //! The now-playing bar along the bottom of the window.
 
 use egui::emath::GuiRounding as _;
-use egui::{Align, Color32, Frame, Layout, Margin, Rect, Sense, UiBuilder, Vec2, pos2, vec2};
+use egui::{Align, Color32, Frame, Layout, Margin, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use crate::app::{App, NowPlaying};
 use crate::i18n::gettext;
@@ -10,15 +10,26 @@ use crate::player::RepeatMode;
 use crate::theme::{self, Icon};
 use crate::util;
 
-use super::widgets::{PlaylistChecks, SliderEvent, thin_slider, thin_slider_at};
+use super::widgets::{SliderEvent, thin_slider, thin_slider_at};
 
 /// How much of the playing art's tint the bar's fill carries.
 const TINT_STRENGTH: f32 = 0.12;
 /// How long the bar takes to cross over to a new song's tint.
 const TINT_FADE_SECONDS: f32 = 0.45;
 const TINT_SESSION_ID: &str = "player-bar-tint-session";
-/// The playlist checklist a liked song's heart opens.
-const LIKED_POPUP_ID: &str = "player-bar-liked-playlists";
+/// The playlist picker the player bar's Add to playlist button opens.
+const ADD_TO_PLAYLIST_POPUP_ID: &str = "player-bar-add-to-playlist";
+/// The room the player bar's Add to queue and Add to playlist buttons take
+/// beside the song text: two buttons, their gap, a gap after the text and
+/// the margin at the bar's right edge.
+const PLAYER_BAR_ACTION_BUTTON: f32 = 30.0;
+const PLAYER_BAR_ACTION_GAP: f32 = 4.0;
+const PLAYER_BAR_ACTION_TEXT_GAP: f32 = 4.0;
+const PLAYER_BAR_ACTION_EDGE: f32 = 6.0;
+const PLAYER_BAR_ACTIONS_WIDTH: f32 = PLAYER_BAR_ACTION_BUTTON * 2.0
+    + PLAYER_BAR_ACTION_GAP
+    + PLAYER_BAR_ACTION_TEXT_GAP
+    + PLAYER_BAR_ACTION_EDGE;
 /// How strongly the visualizer shows through behind the controls: the
 /// spectrum's bars fade from their foot to their top, with a glow around
 /// them, a brighter cap above, and a pulse along the foot with the bass.
@@ -518,9 +529,13 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
             app.actions.push(Action::SettingsChanged);
         }
     }
-    let heart_width = if now.is_episode { 0.0 } else { 42.0 };
+    let actions_width = if now.is_episode {
+        0.0
+    } else {
+        PLAYER_BAR_ACTIONS_WIDTH
+    };
     let text_left = cover_rect.right() + 12.0;
-    let text_width = (region.right() - text_left - heart_width).max(40.0);
+    let text_width = (region.right() - text_left - actions_width).max(40.0);
     let displayed_text_width: f32 = {
         let title =
             ui.painter()
@@ -611,106 +626,67 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     }
 
     if !now.is_episode {
-        let saved = app.is_saved(&now.uri).unwrap_or(false);
-        // A liked heart stays green under the pointer, like shuffle.
-        let (icon, color, hover, tooltip) = if saved {
-            (
-                Icon::HeartFilled,
-                palette.accent,
-                palette.accent_hover,
-                gettext(app.locale, "Add to playlist"),
+        let group_width = PLAYER_BAR_ACTION_BUTTON * 2.0 + PLAYER_BAR_ACTION_GAP;
+        // Sit the buttons just past the actual text, not at the region's far
+        // edge, so they stay visually attached to the title.
+        let group_left = (text_left + displayed_text_width + PLAYER_BAR_ACTION_TEXT_GAP)
+            .min(region.right() - PLAYER_BAR_ACTION_EDGE - group_width)
+            .max(text_left);
+        let button_at = |left: f32| {
+            Rect::from_min_size(
+                pos2(left, cy - PLAYER_BAR_ACTION_BUTTON / 2.0),
+                Vec2::splat(PLAYER_BAR_ACTION_BUTTON),
             )
+        };
+        let button_ui = |ui: &mut Ui, rect: Rect| {
+            ui.new_child(
+                UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+            )
+        };
+        let queue_rect = button_at(group_left);
+        let mut queue_ui = button_ui(ui, queue_rect);
+        let can_queue = app.can_queue(&now.uri);
+        let (color, hover) = if can_queue {
+            (palette.secondary, palette.text)
         } else {
-            (
-                Icon::Heart,
-                palette.secondary,
-                palette.text,
-                gettext(app.locale, "Save to Liked Songs"),
-            )
+            (palette.dim, palette.dim)
         };
-        // Sit the heart just past the actual text, not at the region's far
-        // edge, so it stays visually attached to the title.
-        let heart_x = (text_left + displayed_text_width + 21.0).min(region.right() - 21.0);
-        let heart_rect = Rect::from_center_size(pos2(heart_x, cy), Vec2::splat(30.0));
-        let mut heart_ui = ui.new_child(
-            UiBuilder::new()
-                .max_rect(heart_rect)
-                .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+        let queue = theme::icon_button(
+            &mut queue_ui,
+            Icon::ListEnd,
+            17.0,
+            color,
+            hover,
+            &gettext(app.locale, "Add to queue"),
         );
-        let response = theme::icon_button(&mut heart_ui, icon, 17.0, color, hover, &tooltip);
-        let popup_id = egui::Id::unique(LIKED_POPUP_ID);
-        let query_id = popup_id.with("query");
-        let checks_id = popup_id.with("checks");
-        // What the menu holds while open, dropped once it closes.
-        let forget = |ui: &mut egui::Ui| {
-            ui.data_mut(|data| {
-                data.remove::<String>(query_id);
-                data.remove::<PlaylistChecks>(checks_id);
+        if can_queue && queue.clicked() {
+            let label = song
+                .as_ref()
+                .map(|item| item.name().to_string())
+                .unwrap_or_else(|| now.title.clone());
+            app.actions.push(Action::AddToQueue {
+                uri: now.uri.clone(),
+                label,
             });
-        };
-        // A liked song's heart opens a checklist of Liked Songs and the
-        // playlists, as Spotify's phone app does: checks change nothing
-        // until Done, and a click outside drops them. The first click on a
-        // song not yet liked still likes it at once (#792).
-        match song.as_ref().filter(|_| saved) {
-            None => {
-                egui::Popup::close_id(ui.ctx(), popup_id);
-                forget(ui);
-                if response.clicked() {
-                    app.actions.push(Action::ToggleSaved(now.uri.clone()));
-                }
-            }
-            Some(item) => {
-                let shown = fastframe_ui::Menu::new()
-                    .id(popup_id)
-                    .close_on_click_outside(true)
-                    .show(&response, |menu| {
-                        let ui = menu.ui();
-                        let stored = ui.data(|data| data.get_temp::<String>(query_id));
-                        let fresh = stored.is_none();
-                        let mut query = stored.unwrap_or_default();
-                        let mut checks = ui
-                            .data(|data| data.get_temp::<PlaylistChecks>(checks_id))
-                            .filter(|checks| checks.uri == item.uri())
-                            .unwrap_or_else(|| PlaylistChecks::new(app, item));
-                        let before = app.actions.len();
-                        let field = super::widgets::playlist_picker(
-                            ui,
-                            app,
-                            std::slice::from_ref(item),
-                            &mut query,
-                            Some(&mut checks),
-                        );
-                        if fresh {
-                            field.request_focus();
-                        }
-                        super::widgets::picker_separator(ui, &palette);
-                        let done = ui
-                            .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                theme::pill_button(ui, &palette, &gettext(app.locale, "Done"), true)
-                            })
-                            .inner
-                            .clicked();
-                        if done {
-                            if !checks.liked {
-                                app.actions.push(Action::ToggleSaved(now.uri.clone()));
-                            }
-                            let changes = checks.changes(app, item);
-                            app.actions.extend(changes);
-                        }
-                        ui.data_mut(|data| {
-                            data.insert_temp(query_id, query);
-                            data.insert_temp(checks_id, checks);
-                        });
-                        // Done or New playlist closes it.
-                        if done || app.actions.len() > before {
-                            menu.close();
-                        }
-                    });
-                if shown.is_none() {
-                    forget(ui);
-                }
-            }
+        }
+        let playlist_rect =
+            button_at(group_left + PLAYER_BAR_ACTION_BUTTON + PLAYER_BAR_ACTION_GAP);
+        let mut playlist_ui = button_ui(ui, playlist_rect);
+        let response = theme::icon_button(
+            &mut playlist_ui,
+            Icon::CirclePlus,
+            17.0,
+            palette.secondary,
+            palette.text,
+            &gettext(app.locale, "Add to playlist"),
+        );
+        let popup_id = egui::Id::unique(ADD_TO_PLAYLIST_POPUP_ID);
+        if let Some(item) = &song {
+            super::widgets::add_to_playlist_button_menu(&response, app, item, popup_id);
+        } else {
+            egui::Popup::close_id(ui.ctx(), popup_id);
         }
     }
 }

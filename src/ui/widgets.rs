@@ -708,7 +708,7 @@ fn add_to_playlist_menu(ui: &mut MenuUi<'_>, app: &mut App, items: &[PlayableIte
                 .filter(|(last_frame, _)| frame.saturating_sub(*last_frame) <= 1);
             let fresh = previous.is_none();
             let mut query = previous.map(|(_, query)| query).unwrap_or_default();
-            let field = playlist_picker(ui, app, items, &mut query, None);
+            let field = playlist_picker(ui, app, items, &mut query);
             if fresh {
                 field.request_focus();
             }
@@ -721,23 +721,47 @@ fn add_to_playlist_menu(ui: &mut MenuUi<'_>, app: &mut App, items: &[PlayableIte
     }
 }
 
-/// The heart's choices while its menu is open: whether the playing song
-/// stays in Liked Songs and which playlists should hold it. Nothing changes
-/// until Done.
-#[derive(Clone)]
-pub(crate) struct PlaylistChecks {
-    /// The song the menu opened for.
-    pub uri: String,
-    pub liked: bool,
-    /// The playlists known to hold the song when the menu opened.
-    holding: std::collections::BTreeSet<String>,
-    /// The playlists not read far enough to tell. Done never takes the song
-    /// out of one, and adding to one first looks for it there.
-    unread: std::collections::BTreeSet<String>,
-    chosen: std::collections::BTreeSet<String>,
+/// The popup an Add to playlist button opens: editable playlists only, no
+/// Liked Songs row, each marked when it already holds the song. Choosing
+/// one adds the song to that playlist alone and closes the menu.
+pub(crate) fn add_to_playlist_button_menu(
+    response: &egui::Response,
+    app: &mut App,
+    item: &PlayableItem,
+    popup_id: egui::Id,
+) {
+    let query_id = popup_id.with("query");
+    let shown = fastframe_ui::Menu::new()
+        .id(popup_id)
+        .close_on_click_outside(true)
+        .show(response, |menu| {
+            let ui = menu.ui();
+            let frame = ui.ctx().cumulative_frame_nr();
+            let previous = ui
+                .data(|data| data.get_temp::<(u64, String)>(query_id))
+                .filter(|(last_frame, _)| frame.saturating_sub(*last_frame) <= 1);
+            let fresh = previous.is_none();
+            let mut query = previous.map(|(_, query)| query).unwrap_or_default();
+            let before = app.actions.len();
+            let field = playlist_picker(ui, app, std::slice::from_ref(item), &mut query);
+            if fresh {
+                field.request_focus();
+            }
+            ui.data_mut(|data| data.insert_temp(query_id, (frame, query)));
+            // Choosing a playlist closes the menu.
+            if app.actions.len() > before {
+                menu.close();
+            }
+        });
+    if shown.is_none() {
+        response
+            .ctx
+            .data_mut(|data| data.remove::<(u64, String)>(query_id));
+    }
 }
 
-/// The mark at the end of a checklist row.
+/// The mark at the end of a picker row: whether the playlist already holds
+/// the song, holds none of them, or has not been read far enough to tell.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Mark {
     Checked,
@@ -746,81 +770,29 @@ pub(crate) enum Mark {
     Unknown,
 }
 
-impl PlaylistChecks {
-    /// A liked song, with a check on each playlist known to hold it.
-    pub(crate) fn new(app: &App, item: &PlayableItem) -> Self {
-        let mut holding = std::collections::BTreeSet::new();
-        let mut unread = std::collections::BTreeSet::new();
-        for (id, _) in app.editable_playlists() {
-            match app.local_playlist_duplicates(&id, std::slice::from_ref(item)) {
-                Some(found) if found.is_empty() => {}
-                Some(_) => {
-                    holding.insert(id);
-                }
-                None => {
-                    unread.insert(id);
-                }
-            }
+impl Mark {
+    /// The mark for playlist `id` and the songs being added, read from the
+    /// rows already held locally.
+    pub(crate) fn for_playlist(app: &App, id: &str, items: &[PlayableItem]) -> Self {
+        match app.local_playlist_duplicates(id, items) {
+            Some(found) if found.is_empty() => Mark::Unchecked,
+            Some(_) => Mark::Checked,
+            None => Mark::Unknown,
         }
-        Self {
-            uri: item.uri().to_string(),
-            liked: true,
-            chosen: holding.clone(),
-            holding,
-            unread,
-        }
-    }
-
-    pub(crate) fn mark(&self, id: &str) -> Mark {
-        if self.chosen.contains(id) {
-            Mark::Checked
-        } else if self.unread.contains(id) {
-            Mark::Unknown
-        } else {
-            Mark::Unchecked
-        }
-    }
-
-    fn toggle(&mut self, id: &str) {
-        if !self.chosen.remove(id) {
-            self.chosen.insert(id.to_string());
-        }
-    }
-
-    /// What Done asks of the playlists, as one action: `item` added to each
-    /// newly checked one and taken out of each unchecked one that held it.
-    /// None when no playlist changes.
-    pub(crate) fn changes(&self, app: &App, item: &PlayableItem) -> Option<Action> {
-        let mut add = Vec::new();
-        let mut remove = Vec::new();
-        for (id, name) in app.editable_playlists() {
-            match (self.holding.contains(&id), self.chosen.contains(&id)) {
-                (false, true) => add.push((id, name)),
-                (true, false) => remove.push(id),
-                _ => {}
-            }
-        }
-        if add.is_empty() && remove.is_empty() {
-            return None;
-        }
-        Some(Action::UpdatePlaylists {
-            item: Box::new(item.clone()),
-            add,
-            remove,
-        })
     }
 }
 
-/// Shared by single-item and selection menus. Filtering is local and keeps
-/// the existing playlist edit permissions and library order. With `checks`,
-/// as the heart's menu, Liked Songs leads the list and a click or Enter
-/// checks a playlist instead of adding to it.
+/// Shared by single-item and selection menus and the Add to playlist
+/// buttons. Filtering is local and keeps the existing playlist edit
+/// permissions and library order. Only the user's editable playlists are
+/// listed: Liked Songs is never offered, and a click or Enter adds to the
+/// chosen playlist and closes the picker. A check marks a playlist that
+/// already holds the song; a faint circle marks one not read in full yet.
 pub(crate) fn playlist_picker(
     ui: &mut Ui,
     app: &mut App,
     items: &[PlayableItem],
     query: &mut String,
-    mut checks: Option<&mut PlaylistChecks>,
 ) -> egui::Response {
     let palette = app.palette;
     let locale = app.locale;
@@ -907,33 +879,12 @@ pub(crate) fn playlist_picker(
     highlighted = highlighted.filter(|index| *index < matches.len());
     ui.data_mut(|data| data.insert_temp(highlight_id, (frame, highlighted, query.clone())));
     if enter && let Some((id, name)) = highlighted.and_then(|index| matches.get(index)) {
-        if let Some(checks) = checks.as_deref_mut() {
-            checks.toggle(id);
-        } else {
-            app.actions.push(Action::AddToPlaylist {
-                playlist_id: id.clone(),
-                playlist_name: name.clone(),
-                items: items.to_vec(),
-            });
-            ui.close();
-        }
-    }
-    if let Some(checks) = checks.as_deref_mut() {
-        let (_, clicked) = picker_row(
-            ui,
-            &palette,
-            |ui, rect| super::sidebar::liked_cover(ui, rect, 4.0),
-            &gettext(locale, "Liked Songs"),
-            false,
-            Some(if checks.liked {
-                Mark::Checked
-            } else {
-                Mark::Unchecked
-            }),
-        );
-        if clicked {
-            checks.liked = !checks.liked;
-        }
+        app.actions.push(Action::AddToPlaylist {
+            playlist_id: id.clone(),
+            playlist_name: name.clone(),
+            items: items.to_vec(),
+        });
+        ui.close();
     }
     if matches.is_empty() {
         theme::subtle(
@@ -983,21 +934,17 @@ pub(crate) fn playlist_picker(
                         },
                         name,
                         chosen,
-                        checks.as_deref().map(|checks| checks.mark(id)),
+                        Some(Mark::for_playlist(app, id, items)),
                     );
                     if chosen && moved {
                         row.scroll_to_me(None);
                     }
                     if clicked {
-                        if let Some(checks) = checks.as_deref_mut() {
-                            checks.toggle(id);
-                        } else {
-                            app.actions.push(Action::AddToPlaylist {
-                                playlist_id: id.clone(),
-                                playlist_name: name.clone(),
-                                items: items.to_vec(),
-                            });
-                        }
+                        app.actions.push(Action::AddToPlaylist {
+                            playlist_id: id.clone(),
+                            playlist_name: name.clone(),
+                            items: items.to_vec(),
+                        });
                     }
                 });
             }
@@ -1006,9 +953,8 @@ pub(crate) fn playlist_picker(
     field
 }
 
-/// A playlist in the picker, with its cover. A row with a `mark` shows a
-/// check that a click turns on or off, leaving the menu open; otherwise a
-/// click closes the menu.
+/// A playlist in the picker, with its cover and whether it already holds
+/// the song. A click adds to it and closes the menu.
 fn picker_row(
     ui: &mut Ui,
     palette: &Palette,
@@ -1068,23 +1014,17 @@ fn picker_row(
             }
         }
     }
-    response.widget_info(|| match mark {
-        Some(mark) => {
-            let checked = mark == Mark::Checked;
-            egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), checked, label)
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label);
+        if highlighted || mark == Some(Mark::Checked) {
+            info.selected = Some(true);
         }
-        None => {
-            let mut info = egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label);
-            if highlighted {
-                info.selected = Some(true);
-            }
-            info
-        }
+        info
     });
     theme::focus_ring(ui, &response);
     crate::autoscroll::row(ui, &response);
     let clicked = response.clicked();
-    if clicked && mark.is_none() {
+    if clicked {
         ui.close();
     }
     (response, clicked)
@@ -1582,7 +1522,7 @@ struct Columns {
     added_by: f32,
     added: f32,
     plays: f32,
-    heart: f32,
+    actions: f32,
     duration: f32,
     more: f32,
 }
@@ -1667,11 +1607,18 @@ fn columns(width: f32, row: &TrackRow<'_>) -> Columns {
     } else {
         0.0
     };
-    let heart = if row.compact { 0.0 } else { 36.0 * scale };
     let duration = (if row.compact { 44.0 } else { 56.0 }) * scale;
     let more = if row.compact { 0.0 } else { 36.0 * scale };
+    // Two buttons share this cell; it gives way on a list too narrow for
+    // them at this scale, as the compact row already omits them.
+    let base = 8.0 + number + cover + added_by + added + plays + duration + more;
+    let actions = if row.compact || base + 72.0 * scale > width {
+        0.0
+    } else {
+        72.0 * scale
+    };
     // The widest the album may be while the title keeps a readable column.
-    let fixed = 8.0 + number + cover + added_by + added + plays + heart + duration + more;
+    let fixed = base + actions;
     let album = if row.show_album && width - fixed >= 280.0 {
         ((width * 0.28).clamp(140.0, 360.0) * scale).min((width - fixed - 140.0).max(0.0))
     } else {
@@ -1684,7 +1631,7 @@ fn columns(width: f32, row: &TrackRow<'_>) -> Columns {
         added_by,
         added,
         plays,
-        heart,
+        actions,
         duration,
         more,
     }
@@ -1805,7 +1752,7 @@ fn track_row_contents(
     // so a widget after the rows keeps its id as they scroll and start.
     let spinner_slot = cols.number > 0.0 || cols.cover > 0.0;
     let slots = usize::from(spinner_slot)
-        + usize::from(cols.heart > 0.0 && row.item.is_track())
+        + usize::from(cols.actions > 0.0 && row.item.is_track())
         + usize::from(cols.more > 0.0);
     if !ui.is_rect_visible(rect) && !response.has_focus() && !response.clicked() {
         ui.skip_ahead_auto_ids(slots);
@@ -1844,7 +1791,7 @@ fn track_row_contents(
         cover_cell(ui, app, &row, &look, cell, play, spinner);
         x += cols.cover;
     }
-    let right_fixed = cols.heart + cols.duration + cols.more + 8.0;
+    let right_fixed = cols.actions + cols.duration + cols.more + 8.0;
     let text_right =
         rect.right() - right_fixed - cols.plays - cols.added - cols.added_by - cols.album;
     let title_rect = Rect::from_min_max(
@@ -1897,14 +1844,15 @@ fn track_row_contents(
         x += cols.plays;
     }
 
-    // Heart.
-    if cols.heart > 0.0 {
-        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.heart, row_height));
+    // Add to queue and Add to playlist, in the cell that once held the heart.
+    if cols.actions > 0.0 {
+        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.actions, row_height));
         if row.item.is_track() {
             let id = ids.button_in_child();
-            heart_cell(ui, app, &row, &look, cell, id);
+            let popup_id = ids.scope.with("add-to-playlist-popup");
+            track_actions_at(ui, app, &row, &look, cell, id, popup_id);
         }
-        x += cols.heart;
+        x += cols.actions;
     }
 
     // Duration.
@@ -2587,74 +2535,76 @@ pub(crate) fn plays_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
     }
 }
 
-/// The Like button, shown on a hovered or liked row, in its cell,
-/// `heart_rect`: sensed as `id` over the whole cell and drawn in its
-/// middle, as a centred child Ui over the cell once held it.
-pub(crate) fn heart_cell(
+/// A song row's two quick actions in `cell`: Add to queue in the left half
+/// and Add to playlist in the right, each shown on hover or focus. They are
+/// sensed as `id.with("queue")` and `id.with("playlist")`, painted without
+/// a Ui of their own so a row moved aside for a drop only moves `cell`, and
+/// the playlist button opens its picker under `popup_id`. Only tracks get
+/// them; the hovered row's buttons never save to Liked Songs.
+pub(crate) fn track_actions_at(
     ui: &Ui,
     app: &mut App,
     row: &TrackRow<'_>,
     look: &RowLook,
-    heart_rect: Rect,
+    cell: Rect,
     id: egui::Id,
+    popup_id: egui::Id,
 ) {
     if !row.item.is_track() {
         return;
     }
-    let saved = app.is_saved(row.item.uri());
-    let hidden = heart_hidden(ui, look, saved, id);
-    let (icon, color, hover, tooltip) = heart_look(app, saved);
-    if theme::icon_button_in_cell(
-        ui,
-        id,
-        heart_rect,
-        icon,
-        16.0 * row.scale,
-        color,
-        hover,
-        hidden,
-        &tooltip,
-    )
-    .clicked()
-    {
-        app.actions
-            .push(Action::ToggleSaved(row.item.uri().to_string()));
-    }
-}
+    let half = cell.width() / 2.0;
+    let queue_rect = Rect::from_min_size(cell.min, vec2(half, cell.height()));
+    let playlist_rect = Rect::from_min_size(
+        pos2(cell.left() + half, cell.top()),
+        vec2(half, cell.height()),
+    );
+    let palette = app.palette;
+    let locale = app.locale;
+    let size = 16.0 * row.scale;
 
-/// The Like button centred in `rect`, sensed as `id`, for a painted table
-/// cell: no Ui of its own, so a row moved aside for a drop only moves
-/// `rect`.
-pub(crate) fn heart_button_at(
-    ui: &Ui,
-    id: egui::Id,
-    rect: Rect,
-    app: &mut App,
-    row: &TrackRow<'_>,
-    look: &RowLook,
-) {
-    if !row.item.is_track() {
-        return;
-    }
-    let saved = app.is_saved(row.item.uri());
-    let hidden = heart_hidden(ui, look, saved, id);
-    let (icon, color, hover, tooltip) = heart_look(app, saved);
-    if theme::icon_button_at(
+    let queue_id = id.with("queue");
+    let queue_hidden = !look.hovered && !ui.memory(|memory| memory.has_focus(queue_id));
+    let can_queue = app.can_queue(row.item.uri());
+    let (color, hover) = if can_queue {
+        (palette.secondary, palette.text)
+    } else {
+        (palette.dim, palette.dim)
+    };
+    let queue = theme::icon_button_at(
         ui,
-        id,
-        rect,
-        icon,
-        16.0 * row.scale,
+        queue_id,
+        queue_rect,
+        Icon::ListEnd,
+        size,
         color,
         hover,
-        hidden,
-        &tooltip,
-    )
-    .clicked()
-    {
-        app.actions
-            .push(Action::ToggleSaved(row.item.uri().to_string()));
+        queue_hidden,
+        &row_button_name(locale, "Add to queue"),
+    );
+    if can_queue && queue.clicked() {
+        app.actions.push(Action::AddToQueue {
+            uri: row.item.uri().to_string(),
+            label: row.item.name().to_string(),
+        });
     }
+
+    let playlist_id = id.with("playlist");
+    let playlist_hidden = !look.hovered
+        && !egui::Popup::is_id_open(ui.ctx(), popup_id)
+        && !ui.memory(|memory| memory.has_focus(playlist_id));
+    let playlist = theme::icon_button_at(
+        ui,
+        playlist_id,
+        playlist_rect,
+        Icon::CirclePlus,
+        size,
+        palette.secondary,
+        palette.text,
+        playlist_hidden,
+        &row_button_name(locale, "Add to playlist"),
+    );
+    add_to_playlist_button_menu(&playlist, app, row.item, popup_id);
 }
 
 /// A song row button's name, `msgid` in `locale`, looked up once per
@@ -2677,33 +2627,6 @@ fn row_button_name(locale: Locale, msgid: &'static str) -> std::rc::Rc<str> {
         names.push((msgid, name.clone()));
         name
     })
-}
-
-/// Whether the Like button `id` hides: off hover, unliked and without
-/// the focus.
-fn heart_hidden(ui: &Ui, look: &RowLook, saved: Option<bool>, id: egui::Id) -> bool {
-    !look.hovered && saved != Some(true) && !ui.memory(|memory| memory.has_focus(id))
-}
-
-/// The Like button's icon, colour, hover colour and name.
-fn heart_look(app: &App, saved: Option<bool>) -> (Icon, Color32, Color32, std::rc::Rc<str>) {
-    let palette = app.palette;
-    // A liked heart stays green under the pointer.
-    if saved == Some(true) {
-        (
-            Icon::HeartFilled,
-            palette.accent,
-            palette.accent_hover,
-            row_button_name(app.locale, "Remove from Liked Songs"),
-        )
-    } else {
-        (
-            Icon::Heart,
-            palette.secondary,
-            palette.text,
-            row_button_name(app.locale, "Save to Liked Songs"),
-        )
-    }
 }
 
 /// The duration cell, right-aligned.
@@ -5535,7 +5458,7 @@ mod tests {
         assert_eq!(plain.number, 49.0);
         assert_eq!(plain.cover, 52.0);
         assert_eq!(plain.duration, 56.0);
-        assert_eq!(plain.heart, 36.0);
+        assert_eq!(plain.actions, 72.0);
         assert_eq!(plain.more, 36.0);
         assert_eq!(
             track_row_height(false, false, 1.0),
@@ -5593,7 +5516,7 @@ mod tests {
                     + cols.added_by
                     + cols.added
                     + cols.plays
-                    + cols.heart
+                    + cols.actions
                     + cols.duration
                     + cols.more;
                 assert!(

@@ -3191,9 +3191,9 @@ mod tests {
                 let tree = accessible_frame(&ctx, &mut app, vec![]);
                 accessible_node(&tree, &gettext(locale, next), Role::Button);
             }
-            // A liked song's heart opens a checklist where unchecking Liked
-            // Songs and choosing Done unlikes it; the heart then likes it at
-            // once (#792).
+            // The player bar's Add to queue sits beside Add to playlist;
+            // the playlist picker never offers Liked Songs and leaves the
+            // like alone, and closing it changes nothing.
             let click = |ctx: &egui::Context, app: &mut App, label: &'static str| {
                 let tree = accessible_frame(ctx, app, vec![]);
                 let button = accessible_node(&tree, &gettext(locale, label), Role::Button);
@@ -3207,28 +3207,51 @@ mod tests {
             };
             let now = app.now_playing().unwrap().uri;
             assert_eq!(app.is_saved(&now), Some(true));
-            click(&ctx, &mut app, "Add to playlist");
             let tree = accessible_frame(&ctx, &mut app, vec![]);
-            accessible_node(&tree, &gettext(locale, "Filter playlists"), Role::TextInput);
-            assert_eq!(app.is_saved(&now), Some(true), "opening it keeps the like");
-            let liked = accessible_node(&tree, &gettext(locale, "Liked Songs"), Role::CheckBox);
+            let bar_node = |tree: &egui::accesskit::TreeUpdate, label: &str| {
+                tree.nodes
+                    .iter()
+                    .find(|(_, node)| {
+                        node.label() == Some(label)
+                            && node.role() == Role::Button
+                            && node.bounds().is_some_and(|b| b.y0 > 700.0)
+                    })
+                    .map(|(id, _)| *id)
+                    .unwrap_or_else(|| panic!("missing player bar {label:?}"))
+            };
+            let queue_label = gettext(locale, "Add to queue");
+            bar_node(&tree, &queue_label);
+            let liked_label = gettext(locale, "Liked Songs");
+            let liked_rows = |tree: &egui::accesskit::TreeUpdate| {
+                tree.nodes
+                    .iter()
+                    .filter(|(_, node)| node.label() == Some(liked_label.as_ref()))
+                    .count()
+            };
+            let liked_before = liked_rows(&tree);
+            let playlist_label = gettext(locale, "Add to playlist");
+            let add = bar_node(&tree, &playlist_label);
             accessible_frame(
                 &ctx,
                 &mut app,
-                vec![accessible_action(liked, AccessibleAction::Click, None)],
+                vec![accessible_action(add, AccessibleAction::Click, None)],
             );
-            assert_eq!(app.is_saved(&now), Some(true), "a check waits for Done");
-            click(&ctx, &mut app, "Done");
-            assert_eq!(app.is_saved(&now), Some(false));
-            click(&ctx, &mut app, "Save to Liked Songs");
-            assert_eq!(app.is_saved(&now), Some(true));
+            accessible_frame(&ctx, &mut app, vec![]);
             let tree = accessible_frame(&ctx, &mut app, vec![]);
-            assert!(
-                !tree.nodes.iter().any(|(_, node)| {
-                    node.label() == Some(gettext(locale, "Filter playlists").as_ref())
-                }),
-                "liking a song does not open the menu"
+            accessible_node(&tree, &gettext(locale, "Filter playlists"), Role::TextInput);
+            assert_eq!(app.is_saved(&now), Some(true), "opening it keeps the like");
+            assert_eq!(
+                liked_rows(&tree),
+                liked_before,
+                "the playlist picker has no Liked Songs row"
             );
+            accessible_frame(
+                &ctx,
+                &mut app,
+                pointer_click(egui::pos2(6.0, 796.0), egui::PointerButton::Primary),
+            );
+            accessible_frame(&ctx, &mut app, vec![]);
+            assert_eq!(app.is_saved(&now), Some(true), "closing changes nothing");
 
             app.remote = None;
             assert!(app.now_playing().is_none());
@@ -6283,8 +6306,7 @@ mod tests {
                         ..Default::default()
                     },
                     |ui| {
-                        let field =
-                            crate::ui::widgets::playlist_picker(ui, app, &items, query, None);
+                        let field = crate::ui::widgets::playlist_picker(ui, app, &items, query);
                         if focus {
                             field.request_focus();
                         }
@@ -6384,7 +6406,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    let field = crate::ui::widgets::playlist_picker(ui, app, &items, query, None);
+                    let field = crate::ui::widgets::playlist_picker(ui, app, &items, query);
                     if focus {
                         field.request_focus();
                     }
@@ -6469,30 +6491,36 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// In the heart's checklist a click checks a playlist instead of adding
-    /// to it, a playlist holding the song starts checked, one not read in
-    /// full is marked as unknown rather than lacking it, and Done adds to
-    /// the newly checked and takes the song out of the unchecked.
+    /// The playlist picker lists only editable playlists, never Liked Songs,
+    /// marks the ones known to hold the song and those not read in full, and
+    /// a click adds to the chosen playlist alone.
     #[test]
-    fn the_heart_checklist_adds_and_removes_only_on_done() {
+    fn playlist_picker_marks_held_playlists_and_adds_to_the_chosen_one() {
         use crate::ui::widgets::Mark;
         use egui::accesskit::{Action as AccessibleAction, Role};
 
-        let (ctx, mut app) = accessible_app("playlist-checklist");
+        let (ctx, mut app) = accessible_app("playlist-picker-add");
         app.backend.set_offline(true);
         let owner = app.user_id().unwrap().to_string();
-        let make = |id: &str, name: &str| Playlist {
+        let make = |id: &str, name: &str, owned: bool| Playlist {
             id: id.into(),
             uri: format!("spotify:playlist:{id}"),
             name: name.into(),
             owner: crate::api::models::Owner {
-                id: Some(owner.clone()),
+                id: Some(if owned {
+                    owner.clone()
+                } else {
+                    "someone-else".into()
+                }),
                 ..Default::default()
             },
             ..Default::default()
         };
-        app.library.playlists =
-            Loadable::Loaded(vec![make("drive", "Night drive"), make("day", "Daylight")]);
+        app.library.playlists = Loadable::Loaded(vec![
+            make("locked", "Night locked", false),
+            make("drive", "Night drive", true),
+            make("day", "Daylight", true),
+        ]);
         let item = PlayableItem::Track(track(0));
         app.playlist_pages.insert(
             "day".into(),
@@ -6502,8 +6530,8 @@ mod tests {
             },
         );
         let items = vec![item.clone()];
-        let mut checks = crate::ui::widgets::PlaylistChecks::new(&app, &item);
-        assert_eq!(checks.mark("drive"), Mark::Unknown, "never read");
+        assert_eq!(Mark::for_playlist(&app, "drive", &items), Mark::Unknown);
+        assert_eq!(Mark::for_playlist(&app, "day", &items), Mark::Checked);
         let mut query = String::new();
         let mut draw = |app: &mut App, events| {
             let mut output = ctx.run_ui(
@@ -6516,49 +6544,44 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    crate::ui::widgets::playlist_picker(
-                        ui,
-                        app,
-                        &items,
-                        &mut query,
-                        Some(&mut checks),
-                    );
+                    crate::ui::widgets::playlist_picker(ui, app, &items, &mut query);
                 },
             );
             output.textures_delta.clear();
             output.platform_output.accesskit_update.unwrap()
         };
         let tree = draw(&mut app, vec![]);
-        let checked = |tree: &egui::accesskit::TreeUpdate, name: &str| {
-            let id = accessible_node(tree, name, Role::CheckBox);
-            let node = &tree.nodes.iter().find(|(node, _)| *node == id).unwrap().1;
-            node.toggled() == Some(egui::accesskit::Toggled::True)
-        };
-        assert!(checked(&tree, "Liked Songs"));
-        assert!(checked(&tree, "Daylight"), "it holds the song");
-        assert!(!checked(&tree, "Night drive"));
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Liked Songs")),
+            "Liked Songs is never offered"
+        );
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Night locked")),
+            "a read-only playlist is not offered"
+        );
+        accessible_node(&tree, "Daylight", Role::Button);
+        let drive = accessible_node(&tree, "Night drive", Role::Button);
+        draw(
+            &mut app,
+            vec![accessible_action(drive, AccessibleAction::Click, None)],
+        );
+        assert!(
+            matches!(
+                app.actions.as_slice(),
+                [crate::model::Action::AddToPlaylist { playlist_id, items: selected, .. }]
+                    if playlist_id == "drive" && selected == &items
+            ),
+            "a click adds to the chosen playlist alone: {:?}",
+            app.actions
+        );
 
-        for name in ["Night drive", "Daylight"] {
-            let row = accessible_node(&tree, name, Role::CheckBox);
-            draw(
-                &mut app,
-                vec![accessible_action(row, AccessibleAction::Click, None)],
-            );
-        }
-        let tree = draw(&mut app, vec![]);
-        assert!(checked(&tree, "Night drive"));
-        assert!(!checked(&tree, "Daylight"));
-        assert!(app.actions.is_empty(), "nothing changes before Done");
-
-        let changes = checks.changes(&app, &item);
-        assert!(matches!(
-            changes,
-            Some(crate::model::Action::UpdatePlaylists { item: changed, add, remove })
-                if changed.uri() == item.uri()
-                    && add == [("drive".to_string(), "Night drive".to_string())]
-                    && remove == ["day"]
-        ));
-
+        app.actions.clear();
         app.playlist_pages.insert(
             "drive".into(),
             PlaylistPage {
@@ -6570,20 +6593,19 @@ mod tests {
                 ..PlaylistPage::default()
             },
         );
-        let checks = crate::ui::widgets::PlaylistChecks::new(&app, &item);
-        assert_eq!(checks.mark("drive"), Mark::Unchecked, "all rows read");
+        assert_eq!(Mark::for_playlist(&app, "drive", &items), Mark::Unchecked);
         app.backend.shutdown();
     }
 
-    /// The player bar's heart applies its checks on Done, asking about each
-    /// playlist it adds to, and a click outside drops them unapplied.
+    /// The track row's Add to queue button emits one queue action, and its
+    /// Add to playlist button opens the picker with no Liked Songs row and
+    /// adds the song to the chosen playlist alone.
     #[test]
-    fn the_hearts_done_applies_its_checks_and_a_click_outside_drops_them() {
-        use crate::backend::ApiRequest;
+    fn track_row_quick_actions_queue_and_add_to_a_chosen_playlist() {
+        use crate::model::{Action, RowContext};
+        use crate::ui::widgets::{TrackRow, track_row};
         use egui::accesskit::{Action as AccessibleAction, Role};
-
-        let (ctx, mut app) = accessible_app("heart-checklist-done");
-        app.backend.set_offline(true);
+        let (ctx, mut app) = accessible_app("row-quick-actions");
         let owner = app.user_id().unwrap().to_string();
         let make = |id: &str, name: &str| Playlist {
             id: id.into(),
@@ -6597,6 +6619,151 @@ mod tests {
         };
         app.library.playlists =
             Loadable::Loaded(vec![make("drive", "Night drive"), make("day", "Daylight")]);
+        let liked_uri = app.now_playing().unwrap().uri;
+        assert_eq!(app.is_saved(&liked_uri), Some(true));
+        let item = PlayableItem::Track(track(0));
+        let context = RowContext::Uris(Arc::from([item.uri().to_string()]));
+        let draw = |app: &mut App, events| {
+            app.actions.clear();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(760.0, 120.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    track_row(
+                        ui,
+                        app,
+                        TrackRow {
+                            index: 0,
+                            number: Some(1),
+                            item: &item,
+                            context: &context,
+                            show_cover: false,
+                            show_album: false,
+                            added_at: None,
+                            added_by: None,
+                            show_added_by: false,
+                            show_plays: false,
+                            compact: false,
+                            scale: 1.0,
+                            thin: false,
+                            shift: 0.0,
+                            picked: false,
+                            picked_songs: &[],
+                            picked_positions: &[],
+                            position: None,
+                        },
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            (
+                output.platform_output.accesskit_update.unwrap(),
+                app.actions.clone(),
+            )
+        };
+        draw(&mut app, vec![]);
+        let (tree, _) = draw(&mut app, vec![]);
+        let queue = accessible_node(&tree, "Add to queue", Role::Button);
+        let (_, actions) = draw(
+            &mut app,
+            vec![accessible_action(queue, AccessibleAction::Click, None)],
+        );
+        assert!(
+            matches!(
+                actions.as_slice(),
+                [Action::AddToQueue { uri, label }]
+                    if uri == item.uri() && label == item.name()
+            ),
+            "one Add to queue action: {actions:?}"
+        );
+        assert_eq!(app.is_saved(&liked_uri), Some(true), "queueing never likes");
+
+        draw(&mut app, vec![]);
+        let (tree, _) = draw(&mut app, vec![]);
+        let playlist = accessible_node(&tree, "Add to playlist", Role::Button);
+        draw(
+            &mut app,
+            vec![accessible_action(playlist, AccessibleAction::Click, None)],
+        );
+        let (tree, _) = draw(&mut app, vec![]);
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Filter playlists")),
+            "the playlist popup opens"
+        );
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Liked Songs")),
+            "the popup never offers Liked Songs"
+        );
+        let drive = accessible_node(&tree, "Night drive", Role::Button);
+        let (_, actions) = draw(
+            &mut app,
+            vec![accessible_action(drive, AccessibleAction::Click, None)],
+        );
+        assert!(
+            matches!(
+                actions.as_slice(),
+                [Action::AddToPlaylist { playlist_id, items: selected, .. }]
+                    if playlist_id == "drive" && selected == &[item.clone()]
+            ),
+            "only the chosen playlist is added to: {actions:?}"
+        );
+        assert!(
+            !actions
+                .iter()
+                .any(|action| matches!(action, Action::ToggleSaved(_))),
+            "the button never toggles Liked Songs"
+        );
+        assert_eq!(app.is_saved(&liked_uri), Some(true));
+        app.backend.shutdown();
+    }
+
+    /// The player bar's Add to playlist button opens the same picker with
+    /// no Liked Songs row and adds to the chosen playlist, and a click
+    /// outside closes it without changing anything.
+    #[test]
+    fn the_player_bar_add_to_playlist_button_chooses_a_playlist_only() {
+        use crate::backend::ApiRequest;
+        use egui::accesskit::{Action as AccessibleAction, Role};
+
+        let (ctx, mut app) = accessible_app("player-bar-add-to-playlist");
+        app.backend.set_offline(true);
+        app.settings.sidebar_visible = false;
+        app.actions.push(Action::SettingsChanged);
+        let owner = app.user_id().unwrap().to_string();
+        let make = |id: &str, name: &str| Playlist {
+            id: id.into(),
+            uri: format!("spotify:playlist:{id}"),
+            name: name.into(),
+            owner: crate::api::models::Owner {
+                id: Some(owner.clone()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        app.library.playlists =
+            Loadable::Loaded(vec![make("drive", "Night drive"), make("day", "Daylight")]);
+        let bar_node = |tree: &egui::accesskit::TreeUpdate, label: &str| {
+            tree.nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.label() == Some(label)
+                        && node.role() == Role::Button
+                        && node.bounds().is_some_and(|b| b.y0 > 700.0)
+                })
+                .map(|(id, _)| *id)
+                .unwrap_or_else(|| panic!("missing player bar {label:?}"))
+        };
         let click = |app: &mut App, label: &str, role: Role| {
             let tree = accessible_frame(&ctx, app, vec![]);
             let node = accessible_node(&tree, label, role);
@@ -6607,12 +6774,6 @@ mod tests {
             );
             // A menu's first frame only measures it.
             accessible_frame(&ctx, app, vec![]);
-        };
-        // Neither playlist was read in full, so both are checks to make.
-        let check_both = |app: &mut App| {
-            click(app, "Add to playlist", Role::Button);
-            click(app, "Night drive", Role::CheckBox);
-            click(app, "Daylight", Role::CheckBox);
         };
         let asked = |app: &App| -> Vec<String> {
             app.backend
@@ -6627,8 +6788,35 @@ mod tests {
         accessible_frame(&ctx, &mut app, vec![]);
         let now = app.now_playing().unwrap().uri;
         assert_eq!(app.is_saved(&now), Some(true));
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        bar_node(&tree, "Add to queue");
+        let liked_rows = |tree: &egui::accesskit::TreeUpdate| {
+            tree.nodes
+                .iter()
+                .filter(|(_, node)| node.label() == Some("Liked Songs"))
+                .count()
+        };
+        let liked_before = liked_rows(&tree);
 
-        check_both(&mut app);
+        let open = {
+            let node = bar_node(&tree, "Add to playlist");
+            accessible_frame(
+                &ctx,
+                &mut app,
+                vec![accessible_action(node, AccessibleAction::Click, None)],
+            );
+            // A menu's first frame only measures it.
+            accessible_frame(&ctx, &mut app, vec![]);
+        };
+        drop(open);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        accessible_node(&tree, "Filter playlists", Role::TextInput);
+        assert_eq!(
+            liked_rows(&tree),
+            liked_before,
+            "the picker has no Liked Songs row"
+        );
+        assert_eq!(app.is_saved(&now), Some(true), "opening it keeps the like");
         // The margin at the bar's left edge, beside the cover.
         let outside = egui::pos2(6.0, 796.0);
         // Pressed and released in one frame, as a quick click arrives.
@@ -6641,10 +6829,16 @@ mod tests {
         assert!(!egui::Popup::is_any_open(&ctx), "a click outside closes it");
         assert!(asked(&app).is_empty(), "a click outside changes nothing");
 
-        // Kept checks would uncheck both here, and Done would ask nothing.
-        check_both(&mut app);
-        click(&mut app, "Done", Role::Button);
-        assert_eq!(asked(&app), ["drive", "day"]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let node = bar_node(&tree, "Add to playlist");
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(node, AccessibleAction::Click, None)],
+        );
+        accessible_frame(&ctx, &mut app, vec![]);
+        click(&mut app, "Night drive", Role::Button);
+        assert_eq!(asked(&app), ["drive"]);
         assert_eq!(app.is_saved(&now), Some(true), "it stays liked");
         app.backend.shutdown();
     }
@@ -14406,14 +14600,12 @@ mod tests {
 
     #[test]
     fn saved_toggles_stay_green_while_hovered() {
-        // alb0 is saved, its first song is liked, and so is the song in
-        // the player bar, so all three save toggles show their on state.
+        // alb0 is saved, so its header's saved toggle shows its on state
+        // under the pointer. Song rows and the player bar now hold the
+        // add-to-queue and add-to-playlist buttons instead of a heart.
         type Pick = fn(&egui::accesskit::Rect) -> bool;
-        let targets: [(&str, &str, Pick); 3] = [
-            ("album header", "Remove from Your Library", |_| true),
-            ("song row", "Remove from Liked Songs", |b| b.y1 < 700.0),
-            ("player bar", "Add to playlist", |b| b.y0 > 700.0),
-        ];
+        let targets: [(&str, &str, Pick); 1] =
+            [("album header", "Remove from Your Library", |_| true)];
         for theme in ["dark", "light"] {
             for (place, label, pick) in targets {
                 let (ctx, mut app) = accessible_app(&format!("saved-hover-{theme}"));
