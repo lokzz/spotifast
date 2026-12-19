@@ -459,6 +459,36 @@ struct Immersive {
     controls_until: f64,
 }
 
+/// One pending debug fake-overlay timer (OverlayManager.js `testOverlay`
+/// uses setTimeout for provider dispatch and settle).
+#[derive(Clone, Copy, Debug)]
+enum FakeOverlayTimerAction {
+    Dispatch(usize),
+    Settle(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FakeOverlayTimer {
+    at_ms: u64,
+    seq: u64,
+    action: FakeOverlayTimerAction,
+}
+
+/// The debug fake overlay's scheduler state, driven from `App::tick` and
+/// included in `tick_deadline` so a live fake sweep wakes the app for its
+/// dispatch/settle timers.
+#[derive(Clone, Debug, Default)]
+struct FakeOverlayState {
+    session: Option<u64>,
+    /// Monotonic `test-overlay-N` sequence (folded into a session id with
+    /// the high bit set so it never collides with a backend generation).
+    seq: u64,
+    timer_seq: u64,
+    resolved: usize,
+    found_ids: Vec<String>,
+    timers: Vec<FakeOverlayTimer>,
+}
+
 pub struct App {
     pub dirs: AppDirs,
     pub(crate) storage_usage: crate::storage::Usage,
@@ -879,6 +909,8 @@ pub struct App {
     pub lyrics_server_unreachable: bool,
     /// Fetch-overlay blocks for recent sweeps, driven by sweep events.
     pub lyrics_overlay: crate::lyrics_view::OverlayManager,
+    /// Debug fake-overlay timers and counters (OverlayManager.js testOverlay).
+    fake_overlay: FakeOverlayState,
     /// Bumped per lyric request; sweep events carry it as their session.
     lyrics_generation: u64,
     /// The zero point for overlay timestamps (milliseconds since here).
@@ -1763,6 +1795,7 @@ impl App {
             lyrics_server_meta: None,
             lyrics_server_unreachable: false,
             lyrics_overlay: Default::default(),
+            fake_overlay: Default::default(),
             lyrics_generation: 0,
             lyrics_overlay_base: Instant::now(),
             lyrics_following: true,
@@ -5198,6 +5231,137 @@ impl App {
             .min(u64::MAX as u128) as u64
     }
 
+    /// Destroys the debug fake overlay's blocks and cancels its timers
+    /// (OverlayManager.js testOverlay destroys existing testOverlay
+    /// controls before creating a new one).
+    fn clear_fake_overlay(&mut self) {
+        self.fake_overlay.timers.clear();
+        self.fake_overlay.session = None;
+        self.fake_overlay.resolved = 0;
+        self.fake_overlay.found_ids.clear();
+        self.lyrics_overlay.blocks.retain(|block| {
+            block.reason != crate::lyrics_view::FetchReason::TestOverlay
+        });
+    }
+
+    fn schedule_fake_overlay_timer(&mut self, at_ms: u64, action: FakeOverlayTimerAction) {
+        self.fake_overlay.timer_seq = self.fake_overlay.timer_seq.wrapping_add(1);
+        let seq = self.fake_overlay.timer_seq;
+        self.fake_overlay.timers.push(FakeOverlayTimer {
+            at_ms,
+            seq,
+            action,
+        });
+    }
+
+    fn fake_overlay_active(&self, session: u64) -> bool {
+        self.lyrics_overlay.blocks.iter().any(|block| {
+            block.session == session
+                && block.phase == crate::lyrics_view::OverlayPhase::Fetching
+        })
+    }
+
+    /// Starts provider `index`: a `Try` creates its Searching row (and
+    /// advances the header `[n/16]`), then schedules its settle (25%
+    /// overtime at 8-18 s, otherwise 0.7-2.5 s) and the next provider's
+    /// dispatch at min(settle, 3000 ms) from this start.
+    fn fake_overlay_dispatch(&mut self, session: u64, index: usize, now_ms: u64) {
+        let Some(id) = crate::lyrics_view::TEST_OVERLAY_PROVIDERS.get(index) else {
+            return;
+        };
+        let id = (*id).to_string();
+        self.lyrics_overlay.apply(
+            &crate::lyrics_view::LyricsSweepEvent::Try { session, id },
+            now_ms,
+        );
+        let overtime = rand::random_range(0..4) == 0;
+        let roll = rand::random_range(0u64..10_000);
+        let settle_ms = if overtime {
+            // 3000 + 5000 + random * 10000 (8-18 s total).
+            8000 + roll
+        } else {
+            // 700 + random * 1800 (0.7-2.5 s).
+            700 + roll * 1800 / 10_000
+        };
+        self.schedule_fake_overlay_timer(
+            now_ms + settle_ms,
+            FakeOverlayTimerAction::Settle(index),
+        );
+        if index + 1 < crate::lyrics_view::TEST_OVERLAY_PROVIDERS.len() {
+            self.schedule_fake_overlay_timer(
+                now_ms + settle_ms.min(3000),
+                FakeOverlayTimerAction::Dispatch(index + 1),
+            );
+        }
+    }
+
+    /// Runs every fake-overlay timer due at `now_ms`, in (time, insertion)
+    /// order so a settle scheduled before an advance at the same instant
+    /// lands first, matching setTimeout order.
+    fn tick_fake_overlay(&mut self, now_ms: u64) {
+        loop {
+            let Some((index, timer)) = self
+                .fake_overlay
+                .timers
+                .iter()
+                .enumerate()
+                .filter(|(_, timer)| timer.at_ms <= now_ms)
+                .min_by_key(|(_, timer)| (timer.at_ms, timer.seq))
+                .map(|(index, timer)| (index, *timer))
+            else {
+                break;
+            };
+            self.fake_overlay.timers.remove(index);
+            let Some(session) = self.fake_overlay.session else {
+                continue;
+            };
+            if !self.fake_overlay_active(session) {
+                continue;
+            }
+            match timer.action {
+                FakeOverlayTimerAction::Dispatch(provider) => {
+                    self.fake_overlay_dispatch(session, provider, now_ms);
+                }
+                FakeOverlayTimerAction::Settle(provider) => {
+                    let Some(id) = crate::lyrics_view::TEST_OVERLAY_PROVIDERS.get(provider)
+                    else {
+                        continue;
+                    };
+                    let id = (*id).to_string();
+                    if rand::random_range(0..2) == 0 {
+                        self.lyrics_overlay.apply(
+                            &crate::lyrics_view::LyricsSweepEvent::StoredRow {
+                                session,
+                                id: id.clone(),
+                                slots: vec![crate::lyrics::LyricsMode::Synced],
+                            },
+                            now_ms,
+                        );
+                        self.fake_overlay.found_ids.push(id);
+                    } else {
+                        self.lyrics_overlay.apply(
+                            &crate::lyrics_view::LyricsSweepEvent::MissRow { session, id },
+                            now_ms,
+                        );
+                    }
+                    self.fake_overlay.resolved += 1;
+                    if self.fake_overlay.resolved
+                        == crate::lyrics_view::TEST_OVERLAY_PROVIDERS.len()
+                    {
+                        let found_ids = self.fake_overlay.found_ids.clone();
+                        self.lyrics_overlay.apply(
+                            &crate::lyrics_view::LyricsSweepEvent::Settled {
+                                session,
+                                found_ids,
+                            },
+                            now_ms,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// The derived display mode for the current track: explicit choice,
     /// then the persisted lock, then the first slot any stored result
     /// fills (karaoke, synced, unsynced).
@@ -6773,6 +6937,7 @@ impl App {
         // once per app tick; event application alone never moves a block
         // past its settled hold.
         let overlay_now_ms = self.lyrics_now_ms();
+        self.tick_fake_overlay(overlay_now_ms);
         self.lyrics_overlay.tick(overlay_now_ms);
         if let Some(at) = self.lyrics_retry_at {
             ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
@@ -16188,6 +16353,7 @@ impl App {
                 self.mark_settings_dirty();
             }
             Action::ClearLyricsOverlay => {
+                self.clear_fake_overlay();
                 self.lyrics_overlay.blocks.clear();
             }
             Action::ClearLyricsMemoryCache => {
@@ -16205,56 +16371,66 @@ impl App {
                 self.request_lyrics();
             }
             Action::RunFakeOverlay => {
-                // The reference's testOverlay (OverlayManager.js:856):
-                // a synthetic block over the test provider list. A
-                // timed random search needs a scheduler this app has
-                // none of, so the fake spawns resolved rows: deletion
-                // mode settles a live block at once into its removal
-                // sequence, the other mode runs the cached
-                // spawn/wait/despawn timeline.
+                // The reference's testOverlay (OverlayManager.js:856-942):
+                // destroy existing test blocks, then either spawn directly
+                // at the deletion stage (setting on: all 16 providers
+                // resolved at once, born 10 s ago, settled immediately) or
+                // dispatch the providers one at a time with the v4 random
+                // overtime/settle timers.
                 let now_ms = self.lyrics_now_ms();
-                let session = now_ms.max(1);
-                let at_deletion = self.settings.lyrics_overlay_test_deletion;
-                let kind = if at_deletion {
-                    crate::lyrics_view::OverlaySessionKind::Live
-                } else {
-                    crate::lyrics_view::OverlaySessionKind::CacheHit
-                };
+                self.clear_fake_overlay();
+                self.fake_overlay.seq = self.fake_overlay.seq.wrapping_add(1);
+                self.fake_overlay.timer_seq = 0;
+                let session = (1u64 << 63) | self.fake_overlay.seq;
+                self.fake_overlay.session = Some(session);
                 let providers = crate::lyrics_view::TEST_OVERLAY_PROVIDERS;
                 self.lyrics_overlay.apply(
                     &crate::lyrics_view::LyricsSweepEvent::SessionStarted {
                         session,
-                        kind,
+                        kind: crate::lyrics_view::OverlaySessionKind::Live,
                         queue_size: providers.len(),
-                        reason: crate::lyrics_view::FetchReason::RequestAll,
+                        reason: crate::lyrics_view::FetchReason::TestOverlay,
                         title: "Overlay test".to_string(),
                         artist: "simulated".to_string(),
                     },
                     now_ms,
                 );
-                let mut found_ids = Vec::new();
-                for (index, id) in providers.iter().enumerate() {
-                    if index % 2 == 0 {
-                        found_ids.push((*id).to_string());
-                        self.lyrics_overlay.apply(
-                            &crate::lyrics_view::LyricsSweepEvent::StoredRow {
-                                session,
-                                id: (*id).to_string(),
-                                slots: vec![crate::lyrics::LyricsMode::Synced],
-                            },
-                            now_ms,
-                        );
-                    } else {
-                        self.lyrics_overlay.apply(
-                            &crate::lyrics_view::LyricsSweepEvent::MissRow {
-                                session,
-                                id: (*id).to_string(),
-                            },
-                            now_ms,
-                        );
+                if self.settings.lyrics_overlay_test_deletion {
+                    let mut found_ids = Vec::new();
+                    for id in providers {
+                        if rand::random_range(0..2) == 0 {
+                            found_ids.push((*id).to_string());
+                            self.lyrics_overlay.apply(
+                                &crate::lyrics_view::LyricsSweepEvent::StoredRow {
+                                    session,
+                                    id: (*id).to_string(),
+                                    slots: vec![crate::lyrics::LyricsMode::Synced],
+                                },
+                                now_ms,
+                            );
+                        } else {
+                            self.lyrics_overlay.apply(
+                                &crate::lyrics_view::LyricsSweepEvent::MissRow {
+                                    session,
+                                    id: (*id).to_string(),
+                                },
+                                now_ms,
+                            );
+                        }
                     }
-                }
-                if at_deletion {
+                    // Every line already fully spawned.
+                    if let Some(block) = self
+                        .lyrics_overlay
+                        .blocks
+                        .iter_mut()
+                        .rev()
+                        .find(|block| block.session == session)
+                    {
+                        block.created_ms = now_ms.saturating_sub(10_000);
+                        for row in &mut block.rows {
+                            row.born_ms = now_ms.saturating_sub(10_000);
+                        }
+                    }
                     self.lyrics_overlay.apply(
                         &crate::lyrics_view::LyricsSweepEvent::Settled {
                             session,
@@ -16262,6 +16438,20 @@ impl App {
                         },
                         now_ms,
                     );
+                    // v4 sets phaseDeadline = now: no finished-stage hold,
+                    // deletion starts on the next tick.
+                    if let Some(block) = self
+                        .lyrics_overlay
+                        .blocks
+                        .iter_mut()
+                        .rev()
+                        .find(|block| block.session == session)
+                    {
+                        block.footer_born_ms = Some(now_ms.saturating_sub(10_000));
+                        block.phase_at_ms = now_ms.saturating_sub(1250);
+                    }
+                } else {
+                    self.fake_overlay_dispatch(session, 0, now_ms);
                 }
             }
             Action::SetQueueTab(tab) => {
@@ -17791,6 +17981,15 @@ impl App {
         }
         if self.is_connected() && !self.offline {
             deadlines.extend(self.remote_recheck_at);
+        }
+        if let Some(at_ms) = self
+            .fake_overlay
+            .timers
+            .iter()
+            .map(|timer| timer.at_ms)
+            .min()
+        {
+            deadlines.push(self.lyrics_overlay_base + Duration::from_millis(at_ms));
         }
         // A timer still due after the pass that should have run it could
         // not start (no route to Spotify yet, say): try again shortly

@@ -878,6 +878,8 @@ pub enum FetchReason {
     RequestAll,
     /// `index.js:1899`: asked again after a failure.
     Retry,
+    /// Debug-only `testOverlay` block (OverlayManager.js:856-942).
+    TestOverlay,
 }
 
 impl FetchReason {
@@ -891,6 +893,7 @@ impl FetchReason {
             FetchReason::RequestOne => "request=one",
             FetchReason::RequestAll => "request=all",
             FetchReason::Retry => "retry",
+            FetchReason::TestOverlay => "testOverlay",
         }
     }
 }
@@ -1049,8 +1052,9 @@ pub enum OverlayPhase {
     RemoveHits,
     /// Header held after the last hit.
     HeaderHold,
-    /// Footer gone, then both header lines leaving together as
-    /// grouped ghosts, until the last ghost finishes.
+    /// Header lines leaving as ghosts until the last ghost finishes. Live
+    /// blocks keep the 150 ms steps; cached blocks split immediately into
+    /// two bottom-up ghosts (query at +0, fetching at +250 ms).
     RemoveHeader,
     /// Cached rows spawning on their stagger.
     CachedSpawn,
@@ -1060,7 +1064,10 @@ pub enum OverlayPhase {
     CachedDespawn,
     /// Cached header held after despawn.
     CachedHeaderHold,
-    /// Header gone; the block's margin collapses, then it drops.
+    /// Header ghosts are gone and another block sits below: an empty shell
+    /// remains in layout only while its 21 px bottom margin collapses over
+    /// the uncapped 1500 ms deletion curve, then the block drops. A block
+    /// with nothing below drops immediately instead of entering this phase.
     Gone,
 }
 
@@ -1087,6 +1094,10 @@ pub struct OverlayBlock {
     /// (fetch.js:317-325), handed in by the caller; for a cancelled
     /// block it is frozen at supersede time, below.
     pub found_count: usize,
+    /// When the footer first appeared: the settle that entered `Done`.
+    /// Its creation reveal (0 -> 1.5em with the text sliding down) runs
+    /// from here, capped for cached blocks (which have no footer).
+    pub footer_born_ms: Option<u64>,
     pub cancelled: bool,
     /// Rows tried when the block was superseded: the cancelled
     /// footer's frozen denominator (OverlayManager.js:272-274 sets
@@ -1189,6 +1200,53 @@ impl OverlayBlock {
         }
     }
 
+    /// When a header/footer line's deletion ghost starts, or `None` while
+    /// the block is not deleting its header. `line`: 0 = footer, 1 = query
+    /// (bottom header line), 2 = fetching (top header line). Live blocks
+    /// stagger at the 150 ms removal steps; cached blocks have no footer
+    /// and split the header group immediately, query at +0 and fetching at
+    /// +250 ms, each ghost lasting the 300 ms cached animation cap.
+    pub fn header_removal_start_ms(&self, line: u8) -> Option<u64> {
+        if !matches!(
+            self.phase,
+            OverlayPhase::RemoveHeader | OverlayPhase::Gone
+        ) {
+            return None;
+        }
+        if self.kind == OverlaySessionKind::CacheHit {
+            match line {
+                1 => Some(self.phase_at_ms),
+                2 => Some(self.phase_at_ms + OVERLAY_CACHED_HEADER_STAGGER_MS),
+                _ => None,
+            }
+        } else {
+            Some(self.phase_at_ms + (u64::from(line) + 1) * OVERLAY_HEADER_STEP_MS)
+        }
+    }
+
+    /// When the header-removal ghosts all finish and the block drops (or
+    /// enters the gap-collapse shell if another block follows).
+    pub fn header_removal_finish_ms(&self) -> u64 {
+        match self.kind {
+            OverlaySessionKind::CacheHit => {
+                self.phase_at_ms + OVERLAY_CACHED_HEADER_STAGGER_MS + self.animation_ms()
+            }
+            _ => self.phase_at_ms + OVERLAY_HEADER_FINISH_MS + self.animation_ms(),
+        }
+    }
+
+    /// Whether the header group or the footer is still playing its creation
+    /// reveal at `now_ms` (they slide in without opacity over the block's
+    /// animation duration; cached blocks cap it at 300 ms).
+    pub fn creation_animating_at(&self, now_ms: u64) -> bool {
+        let anim_ms = self.animation_ms();
+        let header_animating = now_ms.saturating_sub(self.created_ms) < anim_ms;
+        let footer_animating = self
+            .footer_born_ms
+            .is_some_and(|born| now_ms.saturating_sub(born) < anim_ms);
+        header_animating || footer_animating
+    }
+
     fn row_mut(&mut self, id: &str) -> Option<&mut OverlayRow> {
         self.rows.iter_mut().find(|row| row.id == id)
     }
@@ -1259,13 +1317,21 @@ pub(crate) const OVERLAY_STATIC_RATE: Duration = Duration::from_millis(100);
 /// be deleted (was 1750 ms).
 pub(crate) const OVERLAY_HEADER_HOLD_MS: u64 = 750;
 
-/// Gap between the header-removal steps: footer first, then both header
-/// lines together (was 250 ms).
+/// Gap between the live header-removal steps: footer first, then both
+/// header lines together (was 250 ms).
 pub(crate) const OVERLAY_HEADER_STEP_MS: u64 = 150;
 
-/// When the last header ghost starts leaving: three steps' worth of
+/// When the live last header ghost starts leaving: three steps' worth of
 /// stagger (was 750 ms).
 pub(crate) const OVERLAY_HEADER_FINISH_MS: u64 = 3 * OVERLAY_HEADER_STEP_MS;
+
+/// Stagger between the two cached header ghosts: query starts immediately,
+/// fetching starts 250 ms later (OverlayManager.js `_splitHeaderGroup`).
+pub(crate) const OVERLAY_CACHED_HEADER_STAGGER_MS: u64 = 250;
+
+/// The uncapped deletion curve of the gap-collapse shell (manager
+/// `_getDeletionReveal()` is always 1500 ms, even after a cached block).
+pub(crate) const OVERLAY_GAP_COLLAPSE_MS: u64 = 1500;
 
 /// The fetch overlay: one block per session, fed purely by sweep events.
 /// The view reads blocks and clocks; this type owns the lifecycle timings
@@ -1404,6 +1470,7 @@ impl OverlayManager {
                     had_miss: false,
                     displayed_id: None,
                     found_count: 0,
+                    footer_born_ms: None,
                     cancelled: false,
                     cancelled_total: 0,
                     header_removed: 0,
@@ -1525,6 +1592,7 @@ impl OverlayManager {
                     }
                     block.phase = OverlayPhase::Done;
                     block.phase_at_ms = now_ms;
+                    block.footer_born_ms = Some(now_ms);
                     accepted = true;
                 }
                 if debug {
@@ -1695,6 +1763,20 @@ impl OverlayManager {
         })
     }
 
+    /// As `has_animating_block`, and also counts the header/footer creation
+    /// slide: a `Fetching` or `Done` block still revealing its lines paints
+    /// motion for its first animation duration (1500 ms live, 300 ms cached).
+    pub fn has_animating_block_at(&self, now_ms: u64) -> bool {
+        if self.no_remove {
+            return false;
+        }
+        self.has_animating_block()
+            || self
+                .blocks
+                .iter()
+                .any(|block| block.creation_animating_at(now_ms))
+    }
+
     /// Whether any block currently holds the green/header animation slot.
     fn slot_taken(&self) -> bool {
         self.blocks.iter().any(|block| block.anim_slot)
@@ -1723,9 +1805,14 @@ impl OverlayManager {
             let frozen = self.no_remove;
             let before = self.blocks[index].phase;
             let before_removed = self.blocks[index].header_removed;
+            // A block only leaves a gap-collapse shell when another control
+            // (not an already-dropped gap shell) sits below it.
+            let has_next = self.blocks[index + 1..]
+                .iter()
+                .any(|block| block.phase != OverlayPhase::Gone);
             let drop_block = {
                 let block = &mut self.blocks[index];
-                tick_block(block, now_ms, frozen)
+                tick_block(block, now_ms, frozen, has_next)
             };
             if self.debug && self.blocks[index].phase != before {
                 // The reference's per-transition tick line
@@ -1854,7 +1941,10 @@ impl OverlayManager {
 }
 
 /// One block's lifecycle step; returns true when the block should drop.
-fn tick_block(block: &mut OverlayBlock, now_ms: u64, frozen: bool) -> bool {
+/// `has_next` says whether another control sits below this block (the
+/// manager's order check): only then does a finished block keep a shell
+/// whose margin collapses.
+fn tick_block(block: &mut OverlayBlock, now_ms: u64, frozen: bool, has_next: bool) -> bool {
     match block.phase {
         OverlayPhase::Fetching => false,
         OverlayPhase::CachedSpawn => {
@@ -1906,10 +1996,9 @@ fn tick_block(block: &mut OverlayBlock, now_ms: u64, frozen: bool) -> bool {
                 return false;
             }
             if now_ms >= block.phase_at_ms + 750 {
-                // Cached blocks run the same removal steps as live
-                // ones after their shorter hold (OverlayManager.js
-                // cached-despawn -> removing-header), instead of
-                // vanishing straight into the collapse.
+                // Cached blocks have no footer and drop the header group
+                // at once, splitting it into the query ghost (+0) and
+                // fetching ghost (+250 ms), each capped at 300 ms.
                 block.phase = OverlayPhase::RemoveHeader;
                 block.phase_at_ms = now_ms;
                 block.header_removed = 0;
@@ -1997,26 +2086,41 @@ fn tick_block(block: &mut OverlayBlock, now_ms: u64, frozen: bool) -> bool {
             if frozen {
                 return false;
             }
-            // Footer first, then both header lines leave together as one
-            // group (OverlayManager.js:322-338); the view ghosts them
-            // bottom-first, staggered OVERLAY_HEADER_STEP_MS, so the
-            // last ghost finishes at phase + OVERLAY_HEADER_FINISH_MS +
-            // animation. The animation slot is held until that finish,
+            // Live blocks keep the footer-first steps then both header lines
+            // leaving together as one group (OverlayManager.js:322-338);
+            // the view ghosts them bottom-first, staggered
+            // OVERLAY_HEADER_STEP_MS. Cached blocks have no footer and split
+            // the header group immediately into a query ghost at +0 and a
+            // fetching ghost at +250 ms, each lasting the 300 ms cached cap.
+            // The animation slot is held until the last ghost finishes,
             // never released when a ghost merely starts.
-            while block.header_removed < 2
-                && now_ms
-                    >= block.phase_at_ms + (block.header_removed as u64 + 1) * OVERLAY_HEADER_STEP_MS
-            {
-                block.header_removed += 1;
+            if block.kind != OverlaySessionKind::CacheHit {
+                while block.header_removed < 2
+                    && now_ms
+                        >= block.phase_at_ms
+                            + (block.header_removed as u64 + 1) * OVERLAY_HEADER_STEP_MS
+                {
+                    block.header_removed += 1;
+                }
             }
-            if block.header_removed >= 2
-                && now_ms >= block.phase_at_ms + OVERLAY_HEADER_FINISH_MS + block.animation_ms()
-            {
-                block.phase = OverlayPhase::Gone;
-                block.gone_at_ms = Some(now_ms);
+            let live_ready = block.kind == OverlaySessionKind::CacheHit
+                || block.header_removed >= 2;
+            if live_ready && now_ms >= block.header_removal_finish_ms() {
                 block.anim_slot = false;
+                if has_next {
+                    // Another block sits below: keep an empty shell whose
+                    // 1.5em bottom margin collapses over the uncapped
+                    // deletion curve (OverlayManager.js:1267-1310).
+                    block.phase = OverlayPhase::Gone;
+                    block.gone_at_ms = Some(now_ms);
+                    false
+                } else {
+                    // Last block: drop immediately, no collapse animation.
+                    true
+                }
+            } else {
+                false
             }
-            false
         }
         OverlayPhase::Gone => {
             if frozen {
@@ -2025,7 +2129,7 @@ fn tick_block(block: &mut OverlayBlock, now_ms: u64, frozen: bool) -> bool {
             let Some(gone_at) = block.gone_at_ms else {
                 return true;
             };
-            now_ms >= gone_at + block.animation_ms()
+            now_ms >= gone_at + OVERLAY_GAP_COLLAPSE_MS
         }
     }
 }
@@ -2621,10 +2725,11 @@ mod tests {
             OverlayPhase::RemoveHeader,
             "the slot released before the deleting ghosts finished"
         );
+        manager.tick(5650);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
+        // Last block: it drops the moment the last header ghost finishes,
+        // with no gap-collapse hold (nothing sits below it to move).
         manager.tick(5651);
-        assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
-        // The block drops one deletion curve after the header left.
-        manager.tick(7151);
         assert!(manager.blocks.is_empty());
     }
 
@@ -2652,15 +2757,12 @@ mod tests {
         manager.tick(5250);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
         assert!(manager.has_animating_block(), "header ghosts still animate");
-        manager.tick(5999);
+        // Cached split: query ghost at +0 and fetching ghost at +250,
+        // each 300 ms, so the last one finishes at +550 (5800).
+        manager.tick(5799);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
-        manager.tick(6000);
-        assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
-        assert!(manager.has_animating_block(), "gone collapse still animates");
-        manager.tick(6299);
-        assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
-        assert!(manager.has_animating_block(), "gone collapse still animates");
-        manager.tick(6300);
+        assert!(manager.has_animating_block());
+        manager.tick(5800);
         assert!(manager.blocks.is_empty());
         assert!(!manager.has_animating_block(), "dropped block still active");
     }
@@ -2798,17 +2900,25 @@ mod tests {
         assert_eq!(manager.blocks[0].rows[0].removing_since_ms, Some(4850));
         manager.tick(5100);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedHeaderHold);
-        // The 750ms cached hold runs the same header-removal steps as
-        // a live block (footer step, grouped lines, ghosts to
-        // completion at +450 + 300ms cached animation), not a
-        // straight jump to Gone.
+        // The 750ms cached hold removes the header group at once: query
+        // ghost at +0, fetching ghost at +250, each 300 ms (cached cap), so
+        // the block is done at +550. Nothing sits below it, so it drops
+        // immediately instead of keeping a `Gone` collapse shell.
         manager.tick(5850);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
-        manager.tick(6599);
+        assert_eq!(
+            manager.blocks[0].header_removal_start_ms(1),
+            Some(5850),
+            "query/bottom line ghost starts immediately"
+        );
+        assert_eq!(
+            manager.blocks[0].header_removal_start_ms(2),
+            Some(6100),
+            "fetching/top line ghost starts +250 ms"
+        );
+        manager.tick(6399);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
-        manager.tick(6600);
-        assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
-        manager.tick(6900);
+        manager.tick(6400);
         assert!(manager.blocks.is_empty());
     }
 
@@ -2979,13 +3089,9 @@ mod tests {
         assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedHeaderHold);
         manager.tick(5550);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
-        manager.tick(6299);
+        manager.tick(6099);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
-        manager.tick(6300);
-        assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
-        manager.tick(6599);
-        assert_eq!(manager.blocks.len(), 1);
-        manager.tick(6600);
+        manager.tick(6100);
         assert!(
             manager.blocks.is_empty(),
             "the promoted cached prefetch block never despawned without a settle"
@@ -3341,5 +3447,83 @@ mod tests {
         assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHits);
         manager.tick(1405);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::HeaderHold);
+    }
+
+    #[test]
+    fn a_dropped_block_leaves_a_gap_shell_only_when_another_sits_below() {
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(51, OverlaySessionKind::Live, 0), 0);
+        manager.apply(&started(52, OverlaySessionKind::Live, 0), 10);
+        // Finish the top block's header ghosts at 0 + 450 + 1500 = 1950.
+        manager.blocks[0].phase = OverlayPhase::RemoveHeader;
+        manager.blocks[0].phase_at_ms = 0;
+        manager.tick(1950);
+        assert_eq!(
+            manager.blocks[0].phase,
+            OverlayPhase::Gone,
+            "a block with a block below keeps a collapsing gap shell"
+        );
+        assert_eq!(manager.blocks[0].gone_at_ms, Some(1950));
+        // The shell's margin collapses over the uncapped 1500 ms deletion
+        // curve, even for a cached block whose own animation cap is 300 ms.
+        manager.blocks[0].kind = OverlaySessionKind::CacheHit;
+        manager.tick(3449);
+        assert_eq!(manager.blocks.len(), 2);
+        manager.tick(3450);
+        assert_eq!(manager.blocks.len(), 1);
+        assert_eq!(manager.blocks[0].session, 52, "the block below survives");
+    }
+
+    #[test]
+    fn a_cached_block_with_a_block_below_keeps_its_gap_shell_for_1500ms() {
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(61, OverlaySessionKind::Live, 0), 0);
+        manager.apply(&started(62, OverlaySessionKind::CacheHit, 0), 10);
+        manager.blocks[1].phase = OverlayPhase::RemoveHeader;
+        manager.blocks[1].phase_at_ms = 100;
+        // Cached block is last (nothing below it): drops at +550, no shell.
+        manager.tick(650);
+        assert_eq!(manager.blocks.len(), 1);
+        assert_eq!(manager.blocks[0].session, 61);
+
+        // Now the cached block is above a live block: its 1500 ms gap shell
+        // still runs to +1500 after its own removal finishes.
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(63, OverlaySessionKind::CacheHit, 0), 0);
+        manager.apply(&started(64, OverlaySessionKind::Live, 0), 10);
+        manager.blocks[0].phase = OverlayPhase::RemoveHeader;
+        manager.blocks[0].phase_at_ms = 0;
+        manager.tick(550);
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::Gone);
+        assert_eq!(manager.blocks[0].gone_at_ms, Some(550));
+        manager.tick(2049);
+        assert_eq!(manager.blocks.len(), 2);
+        manager.tick(2050);
+        assert_eq!(manager.blocks.len(), 1);
+        assert_eq!(manager.blocks[0].session, 64);
+    }
+
+    #[test]
+    fn header_and_footer_creation_motion_is_reported_by_the_clocked_check() {
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(71, OverlaySessionKind::Live, 0), 1000);
+        assert!(!manager.has_animating_block(), "no phase motion yet");
+        assert!(manager.has_animating_block_at(1000));
+        assert!(manager.has_animating_block_at(2499));
+        assert!(!manager.has_animating_block_at(2500));
+
+        manager.apply(
+            &LyricsSweepEvent::Settled {
+                session: 71,
+                found_ids: vec![],
+            },
+            3000,
+        );
+        assert_eq!(manager.blocks[0].footer_born_ms, Some(3000));
+        assert!(
+            manager.has_animating_block_at(4499),
+            "the footer still slides in for 1500 ms after Done"
+        );
+        assert!(!manager.has_animating_block_at(4500));
     }
 }
