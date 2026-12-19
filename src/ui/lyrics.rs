@@ -235,6 +235,23 @@ fn line_pitch(slot_height: f32, item_spacing_y: f32, line_spacing: f32) -> f32 {
 /// (Slot heights come from `RowVisual::ungrown_height`, measured
 /// before growth scaling, so scaling can never move a slot.)
 
+/// The natural content height of one plain text line at `font_size`:
+/// the lyric face's line box, not the row's `+4` line-height padding.
+/// Pause rows have no galley of their own, so they use this for both
+/// their slot (so their pitch matches a text row's) and their dot
+/// centre (so the dots sit where a text line's visual centre does:
+/// half the content height below the row top).
+fn nominal_line_content_height(painter: &egui::Painter, font_size: f32) -> f32 {
+    painter
+        .layout_no_wrap(
+            "M".to_string(),
+            theme::bold(font_size),
+            Color32::WHITE,
+        )
+        .size()
+        .y
+}
+
 /// How far one karaoke word has wiped at `position`: 0 before its start,
 /// 1 by its end, blended between. Mid-word progress runs over the word
 /// duration plus 0.05s — the reference's wipe transition is
@@ -6129,6 +6146,7 @@ fn centred_stack(
         in_range: bool,
     }
     let painter = ui.painter().clone();
+    let pause_row_height = nominal_line_content_height(&painter, font_size);
     let mut prepared: Vec<Prepared> = Vec::new();
     for index in start..end {
         let row = &rows[index];
@@ -6175,7 +6193,7 @@ fn centred_stack(
             };
             prepared.push(Prepared {
                 slot_height: (if row.pause() {
-                    line_slot_height(font_size, font_size)
+                    line_slot_height(pause_row_height, font_size)
                 } else {
                     line_slot_height(visual.ungrown_height, font_size)
                 }) + pitch_extra,
@@ -6242,7 +6260,7 @@ fn centred_stack(
             ),
         };
         let content_height = if row.pause() {
-            font_size
+            pause_row_height
         } else {
             visual.ungrown_height
         };
@@ -6436,7 +6454,7 @@ fn centred_stack(
                 &row_painter,
                 content,
                 alignment,
-                y + item.slot_height / 2.0,
+                y + pause_row_height / 2.0,
                 font_size,
                 progress,
                 colours.active,
@@ -6688,6 +6706,7 @@ fn scrolling_list(
             ui.set_width(content.width());
             ui.add_space(padding);
             let painter = ui.painter().clone();
+            let pause_row_height = nominal_line_content_height(&painter, font_size);
             for (index, row) in rows.iter().enumerate() {
                 let focused = index == active;
                 let playing_row =
@@ -6749,7 +6768,7 @@ fn scrolling_list(
                     ),
                 };
                 let slot_height = (if row.pause() {
-                    line_slot_height(font_size, font_size)
+                    line_slot_height(pause_row_height, font_size)
                 } else {
                     line_slot_height(visual.ungrown_height, font_size)
                 }) + spacing_delta;
@@ -6762,7 +6781,7 @@ fn scrolling_list(
                         &painter,
                         content,
                         alignment,
-                        rect.center().y,
+                        rect.top() + pause_row_height / 2.0,
                         font_size,
                         progress,
                         colours.active,
@@ -11340,6 +11359,180 @@ mod tests {
             "centred dots sit at {centre_mid}, text centres at {}",
             content.center().x
         );
+        app.backend.shutdown();
+    }
+
+    /// The pause dots sit at the vertical centre a normal lyric line
+    /// occupies in its row: evenly between the text lines above and
+    /// below, with the row pitch a text line would have, not shifted by
+    /// the line-height padding or the line-spacing pitch. Checked in
+    /// both the centred stack and the scrolling list.
+    #[test]
+    fn painted_pause_dots_sit_at_a_normal_lyrics_line_centre() {
+        use super::{RowColours, TimedRow};
+        use crate::app::{App, AppOptions};
+        use crate::lyrics_view::{ComposedLine, MakePause as _, RichText};
+        use crate::paths::AppDirs;
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-pause-dots-height-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let waker = crate::backend::Waker::default();
+        let mut app = App::new(
+            &waker,
+            AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            crate::settings::Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        app.reveal_theme_changes = false;
+        app.settings.lyrics_nextline_timer = false;
+        app.settings.lyrics_line_spacing = 36.0;
+        app.settings.lyrics_centred_stack = true;
+        app.settings.lyrics_lines_before = 2;
+        app.settings.lyrics_lines_after = 2;
+        let rows: Vec<TimedRow> = vec![
+            TimedRow::Text(ComposedLine {
+                main: RichText::plain("before"),
+                stacked: None,
+                below: None,
+                at_ms: Some(0),
+                end_at_ms: Some(10_000),
+            }),
+            TimedRow::Text(ComposedLine::pause_at(10_000, 20_000)),
+            TimedRow::Text(ComposedLine {
+                main: RichText::plain("after"),
+                stacked: None,
+                below: None,
+                at_ms: Some(20_000),
+                end_at_ms: None,
+            }),
+        ];
+        let colours = RowColours {
+            active: egui::Color32::WHITE,
+            quiet: egui::Color32::GRAY,
+            next_up: egui::Color32::LIGHT_GRAY,
+        };
+        let font = 20.0;
+        let viewport = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 600.0));
+        let content = egui::Rect::from_min_max(
+            egui::pos2(
+                viewport.left() + content_left_margin(viewport.width()),
+                viewport.top(),
+            ),
+            egui::pos2(
+                viewport.right() - content_right_margin(viewport.width()),
+                viewport.bottom(),
+            ),
+        );
+        fn collect(
+            shape: &egui::epaint::Shape,
+            circles: &mut Vec<egui::Pos2>,
+            texts: &mut Vec<egui::Rect>,
+        ) {
+            match shape {
+                egui::epaint::Shape::Circle(circle) => circles.push(circle.center),
+                egui::epaint::Shape::Text(text) => {
+                    texts.push(text.galley.rect.translate(text.pos.to_vec2()));
+                }
+                egui::epaint::Shape::Vec(inner) => {
+                    for shape in inner {
+                        collect(shape, circles, texts);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let check = |label: &str, scrolling: bool, app: &mut App| {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(viewport),
+                    time: Some(1.0),
+                    ..Default::default()
+                },
+                |ui| {
+                    let palette = crate::theme::Palette::dark();
+                    if scrolling {
+                        super::scrolling_list(
+                            app,
+                            ui,
+                            &palette,
+                            content,
+                            "dots-height-harness",
+                            "spotify:track:dots-height",
+                            &rows,
+                            1,
+                            15_000,
+                            font,
+                            &colours,
+                            egui::Align::Max,
+                            false,
+                            &|_| false,
+                            true,
+                        );
+                    } else {
+                        super::centred_stack(
+                            app,
+                            ui,
+                            &palette,
+                            content,
+                            "dots-height-harness",
+                            "spotify:track:dots-height",
+                            &rows,
+                            1,
+                            15_000,
+                            font,
+                            &colours,
+                            egui::Align::Max,
+                            false,
+                            &|_| false,
+                            0.25,
+                        );
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            let mut circles = Vec::new();
+            let mut texts = Vec::new();
+            for clipped in &output.shapes {
+                collect(&clipped.shape, &mut circles, &mut texts);
+            }
+            assert_eq!(circles.len(), 3, "{label}: expected three pause dots");
+            texts.sort_by(|a, b| a.center().y.total_cmp(&b.center().y));
+            assert_eq!(texts.len(), 2, "{label}: expected two text rows");
+            let upper = texts[0].center().y;
+            let lower = texts[1].center().y;
+            let dots = circles[0].y;
+            assert!(
+                (circles[0].y - circles[1].y).abs() < 0.01
+                    && (circles[1].y - circles[2].y).abs() < 0.01,
+                "{label}: dots not on one horizontal line: {circles:?}"
+            );
+            let midpoint = (upper + lower) / 2.0;
+            assert!(
+                (dots - midpoint).abs() < 0.5,
+                "{label}: dots at y={dots}, text midpoint y={midpoint} \
+                 (upper={upper}, lower={lower})"
+            );
+            assert!(
+                ((dots - upper) - (lower - dots)).abs() < 0.5,
+                "{label}: uneven vertical gaps: upper={upper}, dots={dots}, lower={lower}"
+            );
+        };
+        check("centred stack", false, &mut app);
+        app.lyrics_line_shown = None;
+        check("scrolling list", true, &mut app);
         app.backend.shutdown();
     }
 
