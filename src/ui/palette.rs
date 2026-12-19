@@ -131,9 +131,16 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.set_width(width);
             ui.set_height(height);
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+            // A newly shown modal area gets a sizing pass, which discards the
+            // first pass and with it any focus requested there. Keep asking
+            // until the field holds focus across a pass, so the first Ctrl+K
+            // grabs the keyboard like every later one.
             if app.quick_search.focus_field {
-                app.quick_search.focus_field = false;
-                ui.memory_mut(|memory| memory.request_focus(field_id));
+                if ui.memory(|memory| memory.has_focus(field_id)) {
+                    app.quick_search.focus_field = false;
+                } else {
+                    ui.memory_mut(|memory| memory.request_focus(field_id));
+                }
             }
             let before = app.quick_search.query.clone();
             widgets::search_field(
@@ -201,6 +208,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 );
             }
         });
+    if app.quick_search.focus_field {
+        // The request landed on the field's first frame, where egui clears it
+        // at the end of a sizing pass; draw again at once to take hold.
+        ctx.request_repaint();
+    }
     if response.should_close() {
         app.actions.push(Action::CloseQuickSearch);
     }
@@ -885,6 +897,44 @@ mod tests {
                 autostart: false,
             },
         )
+    }
+
+    /// The first Ctrl+K after launch opens a brand-new modal area. Its
+    /// sizing pass must not swallow the focus request: the field is focused
+    /// and takes typing at once, as on every later open.
+    #[test]
+    fn the_first_open_focuses_the_field_and_takes_typing() {
+        let mut app = test_app();
+        app.backend.shutdown();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        app.quick_search.open(Instant::now(), None);
+        let field_id = egui::Id::unique("quick-search-field");
+        let mut run = |events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 700.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    show(&mut app, ui.ctx());
+                },
+            );
+            output.textures_delta.clear();
+        };
+        run(Vec::new());
+        // The area's sizing pass settles on its first frame; typing sent as
+        // soon as the palette is up must land in the field.
+        run(vec![egui::Event::Text("bo".into())]);
+        assert_eq!(
+            app.quick_search.query, "bo",
+            "typing right after the first open lands in the field"
+        );
+        assert!(
+            ctx.memory(|memory| memory.has_focus(field_id)),
+            "the first open keeps the search field focused"
+        );
     }
 
     /// A song row carries the ordinary song menu: right-clicking it offers
