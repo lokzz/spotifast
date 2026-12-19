@@ -13471,7 +13471,7 @@ impl App {
         let playing = self.now_playing().map(|now| now.playing);
         match self.target() {
             Target::Local => {
-                if self.local.is_active() {
+                if self.local.is_active() || self.local.loading {
                     self.backend.player(PlayerCommand::Toggle);
                 } else if let Some(remote) = self.remote_fresh() {
                     // Nothing is playing locally: resume on this computer.

@@ -19,15 +19,13 @@ const TINT_FADE_SECONDS: f32 = 0.45;
 const TINT_SESSION_ID: &str = "player-bar-tint-session";
 /// The playlist picker the player bar's Add to playlist button opens.
 const ADD_TO_PLAYLIST_POPUP_ID: &str = "player-bar-add-to-playlist";
-/// The room the player bar's Add to queue and Add to playlist buttons take
-/// beside the song text: two buttons, their gap, a gap after the text and
-/// the margin at the bar's right edge.
+/// The room the player bar's Add to playlist button takes beside the song
+/// text: the button, a gap after the text and the margin at the bar's right
+/// edge.
 const PLAYER_BAR_ACTION_BUTTON: f32 = 30.0;
-const PLAYER_BAR_ACTION_GAP: f32 = 4.0;
 const PLAYER_BAR_ACTION_TEXT_GAP: f32 = 4.0;
 const PLAYER_BAR_ACTION_EDGE: f32 = 6.0;
-const PLAYER_BAR_ACTIONS_WIDTH: f32 = PLAYER_BAR_ACTION_BUTTON * 2.0
-    + PLAYER_BAR_ACTION_GAP
+const PLAYER_BAR_ACTIONS_WIDTH: f32 = PLAYER_BAR_ACTION_BUTTON
     + PLAYER_BAR_ACTION_TEXT_GAP
     + PLAYER_BAR_ACTION_EDGE;
 /// How strongly the visualizer shows through behind the controls: the
@@ -626,9 +624,9 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     }
 
     if !now.is_episode {
-        let group_width = PLAYER_BAR_ACTION_BUTTON * 2.0 + PLAYER_BAR_ACTION_GAP;
-        // Sit the buttons just past the actual text, not at the region's far
-        // edge, so they stay visually attached to the title.
+        let group_width = PLAYER_BAR_ACTION_BUTTON;
+        // Sit the button just past the actual text, not at the region's far
+        // edge, so it stays visually attached to the title.
         let group_left = (text_left + displayed_text_width + PLAYER_BAR_ACTION_TEXT_GAP)
             .min(region.right() - PLAYER_BAR_ACTION_EDGE - group_width)
             .max(text_left);
@@ -645,34 +643,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
                     .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
             )
         };
-        let queue_rect = button_at(group_left);
-        let mut queue_ui = button_ui(ui, queue_rect);
-        let can_queue = app.can_queue(&now.uri);
-        let (color, hover) = if can_queue {
-            (palette.secondary, palette.text)
-        } else {
-            (palette.dim, palette.dim)
-        };
-        let queue = theme::icon_button(
-            &mut queue_ui,
-            Icon::ListEnd,
-            17.0,
-            color,
-            hover,
-            &gettext(app.locale, "Add to queue"),
-        );
-        if can_queue && queue.clicked() {
-            let label = song
-                .as_ref()
-                .map(|item| item.name().to_string())
-                .unwrap_or_else(|| now.title.clone());
-            app.actions.push(Action::AddToQueue {
-                uri: now.uri.clone(),
-                label,
-            });
-        }
-        let playlist_rect =
-            button_at(group_left + PLAYER_BAR_ACTION_BUTTON + PLAYER_BAR_ACTION_GAP);
+        let playlist_rect = button_at(group_left);
         let mut playlist_ui = button_ui(ui, playlist_rect);
         let response = theme::icon_button(
             &mut playlist_ui,
@@ -723,7 +694,6 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     let cy = region.center().y - 8.0;
     let enabled = now.is_some_and(|now| now.can_control) || app.is_connected();
     let playing = now.is_some_and(|now| now.playing);
-    let loading = now.is_some_and(|now| now.loading);
     let shuffle = now.map_or_else(|| app.playing_context_shuffle(), |now| now.shuffle);
     let repeat = now.map(|now| now.repeat).unwrap_or_default();
     let dim = if enabled {
@@ -738,13 +708,6 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         let rect = Rect::from_center_size(pos2(x + width / 2.0, cy), vec2(width, 36.0));
         x += width + TRANSPORT_GAP;
         rect
-    };
-    let centered = |ui: &mut egui::Ui, rect: Rect| {
-        ui.new_child(
-            UiBuilder::new()
-                .max_rect(rect)
-                .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
-        )
     };
     let hidden = ui.opacity() == 0.0;
 
@@ -795,42 +758,31 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     }
 
     let disc = slot(widths[2]);
-    if loading || app.any_play_pending() {
-        let mut cell = centered(ui, disc);
-        theme::circle_spinner(
-            &mut cell,
-            36.0,
-            palette.text,
-            palette.window,
-            &gettext(app.locale, "Loading…"),
-        );
+    let icon = if playing {
+        Icon::PauseFilled
     } else {
-        let icon = if playing {
-            Icon::PauseFilled
+        Icon::PlayFilled
+    };
+    let hover = palette.text_hover();
+    let id = transport_id(ui, "play");
+    if theme::circle_button_in_cell(
+        ui,
+        id,
+        disc,
+        icon,
+        36.0,
+        palette.text,
+        hover,
+        palette.window,
+        &if playing {
+            gettext(app.locale, "Pause")
         } else {
-            Icon::PlayFilled
-        };
-        let hover = palette.text_hover();
-        let id = transport_id(ui, "play");
-        if theme::circle_button_in_cell(
-            ui,
-            id,
-            disc,
-            icon,
-            36.0,
-            palette.text,
-            hover,
-            palette.window,
-            &if playing {
-                gettext(app.locale, "Pause")
-            } else {
-                gettext(app.locale, "Play")
-            },
-        )
-        .clicked()
-        {
-            app.actions.push(Action::TogglePlay);
-        }
+            gettext(app.locale, "Play")
+        },
+    )
+    .clicked()
+    {
+        app.actions.push(Action::TogglePlay);
     }
 
     let id = transport_id(ui, "next");

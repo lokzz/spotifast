@@ -3191,7 +3191,7 @@ mod tests {
                 let tree = accessible_frame(&ctx, &mut app, vec![]);
                 accessible_node(&tree, &gettext(locale, next), Role::Button);
             }
-            // The player bar's Add to queue sits beside Add to playlist;
+            // The player bar carries Add to playlist but no Add to queue;
             // the playlist picker never offers Liked Songs and leaves the
             // like alone, and closing it changes nothing.
             let click = |ctx: &egui::Context, app: &mut App, label: &'static str| {
@@ -3220,7 +3220,14 @@ mod tests {
                     .unwrap_or_else(|| panic!("missing player bar {label:?}"))
             };
             let queue_label = gettext(locale, "Add to queue");
-            bar_node(&tree, &queue_label);
+            assert!(
+                !tree.nodes.iter().any(|(_, node)| {
+                    node.label() == Some(queue_label.as_ref())
+                        && node.role() == Role::Button
+                        && node.bounds().is_some_and(|b| b.y0 > 700.0)
+                }),
+                "the player bar has no Add to queue button"
+            );
             let liked_label = gettext(locale, "Liked Songs");
             let liked_rows = |tree: &egui::accesskit::TreeUpdate| {
                 tree.nodes
@@ -6789,7 +6796,14 @@ mod tests {
         let now = app.now_playing().unwrap().uri;
         assert_eq!(app.is_saved(&now), Some(true));
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        bar_node(&tree, "Add to queue");
+        assert!(
+            !tree.nodes.iter().any(|(_, node)| {
+                node.label() == Some("Add to queue")
+                    && node.role() == Role::Button
+                    && node.bounds().is_some_and(|b| b.y0 > 700.0)
+            }),
+            "the player bar has no Add to queue button"
+        );
         let liked_rows = |tree: &egui::accesskit::TreeUpdate| {
             tree.nodes
                 .iter()

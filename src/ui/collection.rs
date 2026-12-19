@@ -1010,7 +1010,7 @@ fn song_columns(
     // it now holds Add to queue and Add to playlist side by side.
     columns.push(
         Column::new(column::HEART, "")
-            .width(72.0)
+            .width(60.0)
             .resizable(false)
             .painted(),
     );

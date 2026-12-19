@@ -1612,10 +1612,10 @@ fn columns(width: f32, row: &TrackRow<'_>) -> Columns {
     // Two buttons share this cell; it gives way on a list too narrow for
     // them at this scale, as the compact row already omits them.
     let base = 8.0 + number + cover + added_by + added + plays + duration + more;
-    let actions = if row.compact || base + 72.0 * scale > width {
+    let actions = if row.compact || base + 60.0 * scale > width {
         0.0
     } else {
-        72.0 * scale
+        60.0 * scale
     };
     // The widest the album may be while the title keeps a readable column.
     let fixed = base + actions;

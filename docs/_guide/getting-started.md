@@ -113,7 +113,7 @@ You can rename it in Settings.
   another copy.
 - **Queue or add to a playlist straight from a song.** Hovering a song row
   shows **Add to queue** beside **Add to playlist**, and the player bar
-  carries the same two buttons beside the playing song. **Add to queue** puts
+  carries **Add to playlist** beside the playing song. **Add to queue** puts
   the song after those already queued. **Add to playlist** opens a list of
   your editable playlists with their covers; choosing one adds the song to
   that playlist and closes the list. Liked Songs is never offered there and
