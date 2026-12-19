@@ -5803,17 +5803,25 @@ fn pause_dot_lit_fraction(progress: f32, threshold: f32) -> f32 {
     ((progress - threshold) / (1.0 / 3.0)).clamp(0.0, 1.0)
 }
 
-/// Draws the pause dots centred on `centre_y` across the block starting
-/// at `x`, each lit by progress (easing over a third of the pause,
-/// as the reference's transition does).
+/// The x the pause dots' block starts at inside `content`, on the same
+/// alignment edge and over the same rect the lyric text uses.
+fn pause_dots_x(content: Rect, alignment: Align, font_size: f32) -> f32 {
+    aligned_x(content, pause_dots_width(font_size), alignment)
+}
+
+/// Draws the pause dots centred on `centre_y` inside `content`, anchored
+/// to the row's `alignment` edge like the text, each lit by progress
+/// (easing over a third of the pause, as the reference's transition does).
 fn paint_pause_dots(
     painter: &egui::Painter,
-    x: f32,
+    content: Rect,
+    alignment: Align,
     centre_y: f32,
     font_size: f32,
     progress: f32,
     color: Color32,
 ) {
+    let x = pause_dots_x(content, alignment, font_size);
     let diameter = font_size;
     for (index, threshold) in [0.05f32, 0.33, 0.66].into_iter().enumerate() {
         let lit = pause_dot_lit_fraction(progress, threshold);
@@ -6424,10 +6432,10 @@ fn centred_stack(
             let progress = pause_progress(rows, index, position);
             // Anchored to the line's own alignment geometry, over the
             // dots' true fixed width — not an approximate right offset.
-            let x = aligned_x(content, pause_dots_width(font_size), alignment);
             paint_pause_dots(
                 &row_painter,
-                x,
+                content,
+                alignment,
                 y + item.slot_height / 2.0,
                 font_size,
                 progress,
@@ -6750,10 +6758,10 @@ fn scrolling_list(
                 let hovered = response.hovered();
                 if row.pause() {
                     let progress = pause_progress(rows, index, position);
-                    let x = aligned_x(content, pause_dots_width(font_size), alignment);
                     paint_pause_dots(
                         &painter,
-                        x,
+                        content,
+                        alignment,
                         rect.center().y,
                         font_size,
                         progress,
@@ -11193,6 +11201,146 @@ mod tests {
         let centres: Vec<f32> = (0..3).map(|i| pause_dot_centre_x(0.0, i, font)).collect();
         assert_eq!(centres, [16.0, 56.0, 96.0]);
         assert_eq!(centres[2] + font / 2.0, pause_dots_width(font));
+    }
+
+    /// The painted pause dots follow lyrics_alignment exactly as the text
+    /// rows do: right-aligned, the last dot's box touches the content's right
+    /// edge; left-aligned, the first touches its left; centred, the block is
+    /// centred on the content.
+    #[test]
+    fn painted_pause_dots_follow_each_lyrics_alignment() {
+        use super::{RowColours, TimedRow};
+        use crate::app::{App, AppOptions};
+        use crate::lyrics_view::{ComposedLine, MakePause as _, RichText};
+        use crate::paths::AppDirs;
+        let root =
+            std::env::temp_dir().join(format!("spotifast-pause-dots-paint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let waker = crate::backend::Waker::default();
+        let mut app = App::new(
+            &waker,
+            AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            crate::settings::Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        app.reveal_theme_changes = false;
+        app.settings.lyrics_centred_stack = true;
+        let rows: Vec<TimedRow> = vec![
+            TimedRow::Text(ComposedLine {
+                main: RichText::plain("before"),
+                stacked: None,
+                below: None,
+                at_ms: Some(0),
+                end_at_ms: Some(10_000),
+            }),
+            TimedRow::Text(ComposedLine::pause_at(10_000, 20_000)),
+            TimedRow::Text(ComposedLine {
+                main: RichText::plain("after"),
+                stacked: None,
+                below: None,
+                at_ms: Some(20_000),
+                end_at_ms: None,
+            }),
+        ];
+        let colours = RowColours {
+            active: egui::Color32::WHITE,
+            quiet: egui::Color32::GRAY,
+            next_up: egui::Color32::LIGHT_GRAY,
+        };
+        let font = 32.0;
+        let viewport = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 600.0));
+        let content = egui::Rect::from_min_max(
+            egui::pos2(
+                viewport.left() + content_left_margin(viewport.width()),
+                viewport.top(),
+            ),
+            egui::pos2(
+                viewport.right() - content_right_margin(viewport.width()),
+                viewport.bottom(),
+            ),
+        );
+        let dots = |label: &str, app: &mut App, alignment: egui::Align| -> Vec<(f32, f32)> {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(viewport),
+                    time: Some(1.0),
+                    ..Default::default()
+                },
+                |ui| {
+                    super::centred_stack(
+                        app,
+                        ui,
+                        &crate::theme::Palette::dark(),
+                        content,
+                        "dots-harness",
+                        "spotify:track:dots",
+                        &rows,
+                        1,
+                        15_000,
+                        font,
+                        &colours,
+                        alignment,
+                        false,
+                        &|_| false,
+                        0.25,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            let mut circles = Vec::new();
+            fn collect(shape: &egui::epaint::Shape, circles: &mut Vec<(f32, f32)>) {
+                match shape {
+                    egui::epaint::Shape::Circle(circle) => {
+                        circles.push((circle.center.x, circle.radius));
+                    }
+                    egui::epaint::Shape::Vec(inner) => {
+                        for shape in inner {
+                            collect(shape, circles);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for clipped in &output.shapes {
+                collect(&clipped.shape, &mut circles);
+            }
+            circles.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert_eq!(circles.len(), 3, "{label}: expected three pause dots");
+            circles
+        };
+        let right = dots("right", &mut app, egui::Align::Max);
+        let left = dots("left", &mut app, egui::Align::Min);
+        let centre = dots("centre", &mut app, egui::Align::Center);
+        let right_edge = right[2].0 + font / 2.0;
+        let left_edge = left[0].0 - font / 2.0;
+        let centre_mid = (centre[0].0 + centre[2].0) / 2.0;
+        assert!(
+            (right_edge - content.right()).abs() < 0.5,
+            "right-aligned dots end at {right_edge}, text ends at {}",
+            content.right()
+        );
+        assert!(
+            (left_edge - content.left()).abs() < 0.5,
+            "left-aligned dots start at {left_edge}, text starts at {}",
+            content.left()
+        );
+        assert!(
+            (centre_mid - content.center().x).abs() < 0.5,
+            "centred dots sit at {centre_mid}, text centres at {}",
+            content.center().x
+        );
+        app.backend.shutdown();
     }
 
     /// A pause dot eases from its threshold over the next third of
