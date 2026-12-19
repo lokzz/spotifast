@@ -17676,10 +17676,9 @@ impl App {
         let pushed = self
             .remote_push_due()
             .map(|due| due.saturating_duration_since(Instant::now()));
-        let overlay = self
-            .lyrics_overlay
-            .has_animating_block()
-            .then_some(crate::lyrics_view::OVERLAY_FPS_RATE);
+        // The lyrics page requests its own overlay repaints while it is
+        // visible (60 fps only for painted motion, slower for static holds),
+        // so the app needs no global overlay wake on other pages.
         // No wait while a list is on its way: its answer wakes the logic.
         let soloist = (self.soloist_device_retry_soon()
             && self.is_connected()
@@ -17690,7 +17689,7 @@ impl App {
                     SOLOIST_DEVICE_RETRY.saturating_sub(at.elapsed())
                 })
             });
-        [playing, pending, polling, timers, pushed, overlay, soloist]
+        [playing, pending, polling, timers, pushed, soloist]
             .into_iter()
             .flatten()
             .min()
@@ -29860,6 +29859,49 @@ mod tests {
 
         app.settings.milkdrop_open = true;
         assert_eq!(app.headless_wait(), Headless::WaitFor(HEADLESS_TICK));
+    }
+
+    /// Overlay motion is repainted by the lyrics page itself; it never adds
+    /// a global 16 ms (or any) wake to the app's next pass, in motion or in
+    /// a static hold.
+    #[test]
+    fn an_animating_overlay_adds_no_global_next_pass_wake() {
+        use crate::lyrics_view::{LyricsSweepEvent, OverlayPhase, OverlaySessionKind};
+        let mut app = headless_app();
+        app.settings.check_for_updates = false;
+        app.settings_dirty = false;
+        app.session_dirty = false;
+        app.eviction_owed = false;
+        assert_eq!(app.next_pass(), None, "baseline: nothing due");
+        app.lyrics_overlay.apply(
+            &LyricsSweepEvent::SessionStarted {
+                session: 1,
+                kind: OverlaySessionKind::Live,
+                queue_size: 1,
+                reason: crate::lyrics_view::FetchReason::SongChange,
+                title: "Song".to_string(),
+                artist: "Artist".to_string(),
+            },
+            app.lyrics_now_ms(),
+        );
+        app.lyrics_overlay.blocks[0].phase = OverlayPhase::CachedSpawn;
+        assert!(app.lyrics_overlay.has_animating_block());
+        assert_eq!(
+            app.next_pass(),
+            None,
+            "overlay motion must not wake other pages every 16 ms"
+        );
+        app.lyrics_overlay.blocks[0].phase = OverlayPhase::Done;
+        assert!(!app.lyrics_overlay.has_animating_block());
+        assert_eq!(app.next_pass(), None, "static overlay adds no wake either");
+        // Clearing the overlay empties the blocks and leaves nothing that
+        // could re-arm a repaint loop.
+        app.actions.push(crate::model::Action::ClearLyricsOverlay);
+        app.apply_actions(&egui::Context::default());
+        assert!(app.lyrics_overlay.blocks.is_empty());
+        assert!(!app.lyrics_overlay.has_animating_block());
+        assert_eq!(app.next_pass(), None, "cleared overlay adds no wake");
+        app.backend.shutdown();
     }
 
     /// A headless tick asks the shell for its next pass as a repaint, the

@@ -1249,6 +1249,12 @@ pub(crate) const APP_FPS_RATE: Duration = Duration::from_millis(50);
 /// lyric animations use, while any block is still painting motion.
 pub(crate) const OVERLAY_FPS_RATE: Duration = Duration::from_millis(16);
 
+/// The fetch overlay's idle cadence: 10 fps, for a visible block sitting in
+/// a static hold or a Fetching row still waiting on its sweep. It advances
+/// the lifecycle ticker and the 500 ms searching dots without the whole
+/// window repainting every 16 ms.
+pub(crate) const OVERLAY_STATIC_RATE: Duration = Duration::from_millis(100);
+
 /// Pause between the last green row leaving and the header starting to
 /// be deleted (was 1750 ms).
 pub(crate) const OVERLAY_HEADER_HOLD_MS: u64 = 750;
@@ -1666,12 +1672,27 @@ impl OverlayManager {
             .find(|block| block.session == session)
     }
 
-    /// Whether any block still animates or advances through a lifecycle
-    /// hold. A `Gone` block keeps its margin collapsing over
-    /// `animation_ms`; `tick` drops it only once that window passes, so
-    /// every block still in the list is painting motion.
+    /// Whether any block is actually painting motion that needs the 60 fps
+    /// repaint cadence: a cached row spawn, a row removal ghost, the header
+    /// ghosts, or the `Gone` margin collapse. Static waits and holds
+    /// (`Fetching`, `Done`, `WaitSlot`, `PauseBeforeHits`, `HeaderHold`,
+    /// `CachedWait`, `CachedHeaderHold`) and every block frozen by
+    /// `no_remove` only need the slower idle cadence.
     pub fn has_animating_block(&self) -> bool {
-        !self.blocks.is_empty()
+        if self.no_remove {
+            return false;
+        }
+        self.blocks.iter().any(|block| {
+            matches!(
+                block.phase,
+                OverlayPhase::CachedSpawn
+                    | OverlayPhase::CachedDespawn
+                    | OverlayPhase::RemoveReds
+                    | OverlayPhase::RemoveHits
+                    | OverlayPhase::RemoveHeader
+                    | OverlayPhase::Gone
+            )
+        })
     }
 
     /// Whether any block currently holds the green/header animation slot.
@@ -2615,10 +2636,19 @@ mod tests {
         assert!(manager.has_animating_block(), "spawned block is not active");
         manager.tick(1500);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedWait);
+        assert!(
+            !manager.has_animating_block(),
+            "cached hold paints no motion"
+        );
         manager.tick(4500);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedDespawn);
+        assert!(manager.has_animating_block(), "cached despawn animates");
         manager.tick(4500);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::CachedHeaderHold);
+        assert!(
+            !manager.has_animating_block(),
+            "cached header hold paints no motion"
+        );
         manager.tick(5250);
         assert_eq!(manager.blocks[0].phase, OverlayPhase::RemoveHeader);
         assert!(manager.has_animating_block(), "header ghosts still animate");
@@ -2633,6 +2663,63 @@ mod tests {
         manager.tick(6300);
         assert!(manager.blocks.is_empty());
         assert!(!manager.has_animating_block(), "dropped block still active");
+    }
+
+    /// Only phases whose paint moves geometry or opacity request the 60 fps
+    /// cadence; Fetching and every static hold stay on the idle cadence, and
+    /// the debug freeze (`no_remove`) never asks for motion repaints.
+    #[test]
+    fn overlay_motion_repaint_is_limited_to_painted_motion() {
+        let mut manager = OverlayManager::default();
+        manager.apply(&started(1, OverlaySessionKind::Live, 2), 0);
+        manager.apply(
+            &LyricsSweepEvent::Try {
+                session: 1,
+                id: "a".to_string(),
+            },
+            10,
+        );
+        assert_eq!(manager.blocks[0].phase, OverlayPhase::Fetching);
+        assert!(
+            !manager.has_animating_block(),
+            "Fetching waits on its sweep, not on 60 fps"
+        );
+        let motion = [
+            OverlayPhase::CachedSpawn,
+            OverlayPhase::CachedDespawn,
+            OverlayPhase::RemoveReds,
+            OverlayPhase::RemoveHits,
+            OverlayPhase::RemoveHeader,
+            OverlayPhase::Gone,
+        ];
+        let still = [
+            OverlayPhase::Fetching,
+            OverlayPhase::Done,
+            OverlayPhase::WaitSlot,
+            OverlayPhase::PauseBeforeHits,
+            OverlayPhase::HeaderHold,
+            OverlayPhase::CachedWait,
+            OverlayPhase::CachedHeaderHold,
+        ];
+        for phase in still {
+            manager.blocks[0].phase = phase;
+            assert!(!manager.has_animating_block(), "{phase:?} is static");
+        }
+        for phase in motion {
+            manager.blocks[0].phase = phase;
+            assert!(manager.has_animating_block(), "{phase:?} paints motion");
+        }
+        manager.no_remove = true;
+        for phase in motion {
+            manager.blocks[0].phase = phase;
+            assert!(
+                !manager.has_animating_block(),
+                "{phase:?} frozen by no_remove must not repaint"
+            );
+        }
+        manager.no_remove = false;
+        manager.blocks[0].phase = OverlayPhase::Done;
+        assert!(!manager.has_animating_block());
     }
 
     /// The debug freeze holds a cache-hit block too: its wait, despawn,

@@ -3826,11 +3826,17 @@ fn body(
     }
     overlay_blocks(app, ui, palette, viewport);
     if app.lyrics_overlay.has_animating_block() {
-        // Overlay motion paints at 60fps while any block animates,
-        // including its final margin collapse in `Gone` and even
-        // paused or showing unsynced lyrics.
+        // Overlay motion paints at 60fps only while a block is painting
+        // geometry or opacity motion, including its final margin collapse
+        // in `Gone` and even paused or showing unsynced lyrics.
         ui.ctx()
             .request_repaint_after(crate::lyrics_view::OVERLAY_FPS_RATE);
+    } else if !app.lyrics_overlay.blocks.is_empty() {
+        // A static block (Fetching, a hold, or a debug-frozen removal)
+        // still needs the lifecycle ticker and searching dots, but never
+        // the whole-window 60fps repaint.
+        ui.ctx()
+            .request_repaint_after(crate::lyrics_view::OVERLAY_STATIC_RATE);
     }
     if playing_timed.is_some() {
         // The reference's position ticker runs at 50ms for both timed
@@ -8205,9 +8211,13 @@ mod tests {
             );
         }
         // Mid-ghost for every line (the deletion curve reaches opaque-
-        // gone at ~35% of its duration): still painted, fading.
-        app.lyrics_overlay.tick(removal_start + 700);
-        let mid_ghost = texts_at(&mut app, removal_start + 700);
+        // gone around a third of its duration): still painted, fading.
+        // With the 150 ms steps the footer has run 300 ms of its 1500 ms
+        // deletion and the two header lines have just started or are
+        // still untouched at this sample.
+        let mid_ghost_at = removal_start + step + 300;
+        app.lyrics_overlay.tick(mid_ghost_at);
+        let mid_ghost = texts_at(&mut app, mid_ghost_at);
         for wanted in ["Finished!", "Query:", "Fetching providers"] {
             assert!(
                 mid_ghost.iter().any(|text| text.contains(wanted)),
@@ -8218,7 +8228,7 @@ mod tests {
         // and faded towards nothing (the deletion curve's collapse),
         // not stayed pinned and then vanished.
         let fading_footer =
-            footer_at(&mut app, removal_start + 700).expect("footer still ghosting mid-deletion");
+            footer_at(&mut app, mid_ghost_at).expect("footer still ghosting mid-deletion");
         assert!(
             fading_footer.0 < ghosting_footer.0 - 5.0,
             "the footer did not slide up through its deletion: {} -> {}",
