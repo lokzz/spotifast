@@ -6688,7 +6688,12 @@ impl App {
         }
         if self.soloist_view() == SoloistView::Loading {
             let waited = self.soloist_status_at.elapsed();
-            if self.is_connected() && waited >= SOLOIST_LOADING_GRACE {
+            if waited >= SOLOIST_LOADING_GRACE {
+                // Past the grace the app shows with the reconnect banner,
+                // whether or not Spotify has connected yet: waiting for a
+                // connection here used to request a zero-delay repaint on
+                // every pass, spinning the whole window whenever the
+                // connection dropped.
                 self.soloist_settled = true;
             } else {
                 ctx.request_repaint_after(SOLOIST_LOADING_GRACE.saturating_sub(waited));
