@@ -127,8 +127,9 @@ per line, ready to paste into another playlist, a message, or Spotify's own
 apps. `Ctrl+V` (`Cmd+V`) in a playlist you can edit adds every song link on
 the clipboard to its end. Links copied from Spotifast add their rows at
 once; links from elsewhere appear as soon as Spotify names the songs. Songs
-already in the playlist ask before being added twice, and links that are
-not songs, such as albums, are skipped.
+already in the playlist ask before being added twice and offer **Remove from
+playlist** to take the existing copy out, and links that are not songs, such
+as albums, are skipped.
 
 `Ctrl+X` (`Cmd+X`) in a playlist you can edit copies the selected songs'
 links the same way and removes the songs from the playlist, so `Ctrl+V` in

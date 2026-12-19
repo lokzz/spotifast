@@ -645,12 +645,25 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         };
         let playlist_rect = button_at(group_left);
         let mut playlist_ui = button_ui(ui, playlist_rect);
+        let held = song.as_ref().is_some_and(|item| {
+            app.playing_context_uri()
+                .as_deref()
+                .and_then(|uri| uri.strip_prefix("spotify:playlist:"))
+                .is_some_and(|playlist_id| {
+                    super::widgets::playlist_holds_item(app, playlist_id, item)
+                })
+        });
+        let (icon, color, hover) = if held {
+            (Icon::CircleCheck, palette.accent, palette.accent_hover)
+        } else {
+            (Icon::CirclePlus, palette.secondary, palette.text)
+        };
         let response = theme::icon_button(
             &mut playlist_ui,
-            Icon::CirclePlus,
+            icon,
             17.0,
-            palette.secondary,
-            palette.text,
+            color,
+            hover,
             &gettext(app.locale, "Add to playlist"),
         );
         let popup_id = egui::Id::unique(ADD_TO_PLAYLIST_POPUP_ID);

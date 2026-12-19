@@ -151,6 +151,24 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         if theme::pill_button(ui, &palette, &gettext(locale, "Cancel"), false).clicked() {
                             app.actions.push(Action::CloseDialog);
                         }
+                        if theme::pill_button(
+                            ui,
+                            &palette,
+                            &gettext(locale, "Remove from playlist"),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            let uris = duplicate_uris.clone();
+                            if !uris.is_empty() {
+                                app.actions.push(Action::RemoveFromPlaylist {
+                                    playlist_id: playlist_id.clone(),
+                                    uris,
+                                    positions: Vec::new(),
+                                });
+                            }
+                            app.actions.push(Action::CloseDialog);
+                        }
                     });
                 }
                 Dialog::Shortcuts => {

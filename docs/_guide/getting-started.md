@@ -110,18 +110,20 @@ You can rename it in Settings.
   **New playlist**. Typing chooses the first match, so `Enter` adds to it;
   the up and down arrows choose another. You can add one song or a selection.
   If the playlist already contains the song, Spotifast asks before adding
-  another copy.
+  another copy, and offers **Remove from playlist** to take the existing copy
+  out instead.
 - **Queue or add to a playlist straight from a song.** Hovering a song row
   shows **Add to queue** beside **Add to playlist**, and the player bar
   carries **Add to playlist** beside the playing song. **Add to queue** puts
   the song after those already queued. **Add to playlist** opens a list of
   your editable playlists with their covers; choosing one adds the song to
   that playlist and closes the list. Liked Songs is never offered there and
-  the button never changes it. A check marks a playlist that already holds
-  the song, and a fainter circle marks one not read in full yet (choosing it
-  asks before adding another copy). To save a song to Liked Songs, right-click
-  it or use the menu on the song row. A click outside the playlist list
-  closes it without adding anything.
+  the button never changes it. A song already in the playlist you are viewing
+  shows the checked button, and a check marks a playlist in the list that
+  already holds the song; a fainter circle marks one not read in full yet
+  (choosing it asks before adding another copy). To save a song to Liked
+  Songs, right-click it or use the menu on the song row. A click outside the
+  playlist list closes it without adding anything.
 - **Spotify links open in Spotifast.** A `spotify:` link shared from another
   app opens its page, starting Spotifast if it is not running. Links to
   `open.spotify.com` go through the browser first, which hands them over the

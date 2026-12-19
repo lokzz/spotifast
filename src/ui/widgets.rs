@@ -782,6 +782,30 @@ impl Mark {
     }
 }
 
+/// Whether the loaded rows of playlist `playlist_id` hold `item`.
+pub(crate) fn playlist_holds_item(app: &App, playlist_id: &str, item: &PlayableItem) -> bool {
+    app.local_playlist_duplicates(playlist_id, std::slice::from_ref(item))
+        .is_some_and(|found| !found.is_empty())
+}
+
+/// The playlist id whose page shows a row with `context`, when the row is
+/// on a playlist page or a sorted or filtered view of one.
+pub(crate) fn context_playlist_id(context: &RowContext) -> Option<&str> {
+    let uri = match context {
+        RowContext::Context { uri, .. } => uri.as_str(),
+        RowContext::View { context_uri, .. } => context_uri.as_str(),
+        RowContext::Uris(_) | RowContext::Queue => return None,
+    };
+    uri.strip_prefix("spotify:playlist:")
+}
+
+/// Whether an Add to playlist button for `item` shows the checked state:
+/// the row is on a playlist page whose loaded rows hold the song.
+pub(crate) fn playlist_button_held(app: &App, item: &PlayableItem, context: &RowContext) -> bool {
+    context_playlist_id(context)
+        .is_some_and(|playlist_id| playlist_holds_item(app, playlist_id, item))
+}
+
 /// Shared by single-item and selection menus and the Add to playlist
 /// buttons. Filtering is local and keeps the existing playlist edit
 /// permissions and library order. Only the user's editable playlists are
@@ -2593,14 +2617,20 @@ pub(crate) fn track_actions_at(
     let playlist_hidden = !look.hovered
         && !egui::Popup::is_id_open(ui.ctx(), popup_id)
         && !ui.memory(|memory| memory.has_focus(playlist_id));
+    let held = playlist_button_held(app, row.item, row.context);
+    let (icon, color, hover) = if held {
+        (Icon::CircleCheck, palette.accent, palette.accent_hover)
+    } else {
+        (Icon::CirclePlus, palette.secondary, palette.text)
+    };
     let playlist = theme::icon_button_at(
         ui,
         playlist_id,
         playlist_rect,
-        Icon::CirclePlus,
+        icon,
         size,
-        palette.secondary,
-        palette.text,
+        color,
+        hover,
         playlist_hidden,
         &row_button_name(locale, "Add to playlist"),
     );

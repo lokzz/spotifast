@@ -6537,6 +6537,22 @@ mod tests {
         let items = vec![item.clone()];
         assert_eq!(Mark::for_playlist(&app, "drive", &items), Mark::Unknown);
         assert_eq!(Mark::for_playlist(&app, "day", &items), Mark::Checked);
+        let day_context = crate::model::RowContext::Context {
+            uri: "spotify:playlist:day".into(),
+            editable_playlist: Some(("day".into(), None)),
+        };
+        let drive_context = crate::model::RowContext::Context {
+            uri: "spotify:playlist:drive".into(),
+            editable_playlist: Some(("drive".into(), None)),
+        };
+        assert!(
+            crate::ui::widgets::playlist_button_held(&app, &item, &day_context),
+            "a row on a playlist holding the song shows the checked button"
+        );
+        assert!(
+            !crate::ui::widgets::playlist_button_held(&app, &item, &drive_context),
+            "a playlist not known to hold it keeps the plus button"
+        );
         let mut query = String::new();
         let mut draw = |app: &mut App, events| {
             let mut output = ctx.run_ui(
@@ -6599,6 +6615,248 @@ mod tests {
             },
         );
         assert_eq!(Mark::for_playlist(&app, "drive", &items), Mark::Unchecked);
+        app.backend.shutdown();
+    }
+
+    /// The duplicate-song dialog offers Remove from playlist beside
+    /// Cancel: it removes the songs already there from that playlist, closes
+    /// the dialog and leaves playback alone.
+    #[test]
+    fn duplicate_dialog_remove_from_playlist_emits_the_remove_action() {
+        use crate::model::Action;
+        use egui::accesskit::{Action as AccessibleAction, Role};
+
+        let (ctx, mut app) = accessible_app("duplicate-remove");
+        app.backend.set_offline(true);
+        let item = PlayableItem::Track(track(0));
+        let uri = item.uri().to_string();
+        app.playlist_pages.insert(
+            "best".into(),
+            PlaylistPage {
+                items: PagedList {
+                    items: vec![crate::api::models::PlaylistItem {
+                        item: Some(item.clone()),
+                        ..Default::default()
+                    }],
+                    total: Some(1),
+                    next_offset: None,
+                    loaded_once: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        app.dialog = Some(Dialog::ConfirmPlaylistDuplicates {
+            playlist_id: "best".into(),
+            playlist_name: "Best of".into(),
+            items: vec![item.clone()],
+            position: None,
+            duplicate_uris: vec![uri.clone()],
+        });
+        let mut draw = |app: &mut App, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| crate::ui::dialogs::show(app, ui.ctx()),
+            );
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.expect("screen-reader tree")
+        };
+        let _ = draw(&mut app, vec![]);
+        let tree = draw(&mut app, vec![]);
+        let remove = accessible_node(&tree, "Remove from playlist", Role::Button);
+        app.actions.clear();
+        let playing_before = app.now_playing().map(|now| now.uri);
+        let _ = draw(
+            &mut app,
+            vec![accessible_action(remove, AccessibleAction::Click, None)],
+        );
+        let actions = std::mem::take(&mut app.actions);
+        assert!(
+            matches!(
+                actions.as_slice(),
+                [
+                    Action::RemoveFromPlaylist { playlist_id, uris, positions },
+                    Action::CloseDialog,
+                ] if playlist_id == "best"
+                    && uris.as_slice() == std::slice::from_ref(&uri)
+                    && positions.is_empty()
+            ),
+            "Remove from playlist and close it: {actions:?}"
+        );
+        for action in actions {
+            app.apply(action, &ctx);
+        }
+        assert!(app.dialog.is_none(), "the duplicate dialog closes");
+        assert!(
+            app.playlist_pages["best"].items.items.is_empty(),
+            "the song leaves the playlist's loaded rows"
+        );
+        assert_eq!(
+            app.now_playing().map(|now| now.uri),
+            playing_before,
+            "removing a song from a playlist does not stop its playback"
+        );
+        app.backend.shutdown();
+    }
+
+    /// On a playlist page, a click on the row plays from it while only the
+    /// circle button opens the playlist picker without picking the row.
+    #[test]
+    fn playlist_page_row_and_circle_clicks_do_not_cross_over() {
+        use crate::model::Action;
+        use egui::accesskit::Role;
+
+        let (ctx, mut app) = accessible_app("playlist-row-clicks");
+        app.backend.set_offline(true);
+        let page = Page::Playlist("pl1".into());
+        app.open(page.clone());
+        let mut draw = |app: &mut App, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| crate::ui::collection::playlist(app, ui, "pl1"),
+            );
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.expect("screen-reader tree")
+        };
+        let _ = draw(&mut app, vec![]);
+        let tree = draw(&mut app, vec![]);
+        let row_bounds = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Button
+                    && node.label().is_some_and(|label| label.starts_with("Play "))
+            })
+            .and_then(|(_, node)| node.bounds())
+            .expect("a song row on the playlist page");
+        let add_bounds = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Button && node.label() == Some("Add to playlist")
+            })
+            .and_then(|(_, node)| node.bounds())
+            .expect("the row's Add to playlist button");
+
+        app.actions.clear();
+        let play_pos = egui::pos2(
+            row_bounds.x0 as f32 + 20.0,
+            ((row_bounds.y0 + row_bounds.y1) / 2.0) as f32,
+        );
+        let _ = draw(
+            &mut app,
+            pointer_click(play_pos, egui::PointerButton::Primary),
+        );
+        assert!(
+            matches!(
+                app.actions.as_slice(),
+                [Action::PlayFromRow { .. } | Action::TogglePlay]
+            ),
+            "the row plays from its number cell, not the playlist menu: {:?}",
+            app.actions
+        );
+        assert!(!egui::Popup::is_any_open(&ctx), "no popup from the row");
+        assert_eq!(app.picked_rows(&page), None);
+
+        app.actions.clear();
+        let circle_pos = egui::pos2(
+            ((add_bounds.x0 + add_bounds.x1) / 2.0) as f32,
+            ((add_bounds.y0 + add_bounds.y1) / 2.0) as f32,
+        );
+        let _ = draw(
+            &mut app,
+            pointer_click(circle_pos, egui::PointerButton::Primary),
+        );
+        let _ = draw(&mut app, vec![]);
+        let tree = draw(&mut app, vec![]);
+        accessible_node(&tree, "Filter playlists", Role::TextInput);
+        assert!(app.actions.is_empty(), "the circle opens the picker only");
+        assert_eq!(
+            app.picked_rows(&page),
+            None,
+            "the circle click does not pick the row"
+        );
+        app.backend.shutdown();
+    }
+
+    /// A playlist page row whose song is in that playlist paints its Add to
+    /// playlist button in the checked accent colour, not the plus colour.
+    #[test]
+    fn playlist_page_row_button_shows_checked_for_a_song_in_that_playlist() {
+        use egui::accesskit::Role;
+
+        let (ctx, mut app) = accessible_app("playlist-row-checked-button");
+        app.backend.set_offline(true);
+        app.open(Page::Playlist("pl1".into()));
+        let mut frame = |app: &mut App, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        frame(&mut app, vec![]);
+        let output = frame(&mut app, vec![]);
+        let bounds = output
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .expect("screen-reader tree")
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Button
+                    && node.label() == Some("Add to playlist")
+                    && node.bounds().is_some_and(|bounds| {
+                        bounds.x0 > 200.0 && bounds.y0 > 150.0 && bounds.y0 < 650.0
+                    })
+            })
+            .and_then(|(_, node)| node.bounds())
+            .expect("the row's Add to playlist button");
+        let centre = egui::pos2(
+            ((bounds.x0 + bounds.x1) / 2.0) as f32,
+            ((bounds.y0 + bounds.y1) / 2.0) as f32,
+        );
+        frame(&mut app, vec![egui::Event::PointerMoved(centre)]);
+        let output = frame(&mut app, vec![egui::Event::PointerMoved(centre)]);
+        let tints: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.brush.is_some() && rect.rect.contains(centre) =>
+                {
+                    Some(rect.fill)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            tints.contains(&app.palette.accent_hover),
+            "the held playlist's row button shows the checked accent: {tints:?}"
+        );
         app.backend.shutdown();
     }
 

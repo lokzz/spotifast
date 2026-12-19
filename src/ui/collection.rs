@@ -2988,6 +2988,7 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                         "Spotifast will reconnect automatically when your connection returns.",
                     ),
                 );
+                app.playlist_pages.insert(id.to_string(), page);
                 return;
             }
             let count = page
@@ -3070,21 +3071,33 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
             let editable = app
                 .can_edit_playlist(playlist)
                 .then(|| (playlist.id.clone(), playlist.snapshot_id.clone()));
+            let context = RowContext::Context {
+                uri: playlist.uri.clone(),
+                editable_playlist: editable,
+            };
+            let row_offset = page.items.base_offset;
+            let total = page.items.total.unwrap_or(count);
+            let loaded_count = page.items.items.len();
+            let loading = page.items.loading;
+            let error = page.items.error.clone();
+            let can_load_more = page.items.can_load_more();
+            let filter = page.filter.clone();
+            // Put the page back before drawing the rows: the row buttons and
+            // their playlist pickers answer membership from the pages App
+            // holds, including this one.
+            app.playlist_pages.insert(id.to_string(), page);
             table(
                 app,
                 ui,
                 Table {
                     items: &items,
-                    row_offset: page.items.base_offset,
+                    row_offset,
                     pagination: Some(TablePagination {
-                        total: page.items.total.unwrap_or(count),
-                        loaded_count: page.items.items.len(),
+                        total,
+                        loaded_count,
                         positions: Some(&positions),
                     }),
-                    context: RowContext::Context {
-                        uri: playlist.uri.clone(),
-                        editable_playlist: editable,
-                    },
+                    context,
                     show_album: true,
                     show_cover: true,
                     // Spotify's own mixes carry no dates, or only the epoch
@@ -3097,14 +3110,15 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                     show_added_by: made_together,
                     show_plays: false,
                     page: Page::Playlist(id.to_string()),
-                    loading: page.items.loading,
-                    error: page.items.error.as_deref(),
-                    can_load_more: page.items.can_load_more(),
-                    filter: &page.filter,
+                    loading,
+                    error: error.as_deref(),
+                    can_load_more,
+                    filter: &filter,
                     items_revision,
                     plays_shown_rows: hides,
                 },
             );
+            return;
         }
         Loadable::Loading | Loadable::NotLoaded => {
             if let Some(playlist) = &preview {
