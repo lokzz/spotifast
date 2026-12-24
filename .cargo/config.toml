@@ -9,7 +9,9 @@ jobs = 8
 # the Rust key contains the source path, so paths are made relative to that
 # base first (verified: the same crate in two directories, one cache hit).
 # The store lives outside every target/ so `pet.ps1 prune` keeps it.
-rustc-wrapper = "sccache"
+# The wrapper is set by pet.ps1 (RUSTC_WRAPPER=sccache) rather than here, so
+# builds on machines without sccache (such as GitHub's windows-latest runner)
+# do not fail with "program not found".
 
 # Windows downloads are standalone. Keep the MSVC runtime in the executable
 # so both the portable zip and the installer work on a clean machine.
