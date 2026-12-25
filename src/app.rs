@@ -1954,7 +1954,7 @@ impl App {
     /// Per-window setup: fonts, icons, loaders, theme. Called every time a
     /// window is (re)created around this long-lived application state.
     pub fn attach(&mut self, ctx: &egui::Context) {
-        theme::install(ctx);
+        theme::install_with_font(ctx, self.settings.mono_ui_font);
         ctx.add_bytes_loader(std::sync::Arc::new(self.backend.art().clone()));
         ctx.add_image_loader(std::sync::Arc::new(self.backend.art().scaler()));
         // The covers the last window's egui held are gone with it.
@@ -16752,6 +16752,13 @@ impl App {
                 self.mark_settings_dirty();
                 ctx.set_theme(self.theme_preference());
                 self.apply_theme(ctx);
+            }
+            Action::SetMonoUiFont(mono) => {
+                if self.settings.mono_ui_font != mono {
+                    self.settings.mono_ui_font = mono;
+                    crate::theme::install_fonts(ctx, mono);
+                    self.mark_settings_dirty();
+                }
             }
             Action::SetLanguage(choice) => {
                 self.settings.language = choice;

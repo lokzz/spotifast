@@ -1,7 +1,7 @@
 //! Shared palette, typography, icons, and base widgets.
 //!
-//! JetBrains Mono provides the four interface weights, and Lucide provides a
-//! consistent icon set.
+//! JetBrains Mono (the default, switchable to Inter) provides the four
+//! interface weights, and Lucide provides a consistent icon set.
 //! All colors use [`Palette`] so light, dark, and album-art-tinted themes stay
 //! consistent.
 
@@ -342,9 +342,16 @@ pub fn text_rendering() -> fastframe_text::TextRendering {
     })
 }
 
-/// Install fonts, icons, and the base style once.
+/// Install fonts, icons, and the base style once with the default
+/// JetBrains Mono interface face.
 pub fn install(ctx: &egui::Context) {
-    install_fonts(ctx);
+    install_with_font(ctx, true);
+}
+
+/// Install fonts for the chosen interface face (JetBrains Mono when
+/// `mono`, Inter otherwise), icons, and the base style once.
+pub fn install_with_font(ctx: &egui::Context, mono: bool) {
+    install_fonts(ctx, mono);
     egui_extras::install_image_loaders(ctx);
     fastframe_icons::install::<Icon>(ctx);
     fastframe_titlebar::install(ctx);
@@ -478,11 +485,13 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
     style.url_in_tooltip = false;
 }
 
-/// JetBrains Mono at its four interface weights with the monochrome emoji
+/// The chosen interface face (JetBrains Mono at its four static weights,
+/// or the Inter families fastframe-fonts builds) with the monochrome emoji
 /// face right behind it (so every emoji wears the same style, ahead of egui's
 /// own pair) and a Bamum face after that, then the installed faces for the
-/// scripts JetBrains Mono lacks, drawn the way the desktop renders text.
-fn install_fonts(ctx: &egui::Context) {
+/// scripts it lacks, drawn the way the desktop renders text. Also used to
+/// switch the face in a running window.
+pub(crate) fn install_fonts(ctx: &egui::Context, mono: bool) {
     let emoji = egui::FontData::from_static(include_bytes!("../assets/fonts/NotoEmoji.ttf"));
     // Noto Sans Bamum, so U+16910 and the rest of the Bamum script draw
     // instead of a box. Source: google/fonts, `ofl/notosansbamum/
@@ -491,20 +500,23 @@ fn install_fonts(ctx: &egui::Context) {
     // assets/fonts/NotoSansBamum-LICENSE.txt).
     let bamum = egui::FontData::from_static(include_bytes!("../assets/fonts/NotoSansBamum.ttf"));
     // fastframe after eef4014 draws the platform's face by default;
-    // Spotifast asks for Inter only to have its four named families built,
-    // then puts JetBrains Mono's static faces in their place below.
+    // Spotifast asks for Inter to have its four named families built. With
+    // the monospace interface font on, JetBrains Mono's static faces take
+    // their place below; off leaves the Inter families untouched.
     let mut fonts = fastframe_fonts::FontSetup::default()
         .primary(fastframe_fonts::Primary::Inter)
         .companion("noto_emoji", std::sync::Arc::new(emoji))
         .companion("noto_bamum", std::sync::Arc::new(bamum))
         .definitions();
-    // Through `jetbrains_face`: JetBrains Mono maps U+16910 to an empty
-    // glyph, which would shadow the Bamum companion registered above.
-    for (weight, bytes) in JETBRAINS_MONO {
-        fonts.font_data.insert(
-            weight.name().to_owned(),
-            std::sync::Arc::new(egui::FontData::from_owned(jetbrains_face(bytes))),
-        );
+    if mono {
+        // Through `jetbrains_face`: JetBrains Mono maps U+16910 to an empty
+        // glyph, which would shadow the Bamum companion registered above.
+        for (weight, bytes) in JETBRAINS_MONO {
+            fonts.font_data.insert(
+                weight.name().to_owned(),
+                std::sync::Arc::new(egui::FontData::from_owned(jetbrains_face(bytes))),
+            );
+        }
     }
     text_rendering().apply_to(&mut fonts);
     ctx.set_fonts(fonts);
@@ -1861,6 +1873,32 @@ pub(crate) mod tests {
                     .map('\u{16910}')
                     .is_none_or(|glyph| glyph.to_u32() == 0),
                 "{weight:?} must not claim U+16910 for its empty glyph"
+            );
+        }
+    }
+
+    /// Turning the monospace interface font off keeps the Inter families
+    /// fastframe-fonts builds at every weight instead of overwriting them
+    /// with JetBrains Mono's bytes.
+    #[test]
+    fn the_interface_face_falls_back_to_inter_when_mono_is_off() {
+        let ctx = egui::Context::default();
+        install_with_font(&ctx, false);
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        let fonts = ctx.fonts(|fonts| fonts.definitions().clone());
+        for (weight, bytes) in JETBRAINS_MONO {
+            assert!(
+                fonts.families.contains_key(&weight.family()),
+                "{weight:?} family missing"
+            );
+            let data = &fonts.font_data[weight.name()];
+            let blob: &dyn AsRef<[u8]> = &*data.font;
+            assert_ne!(
+                blob.as_ref(),
+                bytes,
+                "{weight:?} is still JetBrains Mono in Inter mode"
             );
         }
     }

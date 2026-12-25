@@ -591,6 +591,9 @@ pub struct Settings {
     pub home: HomeSettings,
     /// Tint the interface with the colour of the playing album's art.
     pub accent_from_art: bool,
+    /// Draw the interface in JetBrains Mono; off uses Inter.
+    #[serde(default = "default_true")]
+    pub mono_ui_font: bool,
     /// A spectrum or waveform of the playing song behind the player bar.
     pub player_bar_vis: PlayerBarVis,
     /// Allow clicks on the player bar background to cycle visualizer modes.
@@ -976,6 +979,7 @@ impl Default for Settings {
             theme_pair: crate::theme::ThemePair::default(),
             home: HomeSettings::default(),
             accent_from_art: true,
+            mono_ui_font: true,
             player_bar_vis: PlayerBarVis::Off,
             player_bar_vis_click: true,
             visualizer_fps: crate::milkdrop::DEFAULT_FPS,
@@ -1628,6 +1632,18 @@ mod tests {
         clamp_lyrics_nextup_time, clamp_lyrics_subline_size, clamp_lyrics_tempo_value,
         clamp_queue_scale, lyrics_server_base_url,
     };
+
+    #[test]
+    fn mono_interface_font_defaults_on_and_remembers_inter() {
+        assert!(Settings::default().mono_ui_font);
+        let old: Settings = serde_json::from_str(r#"{"volume":12345}"#).unwrap();
+        assert!(old.mono_ui_font);
+        let inter: Settings = serde_json::from_str(r#"{"mono_ui_font":false}"#).unwrap();
+        assert!(!inter.mono_ui_font);
+        let restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&inter).unwrap()).unwrap();
+        assert!(!restored.mono_ui_font);
+    }
 
     #[test]
     fn new_profiles_follow_the_system_and_saved_choices_are_preserved() {

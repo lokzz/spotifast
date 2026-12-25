@@ -1203,6 +1203,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let theme_guide = gettext(locale, "How to make a theme");
     let themes_folder = gettext(locale, "Open themes folder");
     let accent_from_art = gettext(locale, "Colour from album art");
+    let mono_ui_font = gettext(locale, "Monospace interface font");
     let sidebar_compact = gettext(locale, "Compact library sidebar");
     let sidebar_grid = gettext(locale, "Library as grid");
     let tracklist_compact = gettext(locale, "Compact track list");
@@ -1333,6 +1334,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ),
         pair_row(fastframe_theme::Base::Light),
         pair_row(fastframe_theme::Base::Dark),
+        RowText::new(
+            mono_ui_font.clone(),
+            gettext(locale, "Draw the interface in JetBrains Mono. Off uses Inter."),
+        ),
     ];
     for index in [9, 10, 11] {
         appearance_rows[index].available &= visualizers;
@@ -1684,6 +1689,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     },
                 );
             }
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[14],
+                |ui| {
+                    let mut mono = app.settings.mono_ui_font;
+                    if widgets::switch(ui, &palette, &mono_ui_font, &mut mono).changed() {
+                        app.actions.push(Action::SetMonoUiFont(mono));
+                    }
+                },
+            );
         });
     }
 

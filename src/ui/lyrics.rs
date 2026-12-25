@@ -4573,15 +4573,15 @@ fn char_space_advance(space_width: f32, multiplier: f32) -> f32 {
 /// Whether `chr` is drawn by the English (interface) face, and so takes
 /// the character spacing and height multipliers. epaint's laid-out
 /// `Glyph` carries only the character, never the face that drew it
-/// (no font name or family rides along), and the family key cannot be
-/// trusted either: the Inter keys in `theme::install_fonts` hold
-/// JetBrains Mono bytes. So the script decides: printable ASCII
-/// (letters, digits, punctuation, space), the Latin-1 supplement,
-/// Latin Extended-A and -B, Latin Extended Additional, and combining
-/// marks (which ride on a Latin base). Every other script (CJK, kana,
-/// hangul, Arabic, Hebrew, emoji, icons) stays natural. Limits: a
-/// Greek or Cyrillic glyph JetBrains Mono does draw stays natural,
-/// and a rare Latin-range glyph only a fallback face draws scales.
+/// (no font name or family rides along), and the family key names the
+/// same slot whichever interface face is selected (JetBrains Mono or
+/// Inter). So the script decides: printable ASCII (letters, digits,
+/// punctuation, space), the Latin-1 supplement, Latin Extended-A and -B,
+/// Latin Extended Additional, and combining marks (which ride on a
+/// Latin base). Every other script (CJK, kana, hangul, Arabic, Hebrew,
+/// emoji, icons) stays natural. Limits: a Greek or Cyrillic glyph the
+/// interface face draws stays natural, and a rare Latin-range glyph only
+/// a fallback face draws scales.
 fn is_english_glyph(chr: char) -> bool {
     matches!(
         chr,

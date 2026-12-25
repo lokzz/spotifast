@@ -207,7 +207,8 @@ Spotifast uses [librespot](https://github.com/librespot-org/librespot),
 [egui](https://www.egui.rs), [fastframe](https://fastframe.dev), the
 [JetBrains Mono](https://www.jetbrains.com/lp/mono/) and
 [Inter](https://rsms.me/inter/) typefaces (OFL), and
-[Lucide](https://lucide.dev) icons (ISC).
+[Lucide](https://lucide.dev) icons (ISC). Switch the interface between
+JetBrains Mono and Inter under Settings → Appearance.
 
 Spotifast is an independent project and is not affiliated with Spotify.
 Spotify is a trademark of Spotify AB.
