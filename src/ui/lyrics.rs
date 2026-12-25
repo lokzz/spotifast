@@ -2041,12 +2041,14 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
     let shown_tempo = live_tempo.map(|period| period as f32);
     let font_size = crate::settings::clamp_lyrics_font_size(settings.lyrics_font_size);
     let char_height = crate::settings::clamp_lyrics_char_height(settings.lyrics_char_height);
+    let subline_size = crate::settings::clamp_lyrics_subline_size(settings.lyrics_subline_size);
     let mut new_centred: Option<bool> = None;
     let mut new_track: Option<i32> = None;
     let mut new_tempo_on: Option<bool> = None;
     let mut new_tempo: Option<f32> = None;
     let mut new_font: Option<f32> = None;
     let mut new_char_height: Option<f32> = None;
+    let mut new_subline_size: Option<f32> = None;
     fastframe_ui::Menu::new()
         .id(egui::Id::unique("lyrics-adjustments-menu"))
         .default_open(demo_lyrics_menu(app, "lyrics-adjustments-menu"))
@@ -2087,6 +2089,27 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
                             ));
                         }
                     });
+                    panel_row(
+                        ui,
+                        palette,
+                        locale,
+                        &gettext(locale, "Sub-line text size"),
+                        |ui| {
+                            let (minus, plus) = panel_stepper(
+                                ui,
+                                palette,
+                                &format!("{subline_size:.2}x"),
+                                &gettext(locale, "Decrease"),
+                                &gettext(locale, "Increase"),
+                            );
+                            if minus || plus {
+                                new_subline_size =
+                                    Some(crate::settings::clamp_lyrics_subline_size(
+                                        subline_size + step_delta(minus, plus, 0.05),
+                                    ));
+                            }
+                        },
+                    );
                     panel_row(ui, palette, locale, &gettext(locale, "Track delay"), |ui| {
                         let (minus, plus) = panel_stepper(
                             ui,
@@ -2149,6 +2172,9 @@ fn adjustments_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) 
     }
     if let Some(height) = new_char_height {
         app.actions.push(Action::SetLyricsCharHeight(height));
+    }
+    if let Some(size) = new_subline_size {
+        app.actions.push(Action::SetLyricsSublineSize(size));
     }
 }
 
@@ -2320,6 +2346,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     let line_spacing = crate::settings::clamp_lyrics_line_spacing(settings.lyrics_line_spacing);
     let char_spacing = crate::settings::clamp_lyrics_char_spacing(settings.lyrics_char_spacing);
     let char_height = crate::settings::clamp_lyrics_char_height(settings.lyrics_char_height);
+    let subline_size = crate::settings::clamp_lyrics_subline_size(settings.lyrics_subline_size);
     let global_delay = crate::settings::clamp_lyrics_delay_ms(settings.lyrics_global_delay_ms);
     let nextup = crate::settings::clamp_lyrics_nextup_time(settings.lyrics_nextup_time);
     let alignment = settings.lyrics_alignment;
@@ -2362,6 +2389,7 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     let mut new_line_spacing: Option<f32> = None;
     let mut new_char_spacing: Option<f32> = None;
     let mut new_char_height: Option<f32> = None;
+    let mut new_subline_size: Option<f32> = None;
     let mut new_nextup: Option<f32> = None;
     let mut new_alignment: Option<LyricsAlignment> = None;
     let mut new_fullscreen_key: Option<String> = None;
@@ -2591,6 +2619,28 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
                                         new_char_height = Some(
                                             crate::settings::clamp_lyrics_char_height(
                                                 char_height + step_delta(minus, plus, 0.1),
+                                            ),
+                                        );
+                                    }
+                                },
+                            );
+                            modal_row(
+                                ui,
+                                palette,
+                                &gettext(locale, "Sub-line text size"),
+                                Some("Text size for translations and converted lines under the main line. 1.0 is the default size."),
+                                |ui| {
+                                    let (minus, plus) = panel_stepper(
+                                        ui,
+                                        palette,
+                                        &format!("{subline_size:.2}x"),
+                                        &gettext(locale, "Decrease"),
+                                        &gettext(locale, "Increase"),
+                                    );
+                                    if minus || plus {
+                                        new_subline_size = Some(
+                                            crate::settings::clamp_lyrics_subline_size(
+                                                subline_size + step_delta(minus, plus, 0.05),
                                             ),
                                         );
                                     }
@@ -3463,6 +3513,9 @@ fn server_menu(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette, viewp
     }
     if let Some(height) = new_char_height {
         app.actions.push(Action::SetLyricsCharHeight(height));
+    }
+    if let Some(size) = new_subline_size {
+        app.actions.push(Action::SetLyricsSublineSize(size));
     }
     if let Some(seconds) = new_nextup {
         app.actions.push(Action::SetLyricsNextupTime(seconds));
@@ -5076,6 +5129,7 @@ struct VisualKey {
     font: u32,
     char_spacing: u32,
     char_height: u32,
+    subline_size: u32,
     karaoke: bool,
 }
 
@@ -5184,10 +5238,12 @@ fn layout_text_row(
     below_color: Color32,
     char_spacing: f32,
     char_height: f32,
+    subline_size: f32,
 ) -> RowVisual {
     // Fixed layout: drawn at the quiet size, wrapped at the full width,
     // scaled only at paint. Growing can then never rewrap the line.
     let (drawn, scale) = (1.0f32, grown);
+    let subline = crate::settings::clamp_lyrics_subline_size(subline_size);
     let wrap = width.max(1.0);
     let font = theme::bold(font_size * drawn);
     let mut visual = RowVisual::empty();
@@ -5239,11 +5295,11 @@ fn layout_text_row(
     if let Some(stacked) = &line.stacked {
         let rows = match stacked {
             RichText::Ruby(segments) => {
-                let reading_font = theme::regular(font_size * 0.75 * 0.45 * drawn);
+                let reading_font = theme::regular(font_size * 0.75 * 0.45 * drawn * subline);
                 layout_ruby_rows(
                     painter,
                     segments,
-                    &theme::bold(font_size * 0.75 * drawn),
+                    &theme::bold(font_size * 0.75 * drawn * subline),
                     &reading_font,
                     stacked_color,
                     wrap,
@@ -5255,7 +5311,7 @@ fn layout_text_row(
             RichText::Plain(text) => layout_word_rows(
                 painter,
                 text,
-                theme::bold(font_size * 0.75 * drawn),
+                theme::bold(font_size * 0.75 * drawn * subline),
                 stacked_color,
                 wrap,
                 scale,
@@ -5270,11 +5326,11 @@ fn layout_text_row(
     if let Some(below) = &line.below {
         let rows = match below {
             RichText::Ruby(segments) => {
-                let reading_font = theme::regular(font_size * 0.45 * drawn);
+                let reading_font = theme::regular(font_size * 0.45 * drawn * subline);
                 layout_ruby_rows(
                     painter,
                     segments,
-                    &theme::bold(font_size * drawn),
+                    &theme::bold(font_size * drawn * subline),
                     &reading_font,
                     below_color,
                     wrap,
@@ -5286,7 +5342,7 @@ fn layout_text_row(
             RichText::Plain(text) => layout_word_rows(
                 painter,
                 text,
-                theme::bold(font_size * drawn),
+                theme::bold(font_size * drawn * subline),
                 below_color,
                 wrap,
                 scale,
@@ -5315,9 +5371,11 @@ fn layout_karaoke_row(
     below_color: Color32,
     char_spacing: f32,
     char_height: f32,
+    subline_size: f32,
 ) -> RowVisual {
     #[cfg(test)]
     count_row_layout();
+    let subline = crate::settings::clamp_lyrics_subline_size(subline_size);
     // Fixed layout as in layout_text_row: words laid out at the quiet
     // size and wrapped at the full width (compared in scaled coords),
     // so sub-row breaks never move while the line grows. Spaces are
@@ -5492,7 +5550,7 @@ fn layout_karaoke_row(
         let rows = layout_word_rows(
             painter,
             text,
-            theme::bold(font_size * drawn),
+            theme::bold(font_size * drawn * subline),
             below_color,
             width,
             scale,
@@ -6139,6 +6197,7 @@ fn centred_stack(
     );
     let char_spacing = crate::settings::clamp_lyrics_char_spacing(app.settings.lyrics_char_spacing);
     let char_height = crate::settings::clamp_lyrics_char_height(app.settings.lyrics_char_height);
+    let subline_size = crate::settings::clamp_lyrics_subline_size(app.settings.lyrics_subline_size);
     // First pass: heights (padding rows take one nominal line; hidden
     // pauses take none; real rows account their sub-lines).
     struct Prepared {
@@ -6182,6 +6241,7 @@ fn centred_stack(
                     colours.quiet,
                     char_spacing,
                     char_height,
+                    subline_size,
                 ),
                 TimedRow::Kara(line, below) => layout_karaoke_row(
                     &painter,
@@ -6193,6 +6253,7 @@ fn centred_stack(
                     colours.quiet,
                     char_spacing,
                     char_height,
+                    subline_size,
                 ),
             };
             prepared.push(Prepared {
@@ -6250,6 +6311,7 @@ fn centred_stack(
                 main_color_resolved(main_color, colours),
                 char_spacing,
                 char_height,
+                subline_size,
             ),
             TimedRow::Kara(line, below) => layout_karaoke_row(
                 &painter,
@@ -6261,6 +6323,7 @@ fn centred_stack(
                 colours.quiet.gamma_multiply(0.5),
                 char_spacing,
                 char_height,
+                subline_size,
             ),
         };
         let content_height = if row.pause() {
@@ -6680,6 +6743,7 @@ fn scrolling_list(
     let _ = palette;
     let char_spacing = crate::settings::clamp_lyrics_char_spacing(app.settings.lyrics_char_spacing);
     let char_height = crate::settings::clamp_lyrics_char_height(app.settings.lyrics_char_height);
+    let subline_size = crate::settings::clamp_lyrics_subline_size(app.settings.lyrics_subline_size);
     let spacing_delta = line_spacing_delta(app.settings.lyrics_line_spacing);
     let animation = crate::motion::scroll(ui.ctx(), 0.45);
     let was_unpositioned = app.lyrics_line_shown.is_none();
@@ -6694,6 +6758,7 @@ fn scrolling_list(
         font: font_size.to_bits(),
         char_spacing: char_spacing.to_bits(),
         char_height: char_height.to_bits(),
+        subline_size: subline_size.to_bits(),
         karaoke,
     };
     let padding = (content.height() / 2.0 - 99.0 - font_size).max(24.0);
@@ -6746,6 +6811,7 @@ fn scrolling_list(
                                 main_color_resolved(main_color, colours),
                                 char_spacing,
                                 char_height,
+                                subline_size,
                             )
                         },
                     ),
@@ -6767,6 +6833,7 @@ fn scrolling_list(
                                 colours.quiet.gamma_multiply(0.5),
                                 char_spacing,
                                 char_height,
+                                subline_size,
                             )
                         },
                     ),
@@ -6813,6 +6880,7 @@ fn scrolling_list(
                                         main_color_resolved(effective, colours),
                                         char_spacing,
                                         char_height,
+                                        subline_size,
                                     )
                                 },
                             ),
@@ -6960,12 +7028,14 @@ fn unsynced_rows(
     let cache_id = ui.make_persistent_id(("lyric-row-visuals", "unsynced"));
     let char_spacing = crate::settings::clamp_lyrics_char_spacing(app.settings.lyrics_char_spacing);
     let char_height = crate::settings::clamp_lyrics_char_height(app.settings.lyrics_char_height);
+    let subline_size = crate::settings::clamp_lyrics_subline_size(app.settings.lyrics_subline_size);
     let visual_key = VisualKey {
         uri: lines_fingerprint(rows),
         width: content.width().to_bits(),
         font: font_size.to_bits(),
         char_spacing: char_spacing.to_bits(),
         char_height: char_height.to_bits(),
+        subline_size: subline_size.to_bits(),
         karaoke: false,
     };
     let mut child = ui.new_child(UiBuilder::new().max_rect(content));
@@ -6998,6 +7068,7 @@ fn unsynced_rows(
                             palette.text.gamma_multiply(0.5),
                             char_spacing,
                             char_height,
+                            subline_size,
                         )
                     },
                 );
@@ -8648,6 +8719,7 @@ mod tests {
                     egui::Color32::WHITE,
                     1.0,
                     1.0,
+                    1.0,
                 );
                 assert!(
                     visual.word_row_widths.len() > 1,
@@ -8938,6 +9010,7 @@ mod tests {
                 egui::Color32::GRAY,
                 1.0,
                 1.0,
+                1.0,
             );
             assert_eq!(
                 rows.word_indices,
@@ -8980,6 +9053,7 @@ mod tests {
                     32.0,
                     1.0,
                     egui::Color32::GRAY,
+                    1.0,
                     1.0,
                     1.0,
                 )
@@ -9171,6 +9245,7 @@ mod tests {
                     egui::Color32::WHITE,
                     multiplier,
                     1.0,
+                    1.0,
                 )
                 .main_width
             };
@@ -9196,6 +9271,69 @@ mod tests {
         })
         .textures_delta
         .clear();
+    }
+
+    /// The sub-line size multiplier scales the stacked and below rows
+    /// (and their measured heights) while the main line stays put, and
+    /// both ends of its range still wrap inside the column.
+    #[test]
+    fn subline_size_scales_only_the_secondary_lines_and_wraps_in_the_column() {
+        use crate::lyrics_view::{ComposedLine, RichText};
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let content = egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(240.0, 300.0));
+        let line = ComposedLine {
+            main: RichText::plain("main lyric line"),
+            stacked: Some(RichText::plain("converted reading under the line")),
+            below: Some(RichText::plain(
+                "a translation that sits below the converted line and wraps",
+            )),
+            at_ms: Some(0),
+            end_at_ms: None,
+        };
+        let mut heights = Vec::new();
+        let mut main_heights = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for multiplier in [0.3f32, 1.0, 3.0] {
+                let visual = super::layout_text_row(
+                    ui.painter(),
+                    &line,
+                    content.width(),
+                    32.0,
+                    1.0,
+                    egui::Color32::WHITE,
+                    egui::Color32::GRAY,
+                    egui::Color32::GRAY,
+                    1.0,
+                    1.0,
+                    multiplier,
+                );
+                heights.push(visual.ungrown_height);
+                main_heights.push(visual.main_height);
+                for width in visual
+                    .word_row_widths
+                    .iter()
+                    .chain(visual.stacked.as_ref().unwrap().row_widths.iter())
+                    .chain(visual.below.as_ref().unwrap().row_widths.iter())
+                {
+                    assert!(
+                        *width <= content.width() + 0.5,
+                        "a row at {multiplier}x is {width}px past the column"
+                    );
+                }
+            }
+        });
+        output.textures_delta.clear();
+        assert!(
+            heights[0] < heights[1] && heights[1] < heights[2],
+            "sub-line heights must grow with the multiplier: {heights:?}"
+        );
+        assert!(
+            main_heights
+                .windows(2)
+                .all(|pair| (pair[0] - pair[1]).abs() < 0.01),
+            "the main line moved with the sub-line size: {main_heights:?}"
+        );
     }
 
     /// The character-height multiplier stretches glyph ink vertically
@@ -10776,6 +10914,7 @@ mod tests {
                     egui::Color32::GRAY,
                     1.0,
                     1.0,
+                    1.0,
                 );
                 super::paint_row(
                     ui.painter(),
@@ -11052,6 +11191,7 @@ mod tests {
                 egui::Color32::GRAY,
                 1.0,
                 1.0,
+                1.0,
             );
             assert!(rows.word_row_widths.len() > 2, "the long word did not wrap");
             for width in &rows.word_row_widths {
@@ -11178,6 +11318,7 @@ mod tests {
                     egui::Color32::WHITE,
                     egui::Color32::WHITE,
                     egui::Color32::WHITE,
+                    1.0,
                     1.0,
                     1.0,
                 );

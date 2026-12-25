@@ -16209,6 +16209,11 @@ impl App {
                     crate::settings::clamp_lyrics_char_height(multiplier);
                 self.mark_settings_dirty();
             }
+            Action::SetLyricsSublineSize(multiplier) => {
+                self.settings.lyrics_subline_size =
+                    crate::settings::clamp_lyrics_subline_size(multiplier);
+                self.mark_settings_dirty();
+            }
             Action::SetLyricsServerEnabled(on) => {
                 self.settings.lyrics_server_enabled = on;
                 self.mark_settings_dirty();

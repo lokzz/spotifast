@@ -624,7 +624,13 @@ of full-screen lyrics) holds its appearance and timing settings, each
 written to `settings.json` as soon as it changes, and a value outside its
 range or not a number read as the default. **Font size** is
 `lyrics_font_size` in points, 16 to 256 in steps of 4 (Ctrl+wheel over the
-words adjusts it too), 32 by default. **Lines before** and **Lines after**
+words adjusts it too), 32 by default. **Char spacing**
+(`lyrics_char_spacing`) and **Char height** (`lyrics_char_height`) run from
+0.3 to 3.0 (0.05 and 0.1 steps, 1 by default) and tune English glyph spacing
+and height without moving the line box. **Sub-line text size**
+(`lyrics_subline_size`, 0.3 to 3.0 in 0.05 steps, 1 by default) scales
+translations and converted text under the main lyric line. **Lines before**
+and **Lines after**
 (`lyrics_lines_before`, `lyrics_lines_after`, 0 to 4, defaults 0 and 2) count
 the real lines the centred stack keeps around the active line.
 **Alignment** (`lyrics_alignment`: `left`, `centre`, `right`) picks the edge
