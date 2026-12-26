@@ -29,3 +29,9 @@ SCCACHE_DIR = "C:/Users/user/buildings/spotifast/_trash/_sccache"
 # Common ancestor of the checkout and the OpenChamber worktrees, so both
 # resolve to the same relative paths inside the hash.
 SCCACHE_BASEDIR = "C:/Users/user"
+
+# The macOS release packaging/macos/Info.plist promises to open on. Without
+# it the C and C++ parts are built for the build machine's own release, and
+# macOS refuses to start the app for a symbol an older one lacks (#1595).
+MACOSX_DEPLOYMENT_TARGET = "11.0"
+

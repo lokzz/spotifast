@@ -79,11 +79,12 @@ as `main`; nothing is pushed to `upstream`.
 media overlay on Windows, Now Playing on macOS) is patched from
 [lokzz/fastframe](https://github.com/lokzz/fastframe), a public fork of
 [fastframe](https://github.com/crmne/fastframe) whose
-`spotifast-media-shuffle` branch is `v0.19.0` plus the change below:
+`spotifast-media-shuffle-on-0.19.1` branch is `0.19.1` (`efeb8a9e`) plus the
+change below:
 
 | what | where |
 | --- | --- |
-| patch source | `https://github.com/lokzz/fastframe`, pinned to rev `7175302b2052da4e594a3b543a46a99c21d95aac` |
+| patch source | `https://github.com/lokzz/fastframe`, pinned to rev `df92f1def4d94525baad9c6f0160124d3c7046da` |
 | crates | `crates/fastframe-now-playing` (patched), `crates/fastframe-desktop` (named by it) |
 | patched in | `Cargo.toml`, `[patch."https://github.com/crmne/fastframe"]` |
 | working copy | `..\fastframe`, a sibling clone of the same fork, where the change is made |

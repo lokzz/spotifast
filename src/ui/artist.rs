@@ -178,6 +178,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                                     subtitle.trim_start_matches(" • "),
                                     widgets::CardCover::square(playing_here),
                                 );
+                                widgets::set_album_drag(
+                                    ui.ctx(),
+                                    &card.response,
+                                    &album.uri,
+                                    &album.name,
+                                    pick_image(&album.images, card_art),
+                                );
                                 if card.play {
                                     if context_here {
                                         app.actions.push(Action::TogglePlay);
@@ -266,7 +273,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
             {
                 let artist_label = gettext(locale, "Artist");
                 let title = gettext(locale, "Fans also like");
-                widgets::shelf(ui, &palette, "related", &title, |ui| {
+                widgets::shelf(ui, &palette, locale, "related", &title, |ui| {
                     for artist in related {
                         let context_here =
                             app.playing_context_uri().as_deref() == Some(artist.uri.as_str());
@@ -378,7 +385,14 @@ fn upcoming_release(
     let album_label = gettext(app.locale, "Album");
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width().min(440.0), 96.0),
-        egui::Sense::click(),
+        egui::Sense::click_and_drag(),
+    );
+    widgets::set_album_drag(
+        ui.ctx(),
+        &response,
+        &release.uri,
+        &release.name,
+        pick_image(&release.images, app.art_px(88.0)),
     );
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
@@ -457,6 +471,7 @@ fn artist_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist, preview: Optio
         ui,
         Hero {
             images,
+            album_uri: None,
             liked: false,
             kind: gettext(locale, "Artist"),
             title: &artist.name,

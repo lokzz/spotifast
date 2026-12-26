@@ -17,6 +17,12 @@ registration serve everyone, so each listener makes their own and gets a
 code. Spotify requires Premium on the account that registers, so a Free
 account can't do this step itself. The sign-in screen shows these same steps.
 
+With a Free account, you can browse and search with the Client ID of someone
+who has Premium, such as a family member. They register Spotifast with the
+steps below, then add your name and the email address of your Spotify account
+under **User Management** in the registration's settings. Spotify lets five
+accounts at most use one registration.
+
 ### Register Spotifast with Spotify {#make-a-spotify-app}
 
 1. Open the [Spotify developer dashboard](https://developer.spotify.com/dashboard)
@@ -47,7 +53,8 @@ sees your Spotify password.
   again from Spotify's developer dashboard. Spotifast asks Spotify before
   opening the browser.
 - If it says Spotify didn't let the account use the Client ID, sign in with
-  the Spotify account that registered it, and check that it has Premium.
+  the Spotify account that registered it or one added under **User
+  Management**, and check that the account that registered it has Premium.
 
 Spotifast remembers your sign-in using your computer's protected storage,
 so you normally do not need to sign in each time you open the app. It keeps
@@ -109,9 +116,11 @@ You can rename it in Settings.
   In **Add to playlist**, type a playlist name to find it, or choose
   **New playlist**. Typing chooses the first match, so `Enter` adds to it;
   the up and down arrows choose another. You can add one song or a selection.
-  If the playlist already contains the song, Spotifast asks before adding
-  another copy, and offers **Remove from playlist** to take the existing copy
-  out instead.
+  If the playlist already contains any selected songs, Spotifast asks whether
+  to add duplicates, skip them, or cancel, and offers **Remove from playlist**
+  to take the existing copy out instead. Skipping duplicates adds only the
+  selected songs the playlist does not already contain; it is offered only
+  once the playlist can be checked completely.
 - **Queue or add to a playlist straight from a song.** Hovering a song row
   shows **Add to queue** beside **Add to playlist**, and the player bar
   carries **Add to playlist** beside the playing song. **Add to queue** puts
@@ -167,9 +176,9 @@ Long titles are shortened with dots to fit the available space.
 Spotifast uses your computer's language when it has a translation for it, and
 English otherwise. To pick another language, open **Settings → Appearance →
 Language**. Each language is listed under its own name, and the change applies
-at once. Choose **System** to follow the computer again. Spanish, Turkish and
-Ukrainian are complete; other translations are in progress, and anything not yet
-translated appears in English. See [Translating Spotifast](/translating/) to help.
+at once. Choose **System** to follow the computer again. All bundled translations
+are complete, and anything not yet translated appears in English. See
+[Translating Spotifast](/translating/) to help.
 
 ## Choosing which app opens Spotify links
 

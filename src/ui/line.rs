@@ -113,8 +113,27 @@ impl<'u> Line<'u> {
 
     /// Single-line text that acts like a link, as [`theme::link`] draws it.
     pub(crate) fn link(&mut self, text: &str, font: FontId, color: Color32) -> Response {
-        let response = self.label(text, font, color, Some(Sense::click()));
+        self.link_with_sense(text, font, color, Sense::click())
+    }
+
+    pub(crate) fn draggable_link(&mut self, text: &str, font: FontId, color: Color32) -> Response {
+        self.link_with_sense(text, font, color, Sense::click_and_drag())
+    }
+
+    fn link_with_sense(
+        &mut self,
+        text: &str,
+        font: FontId,
+        color: Color32,
+        sense: Sense,
+    ) -> Response {
+        let response = self.label(text, font, color, Some(sense));
         let ui = &*self.ui;
+        if sense.senses_drag() {
+            // A draggable link in a row still lets a middle press start
+            // autoscroll on the list; only primary drags belong to it.
+            crate::autoscroll::row(ui, &response);
+        }
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), text));
         theme::focus_ring(ui, &response);
         if response.hovered() {
@@ -223,6 +242,7 @@ impl<'u> Line<'u> {
 pub(crate) trait Flow {
     fn text(&mut self, text: &str, font: FontId, color: Color32) -> Response;
     fn link(&mut self, text: &str, font: FontId, color: Color32) -> Response;
+    fn draggable_link(&mut self, text: &str, font: FontId, color: Color32) -> Response;
     fn spacing_x(&self) -> f32;
     fn set_spacing_x(&mut self, spacing: f32);
 }
@@ -234,6 +254,10 @@ impl Flow for Ui {
 
     fn link(&mut self, text: &str, font: FontId, color: Color32) -> Response {
         theme::link(self, text, font, color)
+    }
+
+    fn draggable_link(&mut self, text: &str, font: FontId, color: Color32) -> Response {
+        theme::draggable_link(self, text, font, color)
     }
 
     fn spacing_x(&self) -> f32 {
@@ -252,6 +276,10 @@ impl Flow for Line<'_> {
 
     fn link(&mut self, text: &str, font: FontId, color: Color32) -> Response {
         Line::link(self, text, font, color)
+    }
+
+    fn draggable_link(&mut self, text: &str, font: FontId, color: Color32) -> Response {
+        Line::draggable_link(self, text, font, color)
     }
 
     fn spacing_x(&self) -> f32 {

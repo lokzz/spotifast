@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-12 00:00+0000\n"
+"POT-Creation-Date: 2026-12-24 14:15+0100\n"
 "PO-Revision-Date: 2026-09-09 13:30+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Traditional Chinese\n"
@@ -129,6 +129,11 @@ msgstr "藝人"
 #: src/ui/search.rs:719
 msgid "Podcasts"
 msgstr "Podcast"
+
+#. Translators: Library filter for playlists created by the signed-in user.
+#: src/ui/sidebar.rs:1206
+msgid "By You"
+msgstr "由你建立"
 
 #: src/ui/sidebar.rs:1214
 msgid "Search in Your Library"
@@ -549,6 +554,14 @@ msgstr "藝人和歌曲名稱"
 msgid "Open in Spotify"
 msgstr "在 Spotify 中開啟"
 
+#: src/ui/widgets.rs:1604 src/ui/widgets.rs:1626
+msgid "End of track"
+msgstr "曲目結束時"
+
+#: src/ui/widgets.rs:1608
+msgid "Sleep timer"
+msgstr "睡眠計時器"
+
 #: src/ui/widgets.rs:1490
 msgid "Shuffle play"
 msgstr "隨機播放"
@@ -609,6 +622,14 @@ msgstr "更多"
 msgid "{name} + {count} more"
 msgid_plural "{name} + {count} more"
 msgstr[0] "{name} 及其他 {count} 項"
+
+#: src/ui/widgets.rs:3470
+msgid "Scroll left"
+msgstr "向左捲動"
+
+#: src/ui/widgets.rs:3477
+msgid "Scroll right"
+msgstr "向右捲動"
 
 #. Translators: {column} is a column heading of a song list, such as Title.
 #: src/ui/widgets.rs:2578
@@ -1115,6 +1136,10 @@ msgstr[0] "已將 {count} 首歌曲加入待播清單"
 #, rust-format
 msgid "{name} added to queue"
 msgstr "已將 {name} 加入待播清單"
+
+#: src/app.rs:15204
+msgid "This episode is only for the podcast's subscribers."
+msgstr "此單集僅限該 Podcast 的訂閱者收聽。"
 
 #: src/app.rs:12674
 msgid "The clipboard has no Spotify song links"
@@ -2143,6 +2168,11 @@ msgstr "在背景下載新版本，並在下次啟動 Spotifast 時安裝。"
 msgid "About"
 msgstr "關於"
 
+#: src/ui/settings.rs:2507
+msgid ""
+"Built with Rust, egui, fastframe, and librespot. Not affiliated with Spotify."
+msgstr "使用 Rust、egui、fastframe 和 librespot 打造。與 Spotify 無關。"
+
 #: src/ui/settings.rs:2497
 msgid "Built with Rust, egui, and librespot. Not affiliated with Spotify."
 msgstr "使用 Rust、egui 和 librespot 打造。與 Spotify 無關。"
@@ -2721,6 +2751,22 @@ msgstr "這個類別中沒有內容。"
 msgid "Fans also like"
 msgstr "粉絲也喜歡"
 
+#: src/ui/artist.rs:445
+#, rust-format
+msgid "Liked songs by {artist}"
+msgstr "已按讚的 {artist} 歌曲"
+
+#: src/ui/artist.rs:534
+msgid "No liked songs by this artist."
+msgstr "沒有已按讚的此藝人歌曲。"
+
+#. Translators: {count} is the number of liked songs by this artist.
+#: src/ui/artist.rs:586
+#, rust-format
+msgid "You've liked {count} song"
+msgid_plural "You've liked {count} songs"
+msgstr[0] "你已按讚 {count} 首歌曲"
+
 #: src/ui/artist.rs:376
 msgid "Release countdown"
 msgstr "發行倒數計時"
@@ -2778,6 +2824,11 @@ msgstr "正在重新整理…"
 msgid "Refresh"
 msgstr "重新整理"
 
+#: src/ui/collection.rs:846
+msgctxt "column heading"
+msgid "ARTIST"
+msgstr "藝人"
+
 #: src/ui/collection.rs:995
 msgid "You're offline. Reconnect to load more songs."
 msgstr "目前處於離線狀態。請重新連線以載入更多歌曲。"
@@ -2790,6 +2841,12 @@ msgstr "這裡還沒有內容"
 msgid "Added songs appear here."
 msgstr "加入的歌曲會顯示在這裡。"
 
+#. Translators: {number} is the disc's number on an album of several discs.
+#: src/ui/collection.rs:2560
+#, rust-format
+msgid "Disc {number}"
+msgstr "光碟 {number}"
+
 #: src/ui/collection.rs:1782 src/ui/home.rs:905
 msgid "Your top songs"
 msgstr "你的熱門歌曲"
@@ -2801,6 +2858,10 @@ msgstr "協作播放清單"
 #: src/ui/collection.rs:2324
 msgid "Public Playlist"
 msgstr "公開播放清單"
+
+#: src/ui/collection.rs:3683
+msgid "Private Playlist"
+msgstr "私人播放清單"
 
 #: src/ui/collection.rs:2398
 msgid "Save to Your Library"
@@ -2948,6 +3009,10 @@ msgstr "播放清單中已有這首歌曲"
 msgid "Add anyway"
 msgstr "仍要加入"
 
+#: src/ui/dialogs.rs:164
+msgid "Skip duplicates"
+msgstr "略過重複項"
+
 #: src/ui/dialogs.rs:204
 msgid "This account cannot play music here"
 msgstr "這個帳戶無法在這裡播放音樂"
@@ -3085,6 +3150,12 @@ msgstr "建立者：{owner}"
 msgid "Your podcasts"
 msgstr "你的 Podcast"
 
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:713
+#, rust-format
+msgid "Subscribers only • {show}"
+msgstr "僅限訂閱者 • {show}"
+
 #. Translators: {time} is the time left in an episode, such as 12 min; {show} is the podcast's name.
 #: src/ui/home.rs:697
 #, rust-format
@@ -3207,6 +3278,11 @@ msgstr "Ctrl+F  或  /"
 #: src/ui/keys.rs:359
 msgid "Show or hide the sidebar"
 msgstr "顯示或隱藏側邊欄"
+
+#. Translators: The hint in the text field of the box Ctrl+K opens.
+#: src/ui/keys.rs:382 src/ui/palette.rs:462
+msgid "Go to a page, playlist or recent search"
+msgstr "前往頁面、播放清單或最近搜尋"
 
 #: src/ui/keys.rs:361
 msgid "Back or forward"
@@ -3477,6 +3553,19 @@ msgstr "最大化"
 msgid "Restore"
 msgstr "還原"
 
+#: src/ui/palette.rs:154
+#, rust-format
+msgid "Search Spotify for “{query}”"
+msgstr "在 Spotify 搜尋「{query}」"
+
+#: src/ui/palette.rs:168
+msgid "Go to"
+msgstr "前往"
+
+#: src/ui/palette.rs:169
+msgid "Your playlists"
+msgstr "你的播放清單"
+
 #: src/ui/prerelease.rs:135
 msgid "Releases"
 msgstr "發行日期"
@@ -3635,6 +3724,10 @@ msgstr "播放最新單集"
 msgid "Follow podcast"
 msgstr "追蹤 Podcast"
 
+#: src/ui/show.rs:380
+msgid "Only for the podcast's subscribers"
+msgstr "僅限 Podcast 訂閱者"
+
 #. Translators: {duration} is the time left in an episode, such as "12 min".
 #: src/ui/show.rs:418
 #, rust-format
@@ -3788,6 +3881,24 @@ msgstr "透過 {manager} 安裝。請用安裝時的方式更新。"
 #: src/ui/update.rs:273
 msgid "Installed from the AUR. Update it with this command:"
 msgstr "從 AUR 安裝。使用以下指令更新："
+
+#. Translators: COPR is Fedora's community package service. A command to copy follows.
+#: src/ui/update.rs:291
+msgid ""
+"Installed from the Fedora COPR, which no longer gets new versions. Move to "
+"Spotifast's package repository with this command:"
+msgstr ""
+"從 Fedora COPR 安裝，而 COPR 已不再提供新版本。使用以下指令改用 Spotifast 的"
+"套件庫："
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:298
+msgid ""
+"Installed from a downloaded package. Add Spotifast's package repository, "
+"which updates it with the rest of your system, with this command:"
+msgstr ""
+"從下載的套件安裝。使用以下指令加入 Spotifast 的套件庫，它會隨系統其他部分一起"
+"更新："
 
 #. Translators: COPR is Fedora's community package service. A command to copy follows.
 #: src/ui/update.rs:290
@@ -3985,6 +4096,10 @@ msgstr "{seconds} 秒"
 #, rust-format
 msgid "{minutes} min"
 msgstr "{minutes} 分鐘"
+
+#: src/ui/widgets.rs:1632
+msgid "Cancel timer"
+msgstr "取消計時器"
 
 #: src/util.rs:77
 msgctxt "month"
@@ -4579,451 +4694,3 @@ msgid "Quick search"
 msgstr ""
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "否則會在下次啟動 Spotifast 時安裝。"
-
-#~ msgid "Downloads in the background. You choose when to restart."
-#~ msgstr "在背景下載，由你決定何時重新啟動。"
-
-#~ msgid "Download updates automatically"
-#~ msgstr "自動下載更新"
-
-#~ msgid "3. Pair once in Spotify"
-#~ msgstr "3. 在 Spotify 中配對一次"
-
-#~ msgid "Soloist needs attention"
-#~ msgstr "Soloist 需要處理"
-
-#~ msgid ""
-#~ "Windows Media Player .wmz skins. Drop one on either window to add it."
-#~ msgstr "Windows Media Player .wmz 面板。將面板拖曳到任一視窗上即可新增。"
-
-#~ msgid ""
-#~ "This skin has no equalizer or playlist window, and its scripts do not run."
-#~ msgstr "此面板沒有等化器和播放清單視窗，其指令碼也不會執行。"
-
-#~ msgid "Spotify's official player for listening outside the Spotify app."
-#~ msgstr "Spotify 官方播放器，可在 Spotify 應用程式之外聆聽音樂。"
-
-#~ msgid "Requires Spotify Premium. Spotifast handles downloads and updates."
-#~ msgstr "需要 Spotify Premium。Spotifast 會處理下載和更新。"
-
-#~ msgid ""
-#~ "Open Spotify with the same account and network.\n"
-#~ "In its device picker, choose:"
-#~ msgstr ""
-#~ "使用同一帳號和同一網路開啟 Spotify。\n"
-#~ "在裝置清單中選擇："
-
-#~ msgid "Enabled on this computer"
-#~ msgstr "已在這部電腦上啟用"
-
-#~ msgid "Updates automatically."
-#~ msgstr "自動更新。"
-
-#~ msgid "Spotify's player, with lossless support. Requires Premium."
-#~ msgstr "Spotify 播放器，支援無損音訊。需要 Premium。"
-
-#~ msgid "Sign in to Spotify before setting up Soloist."
-#~ msgstr "設定 Soloist 前，請先登入 Spotify。"
-
-#~ msgid "1. Get your Soloist key from Spotify"
-#~ msgstr "1. 從 Spotify 取得 Soloist 金鑰"
-
-#~ msgid "Paste your personal Soloist key"
-#~ msgstr "貼上你的個人 Soloist 金鑰"
-
-#~ msgid "Retry with saved key"
-#~ msgstr "使用已儲存的金鑰重試"
-
-#~ msgid "2. Download and enable Soloist"
-#~ msgstr "2. 下載並啟用 Soloist"
-
-#~ msgid "Enable with saved key"
-#~ msgstr "使用已儲存的金鑰啟用"
-
-#~ msgid ""
-#~ "Open Spotify with the same account and network. In its device picker, "
-#~ "choose:"
-#~ msgstr "使用相同帳號和網路開啟 Spotify，然後在裝置清單中選擇："
-
-#~ msgid "Spotify manages audio quality."
-#~ msgstr "音質由 Spotify 管理。"
-
-#~ msgid "Winamp mini player"
-#~ msgstr "Winamp 迷你播放器"
-
-#~ msgid "Winamp mini player (Ctrl+M)"
-#~ msgstr "Winamp 迷你播放器 (Ctrl+M)"
-
-#~ msgid "Winamp mini player (Cmd+Shift+M)"
-#~ msgstr "Winamp 迷你播放器 (Cmd+Shift+M)"
-
-#~ msgid ""
-#~ "Spotify refused this cover. Check that you own the playlist, then sign in "
-#~ "again to grant image upload permission. If using a personal app, "
-#~ "reconnect it in Settings too."
-#~ msgstr ""
-#~ "Spotify 拒絕了這張封面。請確認你是播放清單的擁有者，然後重新登入以授予上傳"
-#~ "圖片的權限。如果使用個人應用程式，也請在設定中重新連線。"
-
-#~ msgid "Personal Spotify app"
-#~ msgstr "個人 Spotify 應用程式"
-
-#~ msgid ""
-#~ "You're still signed in through the shared app Spotifast used before, "
-#~ "which Spotify can stop accepting at any time. Set up your own app to keep "
-#~ "listening."
-#~ msgstr ""
-#~ "你仍透過 Spotifast 以前使用的共用應用程式登入，Spotify 隨時可能停止接受"
-#~ "它。請設定你自己的應用程式以繼續收聽。"
-
-#~ msgid "Spotifast signs in through your own free Spotify app."
-#~ msgstr "Spotifast 透過你自己的免費 Spotify 應用程式登入。"
-
-#~ msgid "Create an app"
-#~ msgstr "建立應用程式"
-
-#~ msgid "Create one for free in Spotify's developer dashboard."
-#~ msgstr "在 Spotify 開發人員資訊主頁中免費建立。"
-
-#~ msgid "Personal app ready"
-#~ msgstr "個人應用程式已就緒"
-
-#~ msgid "Supported requests use your app. Other requests use the shared app."
-#~ msgstr "支援的要求會使用你的應用程式，其他要求則使用共用應用程式。"
-
-#~ msgid "Spotifast uses your app for Spotify's Web API."
-#~ msgstr "Spotifast 使用你的應用程式存取 Spotify 的 Web API。"
-
-#~ msgid "Authorize your personal app"
-#~ msgstr "授權你的個人應用程式"
-
-#~ msgid "Move to your own Spotify app"
-#~ msgstr "改用你自己的 Spotify 應用程式"
-
-#~ msgid ""
-#~ "You're signed in through the shared app Spotifast used before. Spotifast "
-#~ "no longer offers it, and Spotify can stop accepting it at any time. Set "
-#~ "up your own free Spotify app so nothing stops your music. It takes a few "
-#~ "minutes."
-#~ msgstr ""
-#~ "你正透過 Spotifast 以前使用的共用應用程式登入。Spotifast 已不再提供它，"
-#~ "Spotify 也隨時可能停止接受它。請設定你自己的免費 Spotify 應用程式，讓音樂"
-#~ "不會中斷。只需要幾分鐘。"
-
-#~ msgid "Set up personal app"
-#~ msgstr "設定個人應用程式"
-
-#~ msgid ""
-#~ "That doesn't look like a Client ID. It is 32 letters and digits, shown on "
-#~ "your app's page in the dashboard."
-#~ msgstr ""
-#~ "這看起來不像用戶端 ID。用戶端 ID 由 32 個字母和數字組成，顯示在資訊主頁中"
-#~ "你的應用程式頁面上。"
-
-#~ msgid ""
-#~ "Spotify doesn't know this Client ID. Copy it again from your app's page "
-#~ "in the dashboard."
-#~ msgstr ""
-#~ "Spotify 無法辨識此用戶端 ID。請從資訊主頁中你的應用程式頁面重新複製。"
-
-#~ msgid ""
-#~ "Spotify didn't let this account use the app. Sign in with the Spotify "
-#~ "account that created it, which needs Premium."
-#~ msgstr ""
-#~ "Spotify 不允許此帳戶使用該應用程式。請使用建立該應用程式的 Spotify 帳戶登"
-#~ "入，該帳戶需要 Premium。"
-
-#~ msgid ""
-#~ "Spotify no longer accepts the shared sign-in Spotifast used before. Set "
-#~ "up your own Spotify app to keep listening."
-#~ msgstr ""
-#~ "Spotify 已不再接受 Spotifast 以前使用的共用登入。請設定你自己的 Spotify 應"
-#~ "用程式以繼續收聽。"
-
-#~ msgid "How to set up your Spotify app"
-#~ msgstr "如何設定你的 Spotify 應用程式"
-
-#~ msgid "A Client ID is 32 letters and digits. Copy it from your app's page."
-#~ msgstr "用戶端 ID 由 32 個字母和數字組成。請從你的應用程式頁面複製。"
-
-#~ msgid "Set up your Spotify app"
-#~ msgstr "設定你的 Spotify 應用程式"
-
-#~ msgid ""
-#~ "Spotifast signs in through your own free Spotify app. Spotify requires "
-#~ "its owner to have Premium."
-#~ msgstr ""
-#~ "Spotifast 透過你自己的免費 Spotify 應用程式登入。Spotify 要求應用程式擁有"
-#~ "者具備 Premium。"
-
-#~ msgid "Click Create app. Any name will do."
-#~ msgstr "按一下「Create app」。名稱不拘。"
-
-#~ msgid "Paste the app's Client ID into the field and sign in."
-#~ msgstr "將應用程式的用戶端 ID 貼到欄位中並登入。"
-
-#~ msgid "Spotify is being slow on the shared app."
-#~ msgstr "Spotify 在共用應用程式上回應很慢。"
-
-#~ msgid ""
-#~ "Spotifast no longer offers the shared app, and Spotify can stop accepting "
-#~ "it at any time. Set up your own free Spotify app and you won't have to "
-#~ "wait."
-#~ msgstr ""
-#~ "Spotifast 已不再提供共用應用程式，Spotify 也隨時可能停止接受它。設定你自己"
-#~ "的免費 Spotify 應用程式，就不用再等了。"
-
-#~ msgid "Winamp skins"
-#~ msgstr "Winamp 面板"
-
-#~ msgid "Show Winamp in taskbar"
-#~ msgstr "在工作列中顯示 Winamp"
-
-#~ msgid ""
-#~ "Use classic Winamp .wsz skins. Press Ctrl+M or click the skin logo to "
-#~ "return. Drop a skin on either window to add it."
-#~ msgstr ""
-#~ "使用經典的 Winamp .wsz 面板。按 Ctrl+M 或按一下面板標誌即可返回。將面板拖"
-#~ "放到任一視窗即可新增。"
-
-#~ msgid ""
-#~ "Use classic Winamp .wsz skins. Press Cmd+Shift+M or click the skin logo "
-#~ "to return. Drop a skin on either window to add it."
-#~ msgstr ""
-#~ "使用經典的 Winamp .wsz 面板。按 Cmd+Shift+M 或按一下面板標誌即可返回。將面"
-#~ "板拖放到任一視窗即可新增。"
-
-#~ msgid "Skin"
-#~ msgstr "面板"
-
-#~ msgid "Keep the Winamp window above everything else."
-#~ msgstr "讓 Winamp 視窗一律顯示在其他視窗之上。"
-
-#~ msgid "Installed skins"
-#~ msgstr "已安裝的面板"
-
-#~ msgid "Random"
-#~ msgstr "隨機"
-
-#~ msgid "Spotify's own player, with lossless support."
-#~ msgstr "Spotify 官方播放器，支援無損音訊。"
-
-#~ msgid ""
-#~ "You'll need Spotify Premium, your personal Soloist key and one pairing in "
-#~ "Spotify. Spotifast handles the download and updates."
-#~ msgstr ""
-#~ "需要 Spotify Premium、你的個人 Soloist 金鑰，以及在 Spotify 中完成一次配"
-#~ "對。Spotifast 會負責下載和更新。"
-
-#~ msgid ""
-#~ "For local files and full queue editing, use the built-in player. You can "
-#~ "switch later in Settings."
-#~ msgstr ""
-#~ "如需播放本機檔案和完整的佇列編輯功能，請使用內建播放器。稍後可在設定中切"
-#~ "換。"
-
-#~ msgid ""
-#~ "Create a Soloist key in Spotify's developer dashboard. This is separate "
-#~ "from your Web API app's Client ID."
-#~ msgstr ""
-#~ "在 Spotify 開發者控制台中建立 Soloist 金鑰。它與你的 Web API 應用程式的 "
-#~ "Client ID 不同。"
-
-#~ msgid ""
-#~ "Soloist makes its own Spotify connections. Spotifast's proxy settings do "
-#~ "not route its audio traffic."
-#~ msgstr ""
-#~ "Soloist 自行連線至 Spotify。Spotifast 的代理伺服器設定不適用於 Soloist 的"
-#~ "音訊流量。"
-
-#~ msgid ""
-#~ "Downloads directly from Spotify and saves your key in the system "
-#~ "credential store. By enabling Soloist, you use Spotify's separate "
-#~ "software under its terms."
-#~ msgstr ""
-#~ "直接從 Spotify 下載，並將金鑰儲存在系統認證儲存區。啟用 Soloist 即表示你使"
-#~ "用 Spotify 的獨立軟體，並遵守其條款。"
-
-#~ msgid ""
-#~ "Open Spotify on the same network, using the account signed in here. In "
-#~ "the device picker, choose:"
-#~ msgstr "在同一網路上開啟 Spotify，使用此處登入的帳號。在裝置清單中選擇："
-
-#~ msgid ""
-#~ "Spotifast will notice when pairing finishes. Future starts reconnect "
-#~ "automatically."
-#~ msgstr "Spotifast 會偵測到配對完成。日後啟動時會自動重新連線。"
-
-#~ msgid ""
-#~ "If this takes a while, make sure Spotify is signed in to the same account "
-#~ "as Spotifast, then select this device there."
-#~ msgstr ""
-#~ "如果等候較久，請確認 Spotify 與 Spotifast 登入的是同一個帳號，再於 "
-#~ "Spotify 中選取此裝置。"
-
-#~ msgid ""
-#~ "For EQ, visualizers, local files and queue editing, use the built-in "
-#~ "player. You can switch later in Settings."
-#~ msgstr ""
-#~ "如需使用等化器、視覺化、本機檔案和佇列編輯，請選擇內建播放器。之後可以在設"
-#~ "定中切換。"
-
-#~ msgid ""
-#~ "Spotify manages audio quality. EQ, visualizers and local files use the "
-#~ "built-in player."
-#~ msgstr "音質由 Spotify 管理。等化器、視覺效果和本機檔案使用內建播放器。"
-
-#~ msgid "Confirming your Spotify account…"
-#~ msgstr "正在確認你的 Spotify 帳號…"
-
-#~ msgid "Details"
-#~ msgstr "詳細資訊"
-
-#~ msgid ""
-#~ "Spotifast checks daily for a replacement during the last 30 days of each "
-#~ "build. Updates wait until Soloist is inactive."
-#~ msgstr ""
-#~ "在每個版本到期前的最後 30 天內，Spotifast 每天檢查是否有替代版本。更新會等"
-#~ "到 Soloist 處於非使用中狀態。"
-
-#~ msgid ""
-#~ "Soloist uses your system audio output. Turn it off to use the built-in "
-#~ "player's EQ, visualizers, local files and queue editing."
-#~ msgstr ""
-#~ "Soloist 使用系統音訊輸出。關閉它即可使用內建播放器的等化器、視覺效果、本機"
-#~ "檔案和佇列編輯功能。"
-
-#~ msgid ""
-#~ "Spotify chooses playback quality. Soloist does not report the delivered "
-#~ "audio format yet."
-#~ msgstr "Spotify 決定播放音質。Soloist 尚未回報實際接收的音訊格式。"
-
-#~ msgid ""
-#~ "Audio quality, output, EQ and local-file settings below apply to the "
-#~ "built-in player."
-#~ msgstr "下方的音質、輸出、等化器和本機檔案設定適用於內建播放器。"
-
-#~ msgid ""
-#~ "Spotify's own player, with support for lossless audio. Requires Premium, "
-#~ "your personal Soloist key, and one pairing in the Spotify app."
-#~ msgstr ""
-#~ "Spotify 自己的播放器，支援無損音訊。需要 Premium、你的個人 Soloist 金鑰，"
-#~ "以及在 Spotify 應用程式中配對一次。"
-
-#~ msgid ""
-#~ "Soloist plays through your system audio output. Spotifast's EQ, "
-#~ "visualizers, local files, and full queue editing are available with the "
-#~ "built-in player."
-#~ msgstr ""
-#~ "Soloist 使用系統音訊輸出。Spotifast 的等化器、視覺化、本機檔案和完整佇列編"
-#~ "輯功能可透過內建播放器使用。"
-
-#~ msgid "Soloist is ready"
-#~ msgstr "Soloist 已就緒"
-
-#~ msgid ""
-#~ "A fresh build is downloaded. It will be applied when Soloist is inactive "
-#~ "or Spotifast restarts."
-#~ msgstr ""
-#~ "新版本已下載。Soloist 處於非使用中狀態或 Spotifast 重新啟動時將套用更新。"
-
-#~ msgid "Soloist setup, privacy and limitations"
-#~ msgstr "Soloist 設定、隱私權與限制"
-
-#~ msgid ""
-#~ "Use a personal Development Mode app for a separate API quota. The shared "
-#~ "app stays active."
-#~ msgstr ""
-#~ "使用個人的開發模式應用程式，即可取得獨立的 API 配額。共用應用程式仍會保持"
-#~ "啟用。"
-
-#~ msgid "Remove personal app"
-#~ msgstr "移除個人應用程式"
-
-#~ msgid "Shared access remains signed in."
-#~ msgstr "共用存取會保持登入狀態。"
-
-#~ msgid "Spotify can be slow on the shared app"
-#~ msgstr "使用共用應用程式時 Spotify 可能會很慢"
-
-#~ msgid ""
-#~ "Everyone using Spotifast shares one app, and Spotify slows it down when "
-#~ "it's busy. Set up your own personal Spotify app and you won't have to "
-#~ "wait. It's free and takes a few minutes."
-#~ msgstr ""
-#~ "所有 Spotifast 使用者共用一個應用程式，Spotify 在忙碌時會降低它的速度。設"
-#~ "定你自己的個人 Spotify 應用程式，就不用再等了。完全免費，只需要幾分鐘。"
-
-#~ msgid "Use the shared Spotify app instead"
-#~ msgstr "改用共用的 Spotify 應用程式"
-
-#~ msgid ""
-#~ "Set up your own personal Spotify app and you won't have to wait. It's "
-#~ "free and takes a few minutes."
-#~ msgstr ""
-#~ "設定你自己的個人 Spotify 應用程式，就不用再等了。完全免費，只需要幾分鐘。"
-
-#~ msgid ""
-#~ "Spotifast hides to the system tray. Quit from the tray menu or with Cmd+Q."
-#~ msgstr "Spotifast 會隱藏到系統匣。可從系統匣選單或按 Cmd+Q 結束。"
-
-#~ msgid "Your most-played tracks from the last four weeks."
-#~ msgstr "過去四週你最常播放的歌曲。"
-
-#~ msgid "Spend less time waiting for Spotify"
-#~ msgstr "減少等待 Spotify 的時間"
-
-#~ msgid ""
-#~ "Spotifast's default connection shares Spotify's request limit with other "
-#~ "listeners. When it gets busy, loading music and using playback controls "
-#~ "can take longer."
-#~ msgstr ""
-#~ "Spotifast 的預設連線會與其他聽眾共用 Spotify 的要求上限。繁忙時，載入音樂"
-#~ "和使用播放控制項可能需要更久。"
-
-#~ msgid ""
-#~ "Your Premium account lets you create a free personal Spotify app. Connect "
-#~ "it here to give supported requests your own allowance. Some pages still "
-#~ "use the shared connection."
-#~ msgstr ""
-#~ "你的 Premium 帳戶可以免費建立個人 Spotify 應用程式。在這裡連線後，支援的要"
-#~ "求就會使用你自己的配額。部分頁面仍會使用共用連線。"
-
-#~ msgid ""
-#~ "Setup takes a few minutes. You can also find it later in Settings under "
-#~ "Personal Spotify app."
-#~ msgstr ""
-#~ "設定只需要幾分鐘。之後也可以在「設定」的「個人 Spotify 應用程式」中找到。"
-
-#~ msgid "Keep shared app"
-#~ msgstr "繼續使用共用應用程式"
-
-#~ msgid ""
-#~ "Play the local files your playlists list from a folder on this computer. "
-#~ "Only 44.1 kHz files play."
-#~ msgstr ""
-#~ "從這台電腦上的資料夾播放播放清單中的本機檔案。只能播放 44.1 kHz 的檔案。"
-
-#~ msgid "PulseAudio also covers PipeWire. Rodio talks to ALSA directly."
-#~ msgstr "PulseAudio 也支援 PipeWire。Rodio 會直接與 ALSA 溝通。"
-
-#~ msgid "Couldn't load this shelf"
-#~ msgstr "無法載入這個區塊"
-
-#~ msgid "Spotify does not let apps remove one queued song."
-#~ msgstr "Spotify 不允許應用程式從待播清單中移除單首歌曲。"
-
-#~ msgid "MacBook notch interactive widget"
-#~ msgstr "MacBook瀏海互動式小工具"
-
-#~ msgid "Scroll left"
-#~ msgstr "向左捲動"
-
-#~ msgid "Scroll right"
-#~ msgstr "向右捲動"
-
-#~ msgid "Enable lyrics motion"
-#~ msgstr "啟用歌詞動畫"
-
-#~ msgid "Reduce lyrics motion"
-#~ msgstr "減少歌詞動畫"

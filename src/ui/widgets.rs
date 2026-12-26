@@ -8,7 +8,7 @@ use egui::{
 use crate::api::models::*;
 use crate::app::App;
 use crate::i18n::{Locale, gettext, ngettext, pgettext};
-use crate::model::{Action, Dialog, DragEntry, DragTrack, Page, RowContext, RowPick};
+use crate::model::{Action, Dialog, DragAlbum, DragEntry, DragTrack, Page, RowContext, RowPick};
 use crate::theme::{self, Icon, Palette};
 use crate::util;
 use egui::emath::GuiRounding as _;
@@ -66,6 +66,25 @@ pub fn paint_cover(
         fallback,
         art,
     );
+}
+
+pub(crate) fn set_album_drag(
+    ctx: &egui::Context,
+    response: &egui::Response,
+    uri: &str,
+    title: &str,
+    image: Option<&str>,
+) {
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        egui::DragAndDrop::set_payload(
+            ctx,
+            DragAlbum {
+                uri: uri.to_string(),
+                title: title.to_string(),
+                image: image.map(str::to_string),
+            },
+        );
+    }
 }
 
 /// Paints the requested cover, keeping a softened thumbnail visible until it
@@ -248,19 +267,34 @@ fn paint_cover_url(
     art: Option<&crate::images::ArtLoader>,
     shift_thumbnail: bool,
 ) -> bool {
-    let CoverAt { url, rect, corner } = cover;
+    let CoverAt { rect, corner, .. } = cover;
+    let Some(texture) = cover_copy(ui, cover.url, rect.size(), art) else {
+        return false;
+    };
+    paint_cover_texture(ui, texture, rect, corner, shift_thumbnail);
+    true
+}
+
+/// The copy of `url`'s artwork for a cover `size` points wide, asking for
+/// it to be fetched and made when egui has none yet.
+fn cover_copy(
+    ui: &Ui,
+    url: &str,
+    size: Vec2,
+    art: Option<&crate::images::ArtLoader>,
+) -> Option<egui::load::SizedTexture> {
     if let Some(art) = art {
         art.touch(url);
     }
+    let rect = Rect::from_min_size(pos2(0.0, 0.0), size);
     let scaled = (url.starts_with("https://") || url.starts_with("http://"))
         .then(|| crate::images::scaled_uri(url, cover_copy_pixels(ui, rect)));
     let uri = scaled.as_deref().unwrap_or(url);
     let image = egui::Image::new(uri)
         .texture_options(crate::images::COVER_TEXTURE)
         .show_loading_spinner(false);
-    let Ok(egui::load::TexturePoll::Ready { texture }) = image.load_for_size(ui.ctx(), rect.size())
-    else {
-        return false;
+    let Ok(egui::load::TexturePoll::Ready { texture }) = image.load_for_size(ui.ctx(), size) else {
+        return None;
     };
     match art {
         Some(art) => {
@@ -280,8 +314,7 @@ fn paint_cover_url(
         // as soon as egui holds the texture.
         None => crate::images::forget_decoded(ui.ctx(), uri),
     }
-    paint_cover_texture(ui, texture, rect, corner, shift_thumbnail);
-    true
+    Some(texture)
 }
 
 fn paint_cover_texture(
@@ -362,11 +395,7 @@ pub fn virtual_rows(
     let clip = ui.clip_rect();
     let start_y = ui.cursor().top();
     let width = ui.available_width();
-    // Retain a neighbour on either side so Tab can focus it and scroll it in.
-    let first = (((clip.top() - start_y) / row_height).floor().max(0.0) as usize)
-        .min(count)
-        .saturating_sub(1);
-    let last = (((clip.bottom() - start_y) / row_height).ceil().max(0.0) as usize + 1).min(count);
+    let (first, last) = laid_out_rows(clip, start_y, count, row_height);
     if first > 0 {
         ui.allocate_space(vec2(width, first as f32 * row_height));
     }
@@ -377,6 +406,151 @@ pub fn virtual_rows(
         ui.allocate_space(vec2(width, (count - last) as f32 * row_height));
     }
     ui.spacing_mut().item_spacing = previous_spacing;
+}
+
+/// The rows [`virtual_rows`] lays out, as a range's start and end: those
+/// that meet `clip`, with a neighbour on either side so Tab can focus it
+/// and scroll it in.
+fn laid_out_rows(clip: Rect, start_y: f32, count: usize, row_height: f32) -> (usize, usize) {
+    let first = (((clip.top() - start_y) / row_height).floor().max(0.0) as usize)
+        .min(count)
+        .saturating_sub(1);
+    let last = (((clip.bottom() - start_y) / row_height).ceil().max(0.0) as usize + 1).min(count);
+    (first, last)
+}
+
+/// The rows wholly inside `clip`, as a range's start and end. A row's
+/// cover lies within the row, so the list paints, and so asks for, the
+/// cover of every one of them. A row only partly on screen, or one
+/// [`laid_out_rows`] adds for Tab, may have its cover outside the clip,
+/// where nothing asks for it.
+fn whole_rows(clip: Rect, start_y: f32, count: usize, row_height: f32) -> (usize, usize) {
+    let row = |y: f32| ((y - start_y) / row_height).max(0.0);
+    let first = (row(clip.top()).ceil() as usize).min(count);
+    let last = (row(clip.bottom()).floor() as usize).clamp(first, count);
+    (first, last)
+}
+
+/// How far past the rows on screen song covers are fetched and made, in
+/// heights of the visible list each way.
+const COVERS_AHEAD: f32 = 2.0;
+
+/// The same reach for card grids, whose covers are larger and many to a
+/// row.
+const CARDS_AHEAD: f32 = 1.0;
+
+/// Fetches and makes the covers of the songs within two screens above and
+/// below those [`virtual_rows`] lays out, so a song scrolled into view
+/// shows its cover at once instead of a placeholder. Call it just before
+/// `virtual_rows`, with the same row count and height; `item` gives the
+/// song in a row, if it is loaded.
+///
+/// The rows wholly on screen come first: nothing further is asked for until
+/// their own covers have arrived, and each of them is asked for again after
+/// these in the frame, so the cover scaler, which makes the copies asked
+/// for last first, keeps them ahead. The nearest rows ahead are asked for
+/// last for the same reason. Rows only partly on screen are among the
+/// nearest, so their covers are asked for whether or not they show.
+pub fn warm_row_covers<'a>(
+    ui: &Ui,
+    app: &App,
+    count: usize,
+    row_height: f32,
+    compact: bool,
+    item: impl Fn(usize) -> Option<&'a PlayableItem>,
+) {
+    let size = row_cover_size(compact);
+    let pixels = app.art_px(size);
+    let url = |row: usize| item(row).and_then(|item| app.item_image(item, pixels));
+    warm_covers(ui, app, (count, 1), row_height, COVERS_AHEAD, size, url);
+}
+
+/// Fetches and makes the covers of the cards within a screen above and
+/// below those [`virtual_wrapped_cards`] lays out, by the same rules as
+/// [`warm_row_covers`]. Call it just before `virtual_wrapped_cards`, with
+/// the same card count and height; `url` gives the cover of a card.
+pub fn warm_card_covers(
+    ui: &Ui,
+    app: &App,
+    count: usize,
+    card_height: f32,
+    url: impl Fn(usize) -> Option<String>,
+) {
+    let columns = grid_columns(ui.available_width());
+    let url = |index: usize| if index < count { url(index) } else { None };
+    let rows = (count.div_ceil(columns), columns);
+    warm_covers(
+        ui,
+        app,
+        rows,
+        card_height + CARD_GAP,
+        CARDS_AHEAD,
+        CARD_ART,
+        url,
+    );
+}
+
+/// Fetches and makes the covers `screens` heights of the visible list above
+/// and below the rows on screen, `size` points wide. `rows` is the count of
+/// rows and how many covers each holds; `url` gives a cover by its index.
+/// Nothing is fetched on a metered connection.
+fn warm_covers(
+    ui: &Ui,
+    app: &App,
+    (count, per_row): (usize, usize),
+    row_height: f32,
+    screens: f32,
+    size: f32,
+    url: impl Fn(usize) -> Option<String>,
+) {
+    if count == 0 || per_row == 0 || row_height <= 0.0 || app.metered() {
+        return;
+    }
+    let clip = ui.clip_rect();
+    let start_y = ui.cursor().top();
+    let art = app.backend.art();
+    let (first, last) = whole_rows(clip, start_y, count, row_height);
+    let settled = (first * per_row..last * per_row)
+        .filter_map(&url)
+        .all(|cover| art.is_settled(&cover));
+    if !settled {
+        return;
+    }
+    let reach = clip.height() * screens;
+    let rows_at = |shift: f32| {
+        let clip = clip.translate(vec2(0.0, shift));
+        laid_out_rows(clip, start_y, count, row_height)
+    };
+    let (above, below) = (rows_at(-reach).0, rows_at(reach).1);
+    for row in rows_ahead(first, last, above, below) {
+        for index in row * per_row..(row + 1) * per_row {
+            if let Some(url) = url(index) {
+                cover_copy(ui, &url, Vec2::splat(size), Some(art));
+            }
+        }
+    }
+}
+
+/// The rows within `above..below` but outside `first..last` whose covers
+/// are fetched ahead, the farthest first, so the nearest are asked for last
+/// and made first.
+fn rows_ahead(
+    first: usize,
+    last: usize,
+    above: usize,
+    below: usize,
+) -> impl Iterator<Item = usize> {
+    let farthest = first.saturating_sub(above).max(below.saturating_sub(last));
+    (1..=farthest).rev().flat_map(move |distance| {
+        let up = first.checked_sub(distance).filter(|row| *row >= above);
+        let down = Some(last + distance - 1).filter(|row| *row < below);
+        up.into_iter().chain(down)
+    })
+}
+
+/// The side of a song row's cover.
+fn row_cover_size(compact: bool) -> f32 {
+    if compact { 36.0 } else { 40.0 }
 }
 
 /// A wrapping grid of cards, laid out row by row so only visible cards are
@@ -392,9 +566,7 @@ pub fn virtual_wrapped_cards(
     }
     let spacing = CARD_GAP / 2.0;
     let row_width = ui.available_width().max(CARD_WIDTH);
-    let cards_per_row = ((row_width + spacing) / (CARD_WIDTH + spacing))
-        .floor()
-        .max(1.0) as usize;
+    let cards_per_row = grid_columns(row_width);
     let row_count = count.div_ceil(cards_per_row);
     // CARD_GAP is already in the row height. Do not also inherit item_spacing.y.
     let previous_spacing = ui.spacing().item_spacing;
@@ -414,6 +586,16 @@ pub fn virtual_wrapped_cards(
         ui.allocate_space(vec2(row_width, CARD_GAP));
     });
     ui.spacing_mut().item_spacing = previous_spacing;
+}
+
+/// How many cards a row of [`virtual_wrapped_cards`] `width` points wide
+/// holds.
+fn grid_columns(width: f32) -> usize {
+    let spacing = CARD_GAP / 2.0;
+    let width = width.max(CARD_WIDTH);
+    ((width + spacing) / (CARD_WIDTH + spacing))
+        .floor()
+        .max(1.0) as usize
 }
 
 /// Asks for the next page when the user scrolls near the end of a list.
@@ -707,6 +889,10 @@ fn add_to_playlist_menu(ui: &mut MenuUi<'_>, app: &mut App, items: &[PlayableIte
                 .data(|data| data.get_temp::<(u64, String)>(query_id))
                 .filter(|(last_frame, _)| frame.saturating_sub(*last_frame) <= 1);
             let fresh = previous.is_none();
+            if fresh && items.len() == 1 {
+                app.actions
+                    .push(Action::FindInPlaylists(items[0].uri().to_string()));
+            }
             let mut query = previous.map(|(_, query)| query).unwrap_or_default();
             let field = playlist_picker(ui, app, items, &mut query);
             if fresh {
@@ -741,6 +927,10 @@ pub(crate) fn add_to_playlist_button_menu(
                 .data(|data| data.get_temp::<(u64, String)>(query_id))
                 .filter(|(last_frame, _)| frame.saturating_sub(*last_frame) <= 1);
             let fresh = previous.is_none();
+            if fresh {
+                app.actions
+                    .push(Action::FindInPlaylists(item.uri().to_string()));
+            }
             let mut query = previous.map(|(_, query)| query).unwrap_or_default();
             let before = app.actions.len();
             let field = playlist_picker(ui, app, std::slice::from_ref(item), &mut query);
@@ -777,15 +967,24 @@ impl Mark {
         match app.local_playlist_duplicates(id, items) {
             Some(found) if found.is_empty() => Mark::Unchecked,
             Some(_) => Mark::Checked,
-            None => Mark::Unknown,
+            None => match items {
+                [item] => match app.playlist_holds(id, item.uri()) {
+                    Some(true) => Mark::Checked,
+                    Some(false) => Mark::Unchecked,
+                    None => Mark::Unknown,
+                },
+                _ => Mark::Unknown,
+            },
         }
     }
 }
 
 /// Whether the loaded rows of playlist `playlist_id` hold `item`.
 pub(crate) fn playlist_holds_item(app: &App, playlist_id: &str, item: &PlayableItem) -> bool {
-    app.local_playlist_duplicates(playlist_id, std::slice::from_ref(item))
-        .is_some_and(|found| !found.is_empty())
+    match app.local_playlist_duplicates(playlist_id, std::slice::from_ref(item)) {
+        Some(found) => !found.is_empty(),
+        None => app.playlist_holds(playlist_id, item.uri()) == Some(true),
+    }
 }
 
 /// The playlist id whose page shows a row with `context`, when the row is
@@ -1120,6 +1319,10 @@ fn item_menu_at(
             rows: vec![(index, uri.clone())],
         });
     }
+    // The timer pauses what plays now, so only that item's menu offers it.
+    if app.current_track_uri().as_deref() == Some(uri.as_str()) {
+        sleep_timer_menu(ui, app);
+    }
     if item.is_track() {
         let saved = app.is_saved(&uri).unwrap_or(false);
         let (icon, text) = if saved {
@@ -1168,7 +1371,7 @@ fn item_menu_at(
             {
                 app.actions.push(Action::MoveInPlaylist {
                     playlist_id: playlist_id.clone(),
-                    from: index as u32,
+                    rows: vec![index as u32],
                     to: index as u32 - 1,
                 });
             }
@@ -1180,7 +1383,7 @@ fn item_menu_at(
             ) {
                 app.actions.push(Action::MoveInPlaylist {
                     playlist_id: playlist_id.clone(),
-                    from: index as u32,
+                    rows: vec![index as u32],
                     to: index as u32 + 2,
                 });
             }
@@ -1345,6 +1548,52 @@ fn item_menu_at(
     }
 }
 
+/// Sets, shows and cancels the sleep timer, in the menu of what is playing.
+fn sleep_timer_menu(ui: &mut MenuUi<'_>, app: &mut App) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let status = match &app.sleep_timer {
+        Some(crate::app::SleepTimer::Deadline(end)) => {
+            let remaining = end.saturating_duration_since(std::time::Instant::now());
+            let seconds = remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0);
+            Some(format!("{}:{:02}", seconds / 60, seconds % 60))
+        }
+        Some(crate::app::SleepTimer::Track { .. }) => {
+            Some(gettext(locale, "End of track").into_owned())
+        }
+        None => None,
+    };
+    let title = gettext(locale, "Sleep timer");
+    let label = status.map_or_else(|| title.to_string(), |status| format!("{title}: {status}"));
+    menu_submenu(ui, &palette, Some(Icon::Clock), &label, |ui| {
+        ui.ui().set_min_width(200.0);
+        for minutes in [5_u64, 10, 15, 30, 45, 60] {
+            // Translators: A length of time, abbreviated. Keep {minutes}.
+            let label = gettext(locale, "{minutes} min").replace("{minutes}", &minutes.to_string());
+            if menu_item(ui, &palette, None, &label) {
+                app.actions.push(Action::SetSleepTimer(Some(minutes * 60)));
+            }
+        }
+        let can_end = app
+            .now_playing()
+            .is_some_and(|now| !now.resuming && now.duration_ms > 0);
+        if menu_item_enabled(
+            ui,
+            &palette,
+            None,
+            &gettext(locale, "End of track"),
+            can_end,
+        ) {
+            app.actions.push(Action::SleepAtTrackEnd);
+        }
+        if app.sleep_timer.is_some()
+            && menu_item(ui, &palette, None, &gettext(locale, "Cancel timer"))
+        {
+            app.actions.push(Action::SetSleepTimer(None));
+        }
+    });
+}
+
 /// Menu for a context (playlist, album, artist, show).
 pub fn context_menu_items(
     ui: &mut MenuUi<'_>,
@@ -1456,6 +1705,9 @@ pub fn context_menu_items(
         app.actions.push(Action::OpenInSpotify(uri.to_string()));
     }
 }
+
+/// The opacity of every cell in a row whose song cannot play.
+pub(crate) const UNAVAILABLE_ROW_OPACITY: f32 = 0.4;
 
 /// Whether a row can start playback through Spotify. Unknown availability
 /// remains playable, while local files and missing entries cannot be requested.
@@ -1748,6 +2000,23 @@ fn cell_child(ui: &mut Ui, rect: Rect, id: Option<egui::Id>) -> Ui {
     })
 }
 
+/// Spotify can omit track details without reporting whether the song plays.
+fn incomplete_playlist_track(context: &RowContext, item: &PlayableItem) -> bool {
+    let playlist = matches!(
+        context,
+        RowContext::Context { uri, .. } | RowContext::View { context_uri: uri, .. }
+            if uri.starts_with("spotify:playlist:")
+    );
+    playlist
+        && matches!(item, PlayableItem::Track(track)
+            if !track.is_local
+                && track.uri.starts_with("spotify:track:")
+                && track.is_playable.is_none()
+                && (track.name.trim().is_empty()
+                    || track.duration_ms == 0
+                    || track.artists.iter().all(|artist| artist.name.trim().is_empty())))
+}
+
 fn track_row_contents(
     ui: &mut Ui,
     app: &mut App,
@@ -1791,6 +2060,13 @@ fn track_row_contents(
     // Without a spinner its id stays taken all the same (`slots`), as do
     // the Like and More cells'.
     ui.skip_ahead_auto_ids(slots - usize::from(spinner_slot && look.pending));
+    // A song that cannot play fades in every cell. A removed song keeps its
+    // cover, album and dates but loses its title, so dimming the title alone
+    // left the row looking playable.
+    let opacity = ui.opacity();
+    if row_faded(&row, &look) {
+        ui.multiply_opacity(UNAVAILABLE_ROW_OPACITY);
+    }
     let mut x = rect.left() + 8.0;
 
     // Number / play.
@@ -1891,6 +2167,7 @@ fn track_row_contents(
         let id = ids.button_in_child();
         more_cell(ui, app, &row, &look, cell, menu_id, id);
     }
+    ui.set_opacity(opacity);
 
     // Row interactions. The cell that holds the play control: the number
     // column when there is one, the cover when there is not.
@@ -1916,6 +2193,12 @@ pub(crate) struct RowLook {
     pub pending: bool,
     pub playing: bool,
     pub hovered: bool,
+}
+
+/// Whether a song row fades in every cell: its song cannot play, or a
+/// playlist left out the details that would say whether it can.
+pub(crate) fn row_faded(row: &TrackRow<'_>, look: &RowLook) -> bool {
+    look.unavailable || incomplete_playlist_track(row.context, row.item)
 }
 
 /// What a song row at `rect`, sensing with `response`, shows about playback.
@@ -2024,11 +2307,20 @@ pub(crate) fn set_row_drag(
         return;
     }
     let items = dragged_items(row.item, row.picked, row.picked_songs);
+    // The rows' positions travel with them, so dropped back between
+    // their own playlist's rows they move instead of adding copies.
     let source_playlist = match row.context {
         RowContext::Context {
             editable_playlist: Some((id, _)),
             ..
-        } => Some(id.clone()),
+        } => Some((
+            id.clone(),
+            if row.picked && !row.picked_songs.is_empty() {
+                row.picked_positions.to_vec()
+            } else {
+                row.position.into_iter().collect()
+            },
+        )),
         _ => None,
     };
     // Keep the source index for moves within an editable playlist, or
@@ -2056,6 +2348,7 @@ pub(crate) fn set_row_drag(
             items,
             from,
             source_playlist,
+            from_queue: matches!(row.context, RowContext::Queue),
         },
     );
 }
@@ -2232,10 +2525,8 @@ fn inline_added(line: &mut Line<'_>, palette: &Palette, locale: Locale, added: &
     let now = jiff::Timestamp::now();
     let label = util::format_relative_date(locale, added, now);
     line.text(&label, theme::regular(12.0 * scale), palette.secondary);
-    if util::is_relative_date(added, now) {
-        line.ui()
-            .ctx()
-            .request_repaint_after(std::time::Duration::from_secs(1));
+    if let Some(wait) = util::relative_date_refresh_after(added, now) {
+        line.ui().ctx().request_repaint_after(wait);
     }
 }
 
@@ -2266,9 +2557,8 @@ pub(crate) fn title_cell(
     let locale = app.locale;
     let scale = row.scale;
     let row_height = title_rect.height();
-    let title_color = if look.unavailable {
-        palette.dim
-    } else if look.is_current {
+    // An unplayable row is already faded whole.
+    let title_color = if look.is_current {
         palette.accent
     } else {
         palette.text
@@ -2475,17 +2765,35 @@ pub(crate) fn album_cell(
     let clip = ui.clip_rect();
     ui.set_clip_rect(album_rect.intersect(clip));
     let spacing = ui.spacing().item_spacing.x;
-    album_link(&mut Line::new(ui, id, album_rect, spacing), app, row, look);
+    let response = album_link(&mut Line::new(ui, id, album_rect, spacing), app, row, look);
+    if let Some(response) = response
+        && let PlayableItem::Track(track) = row.item
+        && let Some(album) = &track.album
+        && !album.id.is_empty()
+    {
+        set_album_drag(
+            ui.ctx(),
+            &response,
+            &album.uri,
+            &album.name,
+            pick_image(&album.images, 64),
+        );
+    }
     ui.set_clip_rect(clip);
 }
 
 /// The link to the song's album, where `ui` puts it.
-fn album_link(ui: &mut impl Flow, app: &mut App, row: &TrackRow<'_>, look: &RowLook) {
+fn album_link(
+    ui: &mut impl Flow,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+) -> Option<egui::Response> {
     let PlayableItem::Track(track) = row.item else {
-        return;
+        return None;
     };
     let Some(album) = &track.album else {
-        return;
+        return None;
     };
     let palette = app.palette;
     let subtitle_color = if look.hovered {
@@ -2493,15 +2801,12 @@ fn album_link(ui: &mut impl Flow, app: &mut App, row: &TrackRow<'_>, look: &RowL
     } else {
         palette.secondary
     };
-    let response = ui.link(
-        &album.name,
-        theme::regular(13.0 * row.scale),
-        subtitle_color,
-    );
+    let response = ui.draggable_link(&album.name, theme::regular(13.0 * row.scale), subtitle_color);
     if response.clicked() && !album.id.is_empty() {
         app.actions
             .push(Action::Open(Page::Album(album.id.clone())));
     }
+    Some(response)
 }
 
 /// The cell naming who added the song.
@@ -2538,10 +2843,9 @@ pub(crate) fn added_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
             app.palette.secondary,
         );
         // Relative labels cross a boundary while the table is idle, so
-        // keep the visible value in step with the clock.
-        if util::is_relative_date(added, now) {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs(1));
+        // wake at the next boundary rather than every second.
+        if let Some(wait) = util::relative_date_refresh_after(added, now) {
+            ui.ctx().request_repaint_after(wait);
         }
     }
 }
@@ -2894,9 +3198,13 @@ fn drag_label(locale: Locale, track: &DragTrack) -> String {
 
 /// The chip that rides the pointer while a song is being dragged.
 pub fn drag_ghost(ctx: &egui::Context, palette: &Palette, locale: Locale) {
-    // A song and a sidebar row ride the pointer the same way.
+    // Songs, albums, and sidebar rows ride the pointer the same way.
     let chip = egui::DragAndDrop::payload::<DragTrack>(ctx)
         .map(|track| (drag_label(locale, &track), track.image.clone()))
+        .or_else(|| {
+            egui::DragAndDrop::payload::<DragAlbum>(ctx)
+                .map(|album| (album.title.clone(), album.image.clone()))
+        })
         .or_else(|| {
             egui::DragAndDrop::payload::<DragEntry>(ctx)
                 .map(|entry| (entry.title.clone(), entry.image.clone()))
@@ -3084,7 +3392,8 @@ pub fn card(
     });
     let height =
         PAD + image_size + TITLE_GAP + title_row + SUBTITLE_GAP + 2.0 * subtitle_row + BOTTOM_PAD;
-    let (rect, response) = ui.allocate_exact_size(vec2(CARD_WIDTH, height), Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(CARD_WIDTH, height), Sense::click_and_drag());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::Role::Button,
@@ -3192,13 +3501,14 @@ pub fn card(
 pub fn shelf(
     ui: &mut Ui,
     palette: &Palette,
+    locale: Locale,
     id: &str,
     title: &str,
     add_contents: impl FnOnce(&mut Ui),
 ) {
     ui.add_space(8.0);
     theme::section_title(ui, palette, title);
-    shelf_cards(ui, id, add_contents);
+    shelf_cards(ui, palette, locale, id, add_contents);
 }
 
 /// A shelf whose title opens a page, as Your top songs does; true when the
@@ -3206,17 +3516,24 @@ pub fn shelf(
 pub fn linked_shelf(
     ui: &mut Ui,
     palette: &Palette,
+    locale: Locale,
     id: &str,
     title: &str,
     add_contents: impl FnOnce(&mut Ui),
 ) -> bool {
     ui.add_space(8.0);
     let clicked = theme::link(ui, title, theme::bold(17.0), palette.text).clicked();
-    shelf_cards(ui, id, add_contents);
+    shelf_cards(ui, palette, locale, id, add_contents);
     clicked
 }
 
-fn shelf_cards(ui: &mut Ui, id: &str, add_contents: impl FnOnce(&mut Ui)) {
+fn shelf_cards(
+    ui: &mut Ui,
+    _palette: &Palette,
+    _locale: Locale,
+    id: &str,
+    add_contents: impl FnOnce(&mut Ui),
+) {
     ui.add_space(4.0);
     // The floating scroll bar sits over the shelf's bottom edge. Three
     // points of content margin keep it below the last row's text instead
@@ -4310,6 +4627,71 @@ mod tests {
     use crate::paths::AppDirs;
     use crate::settings::Settings;
 
+    /// Covers are fetched two screens past the rows on screen each way,
+    /// nearest last, and never for a row wholly on screen or past the list.
+    #[test]
+    fn covers_ahead_reach_two_screens_each_way_nearest_last() {
+        let clip = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 100.0));
+        // Scrolled 50 rows of 10 points down a list of 100.
+        let rows_at = |shift: f32| {
+            let clip = clip.translate(vec2(0.0, shift));
+            laid_out_rows(clip, -500.0, 100, 10.0)
+        };
+        assert_eq!(rows_at(0.0), (49, 61));
+        let (first, last) = whole_rows(clip, -500.0, 100, 10.0);
+        assert_eq!((first, last), (50, 60));
+        let reach = clip.height() * COVERS_AHEAD;
+        let (above, below) = (rows_at(-reach).0, rows_at(reach).1);
+        assert_eq!((above, below), (29, 81));
+        let ahead: Vec<usize> = rows_ahead(first, last, above, below).collect();
+        assert_eq!(ahead.len(), 42);
+        assert_eq!(&ahead[..2], &[29, 80], "the farthest first");
+        assert_eq!(&ahead[40..], &[49, 60], "the nearest last");
+        assert!(ahead.iter().all(|row| !(first..last).contains(row)));
+        // At the top of the list only the rows below are fetched.
+        let ahead: Vec<usize> = rows_ahead(0, 10, 0, 31).collect();
+        assert_eq!(ahead, (10..31).rev().collect::<Vec<_>>());
+        // A list shorter than the screen fetches nothing more.
+        assert_eq!(rows_ahead(0, 5, 0, 5).count(), 0);
+    }
+
+    /// Covers are fetched ahead once those of the rows wholly on screen
+    /// have arrived. The list paints, and so asks for, the cover of each of
+    /// those rows, but not of a row whose cover is off screen: the one
+    /// `virtual_rows` lays out on either side for Tab, or one only partly
+    /// on screen. Waiting on those would wait forever.
+    #[test]
+    fn covers_ahead_wait_only_for_covers_the_list_asks_for() {
+        let clip = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 100.0));
+        // Scrolled 50.5 rows of 10 points down a list of 100, so rows 50
+        // and 60 are half on screen and 49 and 61 wholly off it.
+        let start_y = -505.0;
+        assert_eq!(laid_out_rows(clip, start_y, 100, 10.0), (49, 62));
+        let (first, last) = whole_rows(clip, start_y, 100, 10.0);
+        assert_eq!((first, last), (51, 60));
+        for row in first..last {
+            let top = start_y + row as f32 * 10.0;
+            assert!(
+                clip.top() <= top && top + 10.0 <= clip.bottom(),
+                "row {row}"
+            );
+        }
+        let ahead: Vec<usize> = rows_ahead(first, last, 29, 82).collect();
+        assert_eq!(
+            &ahead[ahead.len() - 4..],
+            &[49, 61, 50, 60],
+            "the nearest last"
+        );
+        // A list shorter than a row waits for nothing, and fetches every
+        // row within reach.
+        let sliver = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 5.0));
+        let (first, last) = whole_rows(sliver, -502.0, 100, 10.0);
+        assert_eq!(first, last);
+        let mut ahead: Vec<usize> = rows_ahead(first, last, 48, 53).collect();
+        ahead.sort_unstable();
+        assert_eq!(ahead, (48..53).collect::<Vec<_>>());
+    }
+
     /// The artist line anchors to the cover's bottom edge whatever shape
     /// the title above it takes: a one-letter title, a descender-heavy
     /// one, a title in a fallback face, and a wrapped two-line title all
@@ -5159,6 +5541,29 @@ mod tests {
         );
     }
 
+    /// The covers fetched ahead of a card grid are counted in its own
+    /// columns.
+    #[test]
+    fn card_grids_fetch_covers_by_their_own_columns() {
+        assert_eq!(grid_columns(100.0), 1);
+        assert_eq!(grid_columns(CARD_WIDTH * 2.0 + CARD_GAP / 2.0), 2);
+        assert_eq!(grid_columns(CARD_WIDTH * 2.0 + CARD_GAP / 2.0 - 1.0), 1);
+        let (mut tops, mut width) = (Vec::new(), 0.0);
+        let size = vec2(800.0, 400.0);
+        run(
+            size,
+            Rect::from_min_size(pos2(0.0, 0.0), size),
+            Vec::new(),
+            |ui| {
+                width = ui.available_width();
+                virtual_wrapped_cards(ui, 40, 180.0, |ui, _| tops.push(ui.min_rect().top()));
+            },
+        );
+        let first_row = tops.iter().take_while(|top| (**top - tops[0]).abs() < 0.5);
+        assert_eq!(first_row.count(), grid_columns(width));
+        assert!(grid_columns(width) > 1);
+    }
+
     #[test]
     fn virtual_wrapped_cards_keep_widget_ids_when_the_first_row_changes() {
         use std::collections::HashMap;
@@ -5459,6 +5864,189 @@ mod tests {
     }
 
     #[test]
+    fn missing_playlist_metadata_only_fades_unknown_catalogue_tracks() {
+        let playlist = RowContext::Context {
+            uri: "spotify:playlist:followed".into(),
+            editable_playlist: None,
+        };
+        let view = RowContext::View {
+            uris: Default::default(),
+            context_uri: "spotify:playlist:followed".into(),
+            editable_playlist: None,
+        };
+        let complete = Track {
+            uri: "spotify:track:song".into(),
+            name: "Song".into(),
+            duration_ms: 180_000,
+            artists: vec![ArtistRef {
+                name: "Artist".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(!incomplete_playlist_track(
+            &playlist,
+            &PlayableItem::Track(complete.clone())
+        ));
+        for missing in [
+            Track {
+                name: " ".into(),
+                ..complete.clone()
+            },
+            Track {
+                artists: vec![ArtistRef::default()],
+                ..complete.clone()
+            },
+            Track {
+                duration_ms: 0,
+                ..complete.clone()
+            },
+        ] {
+            let item = PlayableItem::Track(missing.clone());
+            assert!(incomplete_playlist_track(&playlist, &item));
+            assert!(incomplete_playlist_track(&view, &item));
+            assert!(!incomplete_playlist_track(&RowContext::Queue, &item));
+            assert!(row_playable(&item));
+            assert!(!incomplete_playlist_track(
+                &playlist,
+                &PlayableItem::Track(Track {
+                    is_playable: Some(true),
+                    ..missing.clone()
+                })
+            ));
+            assert!(!incomplete_playlist_track(
+                &playlist,
+                &PlayableItem::Track(Track {
+                    is_local: true,
+                    ..missing
+                })
+            ));
+        }
+    }
+
+    /// A removed song keeps its cover, album and dates but has no title, so
+    /// every cell of a row that cannot play fades, not only the title.
+    #[test]
+    fn a_song_that_cannot_play_fades_its_whole_row() {
+        let song = |is_playable| {
+            PlayableItem::Track(Track {
+                uri: "spotify:track:removed".to_string(),
+                name: "Gone".to_string(),
+                explicit: true,
+                duration_ms: 200_000,
+                artists: vec![ArtistRef {
+                    name: "Someone".to_string(),
+                    ..Default::default()
+                }],
+                album: Some(Album {
+                    id: "album".to_string(),
+                    name: "WOW".to_string(),
+                    ..Default::default()
+                }),
+                is_playable,
+                ..Default::default()
+            })
+        };
+        let mut app = test_app();
+        app.backend.shutdown();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        theme::apply(&ctx, &app.palette);
+        let context = RowContext::Context {
+            uri: "spotify:playlist:followed".into(),
+            editable_playlist: None,
+        };
+        // The strongest alpha each piece of text is drawn with.
+        let mut strengths = |item: &PlayableItem| {
+            let mut draw = || {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(760.0, 520.0),
+                        )),
+                        events: vec![egui::Event::PointerGone],
+                        ..Default::default()
+                    },
+                    |ui| {
+                        track_row_response(
+                            ui,
+                            &mut app,
+                            TrackRow {
+                                index: 0,
+                                number: Some(1),
+                                item,
+                                context: &context,
+                                show_cover: true,
+                                show_album: true,
+                                added_at: None,
+                                added_by: None,
+                                show_added_by: false,
+                                show_plays: false,
+                                compact: false,
+                                scale: 1.0,
+                                thin: false,
+                                shift: 0.0,
+                                picked: false,
+                                picked_songs: &[],
+                                picked_positions: &[],
+                                position: None,
+                            },
+                        );
+                    },
+                );
+                output.textures_delta.clear();
+                output
+            };
+            draw();
+            let output = draw();
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::epaint::Shape::Text(text) => {
+                        let alpha = text
+                            .galley
+                            .rows
+                            .iter()
+                            .flat_map(|placed| placed.row.visuals.mesh.vertices.iter())
+                            .map(|vertex| match vertex.color {
+                                Color32::PLACEHOLDER => {
+                                    text.override_text_color.unwrap_or(text.fallback_color)
+                                }
+                                color => color,
+                            })
+                            .map(|color| color.a())
+                            .max()?;
+                        Some((text.galley.text().to_string(), alpha))
+                    }
+                    _ => None,
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let shown = strengths(&song(None));
+        let faded = strengths(&song(Some(false)));
+        let mut incomplete = song(None);
+        if let PlayableItem::Track(track) = &mut incomplete {
+            track.duration_ms = 0;
+        }
+        let incomplete = strengths(&incomplete);
+        for text in ["1", "Gone", "Someone", "WOW", "3:20"] {
+            let (Some(&before), Some(&after)) = (shown.get(text), faded.get(text)) else {
+                panic!("{text} is drawn in both rows: {shown:?} {faded:?}");
+            };
+            assert!(
+                f32::from(after) <= f32::from(before) * UNAVAILABLE_ROW_OPACITY + 1.0,
+                "{text} fades with its row: {before} -> {after}"
+            );
+            if text != "3:20" {
+                assert_eq!(incomplete.get(text), Some(&after));
+            }
+        }
+        assert!(app.actions.is_empty());
+    }
+
+    #[test]
     fn a_song_row_scales_its_height_cover_and_columns_together() {
         let item = song("spotify:track:scaled");
         let context = RowContext::Queue;
@@ -5488,7 +6076,7 @@ mod tests {
         assert_eq!(plain.number, 49.0);
         assert_eq!(plain.cover, 52.0);
         assert_eq!(plain.duration, 56.0);
-        assert_eq!(plain.actions, 72.0);
+        assert_eq!(plain.actions, 60.0);
         assert_eq!(plain.more, 36.0);
         assert_eq!(
             track_row_height(false, false, 1.0),
@@ -5866,7 +6454,6 @@ mod tests {
             );
         }
     }
-
     #[test]
     fn dragging_a_picked_row_carries_the_whole_selection() {
         let first = song("spotify:track:first");
@@ -5896,6 +6483,7 @@ mod tests {
             ],
             from: None,
             source_playlist: None,
+            from_queue: false,
         };
         assert_eq!(drag_label(Locale::English, &track), "Kora Panna + 1 more");
     }

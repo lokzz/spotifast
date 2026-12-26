@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-12 00:00+0000\n"
+"POT-Creation-Date: 2026-12-24 14:15+0100\n"
 "PO-Revision-Date: 2026-09-09 13:30+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Japanese\n"
@@ -129,6 +129,11 @@ msgstr "アーティスト"
 #: src/ui/search.rs:719
 msgid "Podcasts"
 msgstr "ポッドキャスト"
+
+#. Translators: Library filter for playlists created by the signed-in user.
+#: src/ui/sidebar.rs:1206
+msgid "By You"
+msgstr "あなたが作成"
 
 #: src/ui/sidebar.rs:1214
 msgid "Search in Your Library"
@@ -549,6 +554,14 @@ msgstr "アーティスト名と曲名"
 msgid "Open in Spotify"
 msgstr "Spotifyで開く"
 
+#: src/ui/widgets.rs:1604 src/ui/widgets.rs:1626
+msgid "End of track"
+msgstr "曲の終了時"
+
+#: src/ui/widgets.rs:1608
+msgid "Sleep timer"
+msgstr "スリープタイマー"
+
 #: src/ui/widgets.rs:1490
 msgid "Shuffle play"
 msgstr "シャッフル再生"
@@ -609,6 +622,14 @@ msgstr "その他"
 msgid "{name} + {count} more"
 msgid_plural "{name} + {count} more"
 msgstr[0] "{name} ほか{count}件"
+
+#: src/ui/widgets.rs:3470
+msgid "Scroll left"
+msgstr "左へスクロール"
+
+#: src/ui/widgets.rs:3477
+msgid "Scroll right"
+msgstr "右へスクロール"
 
 #. Translators: {column} is a column heading of a song list, such as Title.
 #: src/ui/widgets.rs:2578
@@ -1127,6 +1148,10 @@ msgstr[0] "{count}曲を再生待ちリストに追加しました"
 #, rust-format
 msgid "{name} added to queue"
 msgstr "{name}を再生待ちリストに追加しました"
+
+#: src/app.rs:15204
+msgid "This episode is only for the podcast's subscribers."
+msgstr "このエピソードはポッドキャストの購読者限定です。"
 
 #: src/app.rs:12674
 msgid "The clipboard has no Spotify song links"
@@ -2205,6 +2230,12 @@ msgstr ""
 msgid "About"
 msgstr "このアプリについて"
 
+#: src/ui/settings.rs:2507
+msgid ""
+"Built with Rust, egui, fastframe, and librespot. Not affiliated with Spotify."
+msgstr ""
+"Rust、egui、fastframe、librespotで作られています。Spotifyとは関係ありません。"
+
 #: src/ui/settings.rs:2497
 msgid "Built with Rust, egui, and librespot. Not affiliated with Spotify."
 msgstr "Rust、egui、librespotで作られています。Spotifyとは関係ありません。"
@@ -2821,6 +2852,22 @@ msgstr "このカテゴリーには何もありません。"
 msgid "Fans also like"
 msgstr "ファンの間で人気"
 
+#: src/ui/artist.rs:445
+#, rust-format
+msgid "Liked songs by {artist}"
+msgstr "{artist}のお気に入りの曲"
+
+#: src/ui/artist.rs:534
+msgid "No liked songs by this artist."
+msgstr "このアーティストのお気に入りの曲はありません。"
+
+#. Translators: {count} is the number of liked songs by this artist.
+#: src/ui/artist.rs:586
+#, rust-format
+msgid "You've liked {count} song"
+msgid_plural "You've liked {count} songs"
+msgstr[0] "お気に入りの曲：{count}曲"
+
 #: src/ui/artist.rs:376
 msgid "Release countdown"
 msgstr "リリースまでのカウントダウン"
@@ -2878,6 +2925,11 @@ msgstr "更新中…"
 msgid "Refresh"
 msgstr "更新"
 
+#: src/ui/collection.rs:846
+msgctxt "column heading"
+msgid "ARTIST"
+msgstr "アーティスト"
+
 #: src/ui/collection.rs:995
 msgid "You're offline. Reconnect to load more songs."
 msgstr "オフラインです。さらに曲を読み込むには再接続してください。"
@@ -2890,6 +2942,12 @@ msgstr "まだ何もありません"
 msgid "Added songs appear here."
 msgstr "追加した曲がここに表示されます。"
 
+#. Translators: {number} is the disc's number on an album of several discs.
+#: src/ui/collection.rs:2560
+#, rust-format
+msgid "Disc {number}"
+msgstr "ディスク{number}"
+
 #: src/ui/collection.rs:1782 src/ui/home.rs:905
 msgid "Your top songs"
 msgstr "あなたのトップソング"
@@ -2901,6 +2959,10 @@ msgstr "コラボプレイリスト"
 #: src/ui/collection.rs:2324
 msgid "Public Playlist"
 msgstr "公開プレイリスト"
+
+#: src/ui/collection.rs:3683
+msgid "Private Playlist"
+msgstr "非公開プレイリスト"
 
 #: src/ui/collection.rs:2398
 msgid "Save to Your Library"
@@ -3050,6 +3112,10 @@ msgstr "この曲はすでにプレイリストにあります"
 msgid "Add anyway"
 msgstr "追加する"
 
+#: src/ui/dialogs.rs:164
+msgid "Skip duplicates"
+msgstr "重複をスキップ"
+
 #: src/ui/dialogs.rs:204
 msgid "This account cannot play music here"
 msgstr "このアカウントではここで音楽を再生できません"
@@ -3189,6 +3255,12 @@ msgstr "作成者：{owner}"
 msgid "Your podcasts"
 msgstr "あなたのポッドキャスト"
 
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:713
+#, rust-format
+msgid "Subscribers only • {show}"
+msgstr "購読者限定 • {show}"
+
 #. Translators: {time} is the time left in an episode, such as 12 min; {show} is the podcast's name.
 #: src/ui/home.rs:697
 #, rust-format
@@ -3311,6 +3383,11 @@ msgstr "Ctrl+F  または  /"
 #: src/ui/keys.rs:359
 msgid "Show or hide the sidebar"
 msgstr "サイドバーの表示／非表示"
+
+#. Translators: The hint in the text field of the box Ctrl+K opens.
+#: src/ui/keys.rs:382 src/ui/palette.rs:462
+msgid "Go to a page, playlist or recent search"
+msgstr "ページ、プレイリスト、最近の検索へ移動"
 
 #: src/ui/keys.rs:361
 msgid "Back or forward"
@@ -3590,6 +3667,19 @@ msgstr "最大化"
 msgid "Restore"
 msgstr "元に戻す"
 
+#: src/ui/palette.rs:154
+#, rust-format
+msgid "Search Spotify for “{query}”"
+msgstr "Spotifyで「{query}」を検索"
+
+#: src/ui/palette.rs:168
+msgid "Go to"
+msgstr "移動"
+
+#: src/ui/palette.rs:169
+msgid "Your playlists"
+msgstr "あなたのプレイリスト"
+
 #: src/ui/prerelease.rs:135
 msgid "Releases"
 msgstr "リリース日"
@@ -3751,6 +3841,10 @@ msgstr "最新のエピソードを再生"
 msgid "Follow podcast"
 msgstr "ポッドキャストをフォロー"
 
+#: src/ui/show.rs:380
+msgid "Only for the podcast's subscribers"
+msgstr "ポッドキャストの購読者限定"
+
 #. Translators: {duration} is the time left in an episode, such as "12 min".
 #: src/ui/show.rs:418
 #, rust-format
@@ -3911,6 +4005,26 @@ msgstr ""
 msgid "Installed from the AUR. Update it with this command:"
 msgstr ""
 "AUR からインストールされています。次のコマンドでアップデートしてください："
+
+#. Translators: COPR is Fedora's community package service. A command to copy follows.
+#: src/ui/update.rs:291
+msgid ""
+"Installed from the Fedora COPR, which no longer gets new versions. Move to "
+"Spotifast's package repository with this command:"
+msgstr ""
+"Fedora COPR からインストールされていますが、COPR には新しいバージョンが届かな"
+"くなりました。次のコマンドで Spotifast のパッケージリポジトリに移行してくださ"
+"い："
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:298
+msgid ""
+"Installed from a downloaded package. Add Spotifast's package repository, "
+"which updates it with the rest of your system, with this command:"
+msgstr ""
+"ダウンロードしたパッケージからインストールされています。次のコマンドで "
+"Spotifast のパッケージリポジトリを追加すると、システムのほかの部分と一緒に"
+"アップデートされます："
 
 #. Translators: COPR is Fedora's community package service. A command to copy follows.
 #: src/ui/update.rs:290
@@ -4116,6 +4230,10 @@ msgstr "{seconds}秒"
 #, rust-format
 msgid "{minutes} min"
 msgstr "{minutes}分"
+
+#: src/ui/widgets.rs:1632
+msgid "Cancel timer"
+msgstr "タイマーをキャンセル"
 
 #: src/util.rs:77
 msgctxt "month"
@@ -4715,491 +4833,3 @@ msgstr ""
 #~ msgstr ""
 #~ "今再起動しない場合は、次に Spotifast を起動したときにインストールされま"
 #~ "す。"
-
-#~ msgid "Downloads in the background. You choose when to restart."
-#~ msgstr ""
-#~ "バックグラウンドでダウンロードします。再起動のタイミングは自分で選べます。"
-
-#~ msgid "Download updates automatically"
-#~ msgstr "アップデートを自動ダウンロード"
-
-#~ msgid "3. Pair once in Spotify"
-#~ msgstr "3. Spotifyで初回ペアリング"
-
-#~ msgid "Soloist needs attention"
-#~ msgstr "Soloist の確認が必要です"
-
-#~ msgid ""
-#~ "Windows Media Player .wmz skins. Drop one on either window to add it."
-#~ msgstr ""
-#~ "Windows Media Player の .wmz スキン。どちらかのウィンドウにドロップすると"
-#~ "追加できます。"
-
-#~ msgid ""
-#~ "This skin has no equalizer or playlist window, and its scripts do not run."
-#~ msgstr ""
-#~ "このスキンにはイコライザーやプレイリストのウィンドウがなく、スクリプトも実"
-#~ "行されません。"
-
-#~ msgid "Spotify's official player for listening outside the Spotify app."
-#~ msgstr "Spotifyアプリの外で音楽を聴くためのSpotify公式プレーヤーです。"
-
-#~ msgid "Requires Spotify Premium. Spotifast handles downloads and updates."
-#~ msgstr ""
-#~ "Spotify Premiumが必要です。ダウンロードと更新はSpotifastが行います。"
-
-#~ msgid ""
-#~ "Open Spotify with the same account and network.\n"
-#~ "In its device picker, choose:"
-#~ msgstr ""
-#~ "同じアカウントとネットワークでSpotifyを開いてください。\n"
-#~ "デバイス選択画面で次を選んでください："
-
-#~ msgid "Enabled on this computer"
-#~ msgstr "このコンピューターで有効"
-
-#~ msgid "Updates automatically."
-#~ msgstr "自動で更新されます。"
-
-#~ msgid "Spotify's player, with lossless support. Requires Premium."
-#~ msgstr "ロスレス音声に対応したSpotifyのプレーヤーです。Premiumが必要です。"
-
-#~ msgid "Sign in to Spotify before setting up Soloist."
-#~ msgstr "Soloistを設定する前にSpotifyにログインしてください。"
-
-#~ msgid "1. Get your Soloist key from Spotify"
-#~ msgstr "1. SpotifyでSoloistキーを取得"
-
-#~ msgid "Paste your personal Soloist key"
-#~ msgstr "個人用のSoloistキーを貼り付け"
-
-#~ msgid "Retry with saved key"
-#~ msgstr "保存したキーで再試行"
-
-#~ msgid "2. Download and enable Soloist"
-#~ msgstr "2. Soloistをダウンロードして有効化"
-
-#~ msgid "Enable with saved key"
-#~ msgstr "保存済みのキーで有効にする"
-
-#~ msgid ""
-#~ "Open Spotify with the same account and network. In its device picker, "
-#~ "choose:"
-#~ msgstr ""
-#~ "同じアカウントとネットワークでSpotifyを開き、デバイス一覧から次を選んでく"
-#~ "ださい："
-
-#~ msgid "Spotify manages audio quality."
-#~ msgstr "音質はSpotifyが管理します。"
-
-#~ msgid "Winamp mini player"
-#~ msgstr "Winampミニプレイヤー"
-
-#~ msgid "Winamp mini player (Ctrl+M)"
-#~ msgstr "Winampミニプレイヤー (Ctrl+M)"
-
-#~ msgid "Winamp mini player (Cmd+Shift+M)"
-#~ msgstr "Winampミニプレイヤー (Cmd+Shift+M)"
-
-#~ msgid ""
-#~ "Spotify refused this cover. Check that you own the playlist, then sign in "
-#~ "again to grant image upload permission. If using a personal app, "
-#~ "reconnect it in Settings too."
-#~ msgstr ""
-#~ "Spotifyがこのカバーを拒否しました。自分のプレイリストであることを確認し、"
-#~ "もう一度ログインして画像アップロードの権限を許可してください。個人用アプリ"
-#~ "を使っている場合は、設定でも再接続してください。"
-
-#~ msgid "Personal Spotify app"
-#~ msgstr "個人用Spotifyアプリ"
-
-#~ msgid ""
-#~ "You're still signed in through the shared app Spotifast used before, "
-#~ "which Spotify can stop accepting at any time. Set up your own app to keep "
-#~ "listening."
-#~ msgstr ""
-#~ "Spotifastが以前使っていた共有アプリでまだログインしています。Spotifyはこの"
-#~ "アプリをいつでも受け付けなくなる可能性があります。聴き続けるには自分のアプ"
-#~ "リを設定してください。"
-
-#~ msgid "Spotifast signs in through your own free Spotify app."
-#~ msgstr "Spotifastは、あなた自身の無料Spotifyアプリでログインします。"
-
-#~ msgid "Create an app"
-#~ msgstr "アプリを作成"
-
-#~ msgid "Create one for free in Spotify's developer dashboard."
-#~ msgstr "Spotifyの開発者ダッシュボードで無料で作成できます。"
-
-#~ msgid "Personal app ready"
-#~ msgstr "個人用アプリの準備ができました"
-
-#~ msgid "Supported requests use your app. Other requests use the shared app."
-#~ msgstr ""
-#~ "対応するリクエストにはあなたのアプリを使います。それ以外のリクエストには共"
-#~ "有アプリを使います。"
-
-#~ msgid "Spotifast uses your app for Spotify's Web API."
-#~ msgstr "SpotifastはSpotifyのWeb APIにあなたのアプリを使います。"
-
-#~ msgid "Authorize your personal app"
-#~ msgstr "個人用アプリを承認"
-
-#~ msgid "Move to your own Spotify app"
-#~ msgstr "自分のSpotifyアプリに移行"
-
-#~ msgid ""
-#~ "You're signed in through the shared app Spotifast used before. Spotifast "
-#~ "no longer offers it, and Spotify can stop accepting it at any time. Set "
-#~ "up your own free Spotify app so nothing stops your music. It takes a few "
-#~ "minutes."
-#~ msgstr ""
-#~ "Spotifastが以前使っていた共有アプリでログインしています。Spotifastはこのア"
-#~ "プリの提供を終了しており、Spotifyもいつ受け付けなくなるかわかりません。音"
-#~ "楽が止まらないよう、自分の無料Spotifyアプリを設定してください。数分で終わ"
-#~ "ります。"
-
-#~ msgid "Set up personal app"
-#~ msgstr "個人用アプリを設定"
-
-#~ msgid ""
-#~ "That doesn't look like a Client ID. It is 32 letters and digits, shown on "
-#~ "your app's page in the dashboard."
-#~ msgstr ""
-#~ "クライアントIDではないようです。クライアントIDは32文字の英数字で、ダッシュ"
-#~ "ボードのアプリのページに表示されています。"
-
-#~ msgid ""
-#~ "Spotify doesn't know this Client ID. Copy it again from your app's page "
-#~ "in the dashboard."
-#~ msgstr ""
-#~ "SpotifyはこのクライアントIDを認識できません。ダッシュボードのアプリのペー"
-#~ "ジからもう一度コピーしてください。"
-
-#~ msgid ""
-#~ "Spotify didn't let this account use the app. Sign in with the Spotify "
-#~ "account that created it, which needs Premium."
-#~ msgstr ""
-#~ "Spotifyがこのアカウントでのアプリの使用を許可しませんでした。アプリを作成"
-#~ "したSpotifyアカウントでログインしてください。そのアカウントにはPremiumが必"
-#~ "要です。"
-
-#~ msgid ""
-#~ "Spotify no longer accepts the shared sign-in Spotifast used before. Set "
-#~ "up your own Spotify app to keep listening."
-#~ msgstr ""
-#~ "Spotifyは、Spotifastが以前使っていた共有ログインを受け付けなくなりました。"
-#~ "聴き続けるには自分のSpotifyアプリを設定してください。"
-
-#~ msgid "How to set up your Spotify app"
-#~ msgstr "Spotifyアプリの設定方法"
-
-#~ msgid "A Client ID is 32 letters and digits. Copy it from your app's page."
-#~ msgstr ""
-#~ "クライアントIDは32文字の英数字です。アプリのページからコピーしてください。"
-
-#~ msgid "Set up your Spotify app"
-#~ msgstr "Spotifyアプリを設定"
-
-#~ msgid ""
-#~ "Spotifast signs in through your own free Spotify app. Spotify requires "
-#~ "its owner to have Premium."
-#~ msgstr ""
-#~ "Spotifastは、あなた自身の無料Spotifyアプリでログインします。Spotifyでは、"
-#~ "アプリの所有者がPremiumである必要があります。"
-
-#~ msgid "Click Create app. Any name will do."
-#~ msgstr "「Create app」をクリックします。名前は何でも構いません。"
-
-#~ msgid "Paste the app's Client ID into the field and sign in."
-#~ msgstr "アプリのクライアントIDを入力欄に貼り付けて、ログインします。"
-
-#~ msgid "Spotify is being slow on the shared app."
-#~ msgstr "共有アプリでSpotifyが遅くなっています。"
-
-#~ msgid ""
-#~ "Spotifast no longer offers the shared app, and Spotify can stop accepting "
-#~ "it at any time. Set up your own free Spotify app and you won't have to "
-#~ "wait."
-#~ msgstr ""
-#~ "Spotifastは共有アプリの提供を終了しており、Spotifyもいつ受け付けなくなるか"
-#~ "わかりません。自分の無料Spotifyアプリを設定すれば、待つ必要はありません。"
-
-#~ msgid "Winamp skins"
-#~ msgstr "Winampスキン"
-
-#~ msgid "Show Winamp in taskbar"
-#~ msgstr "タスクバーにWinampを表示"
-
-#~ msgid ""
-#~ "Use classic Winamp .wsz skins. Press Ctrl+M or click the skin logo to "
-#~ "return. Drop a skin on either window to add it."
-#~ msgstr ""
-#~ "クラシックなWinampの.wszスキンを使います。戻るにはCtrl+Mを押すか、スキンの"
-#~ "ロゴをクリックします。スキンをどちらかのウインドウにドロップすると追加でき"
-#~ "ます。"
-
-#~ msgid ""
-#~ "Use classic Winamp .wsz skins. Press Cmd+Shift+M or click the skin logo "
-#~ "to return. Drop a skin on either window to add it."
-#~ msgstr ""
-#~ "クラシックなWinampの.wszスキンを使います。戻るにはCmd+Shift+Mを押すか、ス"
-#~ "キンのロゴをクリックします。スキンをどちらかのウインドウにドロップすると追"
-#~ "加できます。"
-
-#~ msgid "Skin"
-#~ msgstr "スキン"
-
-#~ msgid "Keep the Winamp window above everything else."
-#~ msgstr "Winampのウインドウを常にほかのウインドウより手前に表示します。"
-
-#~ msgid "Installed skins"
-#~ msgstr "インストール済みのスキン"
-
-#~ msgid "Random"
-#~ msgstr "ランダム"
-
-#~ msgid "Spotify's own player, with lossless support."
-#~ msgstr "ロスレス音声に対応したSpotify公式プレーヤー。"
-
-#~ msgid ""
-#~ "You'll need Spotify Premium, your personal Soloist key and one pairing in "
-#~ "Spotify. Spotifast handles the download and updates."
-#~ msgstr ""
-#~ "Spotify Premium、個人用のSoloistキー、Spotifyでの初回ペアリングが必要で"
-#~ "す。ダウンロードと更新はSpotifastが行います。"
-
-#~ msgid ""
-#~ "For local files and full queue editing, use the built-in player. You can "
-#~ "switch later in Settings."
-#~ msgstr ""
-#~ "ローカルファイルとキューの全編集機能には内蔵プレーヤーを使用してください。"
-#~ "後で設定から切り替えられます。"
-
-#~ msgid ""
-#~ "Create a Soloist key in Spotify's developer dashboard. This is separate "
-#~ "from your Web API app's Client ID."
-#~ msgstr ""
-#~ "Spotifyの開発者ダッシュボードでSoloistキーを作成してください。Web APIアプ"
-#~ "リのClient IDとは別のものです。"
-
-#~ msgid ""
-#~ "Soloist makes its own Spotify connections. Spotifast's proxy settings do "
-#~ "not route its audio traffic."
-#~ msgstr ""
-#~ "Soloistは独自にSpotifyに接続します。Spotifastのプロキシ設定はSoloistの音声"
-#~ "通信には適用されません。"
-
-#~ msgid ""
-#~ "Downloads directly from Spotify and saves your key in the system "
-#~ "credential store. By enabling Soloist, you use Spotify's separate "
-#~ "software under its terms."
-#~ msgstr ""
-#~ "Spotifyから直接ダウンロードし、キーをシステムの資格情報ストアに保存しま"
-#~ "す。Soloistを有効にすると、Spotifyの別ソフトウェアをその利用規約に従って使"
-#~ "用することになります。"
-
-#~ msgid ""
-#~ "Open Spotify on the same network, using the account signed in here. In "
-#~ "the device picker, choose:"
-#~ msgstr ""
-#~ "同じネットワーク上で、ここにログインしているアカウントを使ってSpotifyを開"
-#~ "いてください。デバイス一覧で次を選択します："
-
-#~ msgid ""
-#~ "Spotifast will notice when pairing finishes. Future starts reconnect "
-#~ "automatically."
-#~ msgstr ""
-#~ "ペアリングの完了はSpotifastが検出します。次回以降の起動時は自動的に再接続"
-#~ "します。"
-
-#~ msgid ""
-#~ "If this takes a while, make sure Spotify is signed in to the same account "
-#~ "as Spotifast, then select this device there."
-#~ msgstr ""
-#~ "時間がかかる場合は、SpotifyがSpotifastと同じアカウントにログインしているこ"
-#~ "とを確認し、Spotifyでこのデバイスを選択してください。"
-
-#~ msgid ""
-#~ "For EQ, visualizers, local files and queue editing, use the built-in "
-#~ "player. You can switch later in Settings."
-#~ msgstr ""
-#~ "EQ、ビジュアライザー、ローカルファイル、キュー編集を使うには内蔵プレーヤー"
-#~ "を選んでください。後から設定で切り替えられます。"
-
-#~ msgid ""
-#~ "Spotify manages audio quality. EQ, visualizers and local files use the "
-#~ "built-in player."
-#~ msgstr ""
-#~ "音質は Spotify が管理します。EQ、ビジュアライザー、ローカルファイルには内"
-#~ "蔵プレーヤーを使用します。"
-
-#~ msgid "Confirming your Spotify account…"
-#~ msgstr "Spotifyアカウントを確認中…"
-
-#~ msgid "Details"
-#~ msgstr "詳細"
-
-#~ msgid ""
-#~ "Spotifast checks daily for a replacement during the last 30 days of each "
-#~ "build. Updates wait until Soloist is inactive."
-#~ msgstr ""
-#~ "各バージョンの有効期限までの最後の30日間、Spotifastは更新版を毎日確認しま"
-#~ "す。更新はSoloistが非アクティブになるまで待機します。"
-
-#~ msgid ""
-#~ "Soloist uses your system audio output. Turn it off to use the built-in "
-#~ "player's EQ, visualizers, local files and queue editing."
-#~ msgstr ""
-#~ "Soloistはシステムの音声出力を使用します。内蔵プレーヤーのイコライザー、ビ"
-#~ "ジュアライザー、ローカルファイル、キュー編集を使うには、Soloistをオフにし"
-#~ "てください。"
-
-#~ msgid ""
-#~ "Spotify chooses playback quality. Soloist does not report the delivered "
-#~ "audio format yet."
-#~ msgstr ""
-#~ "再生品質はSpotifyが選択します。Soloistは実際に受信した音声形式をまだ報告し"
-#~ "ません。"
-
-#~ msgid ""
-#~ "Audio quality, output, EQ and local-file settings below apply to the "
-#~ "built-in player."
-#~ msgstr ""
-#~ "以下の音質、出力、EQ、ローカルファイルの設定は内蔵プレーヤーに適用されま"
-#~ "す。"
-
-#~ msgid ""
-#~ "Spotify's own player, with support for lossless audio. Requires Premium, "
-#~ "your personal Soloist key, and one pairing in the Spotify app."
-#~ msgstr ""
-#~ "ロスレス音声に対応したSpotify公式のプレーヤーです。Premium、個人用の"
-#~ "Soloistキー、Spotifyアプリでの初回ペアリングが必要です。"
-
-#~ msgid ""
-#~ "Soloist plays through your system audio output. Spotifast's EQ, "
-#~ "visualizers, local files, and full queue editing are available with the "
-#~ "built-in player."
-#~ msgstr ""
-#~ "Soloistはシステムの音声出力を使用します。SpotifastのEQ、ビジュアライザー、"
-#~ "ローカルファイル、キューの完全な編集機能は内蔵プレーヤーで利用できます。"
-
-#~ msgid "Soloist is ready"
-#~ msgstr "Soloistの準備ができました"
-
-#~ msgid ""
-#~ "A fresh build is downloaded. It will be applied when Soloist is inactive "
-#~ "or Spotifast restarts."
-#~ msgstr ""
-#~ "新しいバージョンをダウンロードしました。Soloistが非アクティブになったと"
-#~ "き、またはSpotifastの再起動時に適用します。"
-
-#~ msgid "Soloist setup, privacy and limitations"
-#~ msgstr "Soloistの設定、プライバシー、制限事項"
-
-#~ msgid ""
-#~ "Use a personal Development Mode app for a separate API quota. The shared "
-#~ "app stays active."
-#~ msgstr ""
-#~ "個人用の開発モードアプリを使うと、専用のAPI割り当てを利用できます。共有ア"
-#~ "プリも引き続き有効です。"
-
-#~ msgid "Remove personal app"
-#~ msgstr "個人用アプリを削除"
-
-#~ msgid "Shared access remains signed in."
-#~ msgstr "共有アクセスはログインしたままになります。"
-
-#~ msgid "Spotify can be slow on the shared app"
-#~ msgstr "共有アプリではSpotifyが遅くなることがあります"
-
-#~ msgid ""
-#~ "Everyone using Spotifast shares one app, and Spotify slows it down when "
-#~ "it's busy. Set up your own personal Spotify app and you won't have to "
-#~ "wait. It's free and takes a few minutes."
-#~ msgstr ""
-#~ "Spotifastの利用者は全員で1つのアプリを共有しており、混み合うとSpotifyがそ"
-#~ "の速度を落とします。自分専用の個人用Spotifyアプリを設定すれば、待たずに済"
-#~ "みます。無料で、数分で終わります。"
-
-#~ msgid "Use the shared Spotify app instead"
-#~ msgstr "代わりに共有Spotifyアプリを使う"
-
-#~ msgid ""
-#~ "Set up your own personal Spotify app and you won't have to wait. It's "
-#~ "free and takes a few minutes."
-#~ msgstr ""
-#~ "自分専用の個人用Spotifyアプリを設定すれば、待たずに済みます。無料で、数分"
-#~ "で終わります。"
-
-#~ msgid ""
-#~ "Spotifast hides to the system tray. Quit from the tray menu or with Cmd+Q."
-#~ msgstr ""
-#~ "Spotifastはシステムトレイに隠れます。トレイメニューまたはCmd+Qで終了できま"
-#~ "す。"
-
-#~ msgid "Your most-played tracks from the last four weeks."
-#~ msgstr "過去4週間でよく再生した曲です。"
-
-#~ msgid "Spend less time waiting for Spotify"
-#~ msgstr "Spotifyの待ち時間を短く"
-
-#~ msgid ""
-#~ "Spotifast's default connection shares Spotify's request limit with other "
-#~ "listeners. When it gets busy, loading music and using playback controls "
-#~ "can take longer."
-#~ msgstr ""
-#~ "Spotifastの標準の接続は、Spotifyのリクエスト上限をほかのリスナーと共有して"
-#~ "います。混雑すると、音楽の読み込みや再生操作に時間がかかることがあります。"
-
-#~ msgid ""
-#~ "Your Premium account lets you create a free personal Spotify app. Connect "
-#~ "it here to give supported requests your own allowance. Some pages still "
-#~ "use the shared connection."
-#~ msgstr ""
-#~ "Premiumアカウントでは、個人用のSpotifyアプリを無料で作成できます。ここで接"
-#~ "続すると、対応するリクエストに専用の割り当てを使えます。一部のページは引き"
-#~ "続き共有の接続を使います。"
-
-#~ msgid ""
-#~ "Setup takes a few minutes. You can also find it later in Settings under "
-#~ "Personal Spotify app."
-#~ msgstr ""
-#~ "設定には数分かかります。あとで設定の「個人用Spotifyアプリ」からも行えま"
-#~ "す。"
-
-#~ msgid "Keep shared app"
-#~ msgstr "共有アプリを使い続ける"
-
-#~ msgid ""
-#~ "Play the local files your playlists list from a folder on this computer. "
-#~ "Only 44.1 kHz files play."
-#~ msgstr ""
-#~ "プレイリストにあるローカルファイルを、このコンピューターのフォルダーから再"
-#~ "生します。再生できるのは 44.1 kHz のファイルだけです。"
-
-#~ msgid "PulseAudio also covers PipeWire. Rodio talks to ALSA directly."
-#~ msgstr ""
-#~ "PulseAudioはPipeWireにも対応しています。RodioはALSAと直接やり取りします。"
-
-#~ msgid "Couldn't load this shelf"
-#~ msgstr "このセクションを読み込めませんでした"
-
-#~ msgid "Spotify does not let apps remove one queued song."
-#~ msgstr ""
-#~ "Spotifyではアプリから再生待ちの曲を1曲だけ削除することはできません。"
-
-#~ msgid "MacBook notch interactive widget"
-#~ msgstr "MacBookノッチ対話型ウィジェット"
-
-#~ msgid "Scroll left"
-#~ msgstr "左へスクロール"
-
-#~ msgid "Scroll right"
-#~ msgstr "右へスクロール"
-
-#~ msgid "Enable lyrics motion"
-#~ msgstr "歌詞の動きを有効にする"
-
-#~ msgid "Reduce lyrics motion"
-#~ msgstr "歌詞の動きを減らす"

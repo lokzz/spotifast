@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-12 00:00+0000\n"
+"POT-Creation-Date: 2026-12-24 14:15+0100\n"
 "PO-Revision-Date: 2026-09-09 13:30+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Polish\n"
@@ -130,6 +130,11 @@ msgstr "Wykonawcy"
 #: src/ui/search.rs:719
 msgid "Podcasts"
 msgstr "Podcasty"
+
+#. Translators: Library filter for playlists created by the signed-in user.
+#: src/ui/sidebar.rs:1206
+msgid "By You"
+msgstr "Twoje"
 
 #: src/ui/sidebar.rs:1214
 msgid "Search in Your Library"
@@ -559,6 +564,14 @@ msgstr "Wykonawca i tytuł utworu"
 msgid "Open in Spotify"
 msgstr "Otwórz w Spotify"
 
+#: src/ui/widgets.rs:1604 src/ui/widgets.rs:1626
+msgid "End of track"
+msgstr "Na końcu utworu"
+
+#: src/ui/widgets.rs:1608
+msgid "Sleep timer"
+msgstr "Wyłącznik czasowy"
+
 #: src/ui/widgets.rs:1490
 msgid "Shuffle play"
 msgstr "Odtwarzaj losowo"
@@ -621,6 +634,14 @@ msgid_plural "{name} + {count} more"
 msgstr[0] "{name} + {count} inny"
 msgstr[1] "{name} + {count} inne"
 msgstr[2] "{name} + {count} innych"
+
+#: src/ui/widgets.rs:3470
+msgid "Scroll left"
+msgstr "Przewiń w lewo"
+
+#: src/ui/widgets.rs:3477
+msgid "Scroll right"
+msgstr "Przewiń w prawo"
 
 #. Translators: {column} is a column heading of a song list, such as Title.
 #: src/ui/widgets.rs:2578
@@ -1146,6 +1167,10 @@ msgstr[2] "Dodano do kolejki {count} utworów"
 #, rust-format
 msgid "{name} added to queue"
 msgstr "Dodano do kolejki: {name}"
+
+#: src/app.rs:15204
+msgid "This episode is only for the podcast's subscribers."
+msgstr "Ten odcinek jest dostępny tylko dla subskrybentów podcastu."
 
 #: src/app.rs:12674
 msgid "The clipboard has no Spotify song links"
@@ -2233,6 +2258,12 @@ msgstr ""
 msgid "About"
 msgstr "O programie"
 
+#: src/ui/settings.rs:2507
+msgid ""
+"Built with Rust, egui, fastframe, and librespot. Not affiliated with Spotify."
+msgstr ""
+"Zbudowano w Rust, egui, fastframe i librespot. Niepowiązane ze Spotify."
+
 #: src/ui/settings.rs:2497
 msgid "Built with Rust, egui, and librespot. Not affiliated with Spotify."
 msgstr "Zbudowano w Rust, egui i librespot. Niepowiązane ze Spotify."
@@ -2843,6 +2874,24 @@ msgstr "Brak elementów w tej kategorii."
 msgid "Fans also like"
 msgstr "Fani lubią też"
 
+#: src/ui/artist.rs:445
+#, rust-format
+msgid "Liked songs by {artist}"
+msgstr "Polubione utwory: {artist}"
+
+#: src/ui/artist.rs:534
+msgid "No liked songs by this artist."
+msgstr "Brak polubionych utworów tego wykonawcy."
+
+#. Translators: {count} is the number of liked songs by this artist.
+#: src/ui/artist.rs:586
+#, rust-format
+msgid "You've liked {count} song"
+msgid_plural "You've liked {count} songs"
+msgstr[0] "Polubiono {count} utwór"
+msgstr[1] "Polubiono {count} utwory"
+msgstr[2] "Polubiono {count} utworów"
+
 #: src/ui/artist.rs:376
 msgid "Release countdown"
 msgstr "Odliczanie do premiery"
@@ -2904,6 +2953,11 @@ msgstr "Odświeżanie…"
 msgid "Refresh"
 msgstr "Odśwież"
 
+#: src/ui/collection.rs:846
+msgctxt "column heading"
+msgid "ARTIST"
+msgstr "WYKONAWCA"
+
 #: src/ui/collection.rs:995
 msgid "You're offline. Reconnect to load more songs."
 msgstr "Jesteś offline. Połącz się ponownie, aby wczytać więcej utworów."
@@ -2916,6 +2970,12 @@ msgstr "Na razie nic tu nie ma"
 msgid "Added songs appear here."
 msgstr "Tutaj pojawią się dodane utwory."
 
+#. Translators: {number} is the disc's number on an album of several discs.
+#: src/ui/collection.rs:2560
+#, rust-format
+msgid "Disc {number}"
+msgstr "Płyta {number}"
+
 #: src/ui/collection.rs:1782 src/ui/home.rs:905
 msgid "Your top songs"
 msgstr "Twoje najczęściej słuchane utwory"
@@ -2927,6 +2987,10 @@ msgstr "Playlista wspólna"
 #: src/ui/collection.rs:2324
 msgid "Public Playlist"
 msgstr "Playlista publiczna"
+
+#: src/ui/collection.rs:3683
+msgid "Private Playlist"
+msgstr "Playlista prywatna"
 
 #: src/ui/collection.rs:2398
 msgid "Save to Your Library"
@@ -3082,6 +3146,10 @@ msgstr "Utwór już jest na tej playliście"
 msgid "Add anyway"
 msgstr "Dodaj mimo to"
 
+#: src/ui/dialogs.rs:164
+msgid "Skip duplicates"
+msgstr "Pomiń duplikaty"
+
 #: src/ui/dialogs.rs:204
 msgid "This account cannot play music here"
 msgstr "To konto nie może tutaj odtwarzać muzyki"
@@ -3228,6 +3296,12 @@ msgstr "Autor: {owner}"
 msgid "Your podcasts"
 msgstr "Twoje podcasty"
 
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:713
+#, rust-format
+msgid "Subscribers only • {show}"
+msgstr "Tylko dla subskrybentów • {show}"
+
 #. Translators: {time} is the time left in an episode, such as 12 min; {show} is the podcast's name.
 #: src/ui/home.rs:697
 #, rust-format
@@ -3350,6 +3424,11 @@ msgstr "Ctrl+F  lub  /"
 #: src/ui/keys.rs:359
 msgid "Show or hide the sidebar"
 msgstr "Pokaż lub ukryj pasek boczny"
+
+#. Translators: The hint in the text field of the box Ctrl+K opens.
+#: src/ui/keys.rs:382 src/ui/palette.rs:462
+msgid "Go to a page, playlist or recent search"
+msgstr "Przejdź do strony, playlisty lub ostatniego wyszukiwania"
 
 #: src/ui/keys.rs:361
 msgid "Back or forward"
@@ -3628,6 +3707,19 @@ msgstr "Maksymalizuj"
 msgid "Restore"
 msgstr "Przywróć"
 
+#: src/ui/palette.rs:154
+#, rust-format
+msgid "Search Spotify for “{query}”"
+msgstr "Szukaj „{query}” w Spotify"
+
+#: src/ui/palette.rs:168
+msgid "Go to"
+msgstr "Przejdź do"
+
+#: src/ui/palette.rs:169
+msgid "Your playlists"
+msgstr "Twoje playlisty"
+
 #: src/ui/prerelease.rs:135
 msgid "Releases"
 msgstr "Premiera"
@@ -3790,6 +3882,10 @@ msgstr "Odtwórz najnowszy odcinek"
 msgid "Follow podcast"
 msgstr "Obserwuj podcast"
 
+#: src/ui/show.rs:380
+msgid "Only for the podcast's subscribers"
+msgstr "Tylko dla subskrybentów podcastu"
+
 #. Translators: {duration} is the time left in an episode, such as "12 min".
 #: src/ui/show.rs:418
 #, rust-format
@@ -3951,6 +4047,24 @@ msgstr ""
 #: src/ui/update.rs:273
 msgid "Installed from the AUR. Update it with this command:"
 msgstr "Zainstalowano z AUR. Zaktualizuj tym poleceniem:"
+
+#. Translators: COPR is Fedora's community package service. A command to copy follows.
+#: src/ui/update.rs:291
+msgid ""
+"Installed from the Fedora COPR, which no longer gets new versions. Move to "
+"Spotifast's package repository with this command:"
+msgstr ""
+"Zainstalowano z Fedora COPR, które nie dostaje już nowych wersji. Przejdź na "
+"repozytorium pakietów Spotifast tym poleceniem:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:298
+msgid ""
+"Installed from a downloaded package. Add Spotifast's package repository, "
+"which updates it with the rest of your system, with this command:"
+msgstr ""
+"Zainstalowano z pobranego pakietu. Dodaj tym poleceniem repozytorium "
+"pakietów Spotifast, które aktualizuje go razem z resztą systemu:"
 
 #. Translators: COPR is Fedora's community package service. A command to copy follows.
 #: src/ui/update.rs:290
@@ -4152,6 +4266,10 @@ msgstr "{seconds} s"
 #, rust-format
 msgid "{minutes} min"
 msgstr "{minutes} min"
+
+#: src/ui/widgets.rs:1632
+msgid "Cancel timer"
+msgstr "Anuluj wyłącznik"
 
 #: src/util.rs:77
 msgctxt "month"
@@ -4761,497 +4879,3 @@ msgstr ""
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr ""
 #~ "W przeciwnym razie zainstaluje się przy następnym uruchomieniu Spotifast."
-
-#~ msgid "Downloads in the background. You choose when to restart."
-#~ msgstr "Pobierane w tle. Ty decydujesz, kiedy uruchomić ponownie."
-
-#~ msgid "Download updates automatically"
-#~ msgstr "Pobieraj aktualizacje automatycznie"
-
-#~ msgid "3. Pair once in Spotify"
-#~ msgstr "3. Sparuj raz w Spotify"
-
-#~ msgid "Soloist needs attention"
-#~ msgstr "Soloist wymaga uwagi"
-
-#~ msgid ""
-#~ "Windows Media Player .wmz skins. Drop one on either window to add it."
-#~ msgstr ""
-#~ "Skórki .wmz programu Windows Media Player. Upuść jedną na jedno z okien, "
-#~ "aby ją dodać."
-
-#~ msgid ""
-#~ "This skin has no equalizer or playlist window, and its scripts do not run."
-#~ msgstr ""
-#~ "Ta skórka nie ma okna korektora ani listy odtwarzania, a jej skrypty się "
-#~ "nie uruchamiają."
-
-#~ msgid "Spotify's official player for listening outside the Spotify app."
-#~ msgstr ""
-#~ "Oficjalny odtwarzacz Spotify do słuchania muzyki poza aplikacją Spotify."
-
-#~ msgid "Requires Spotify Premium. Spotifast handles downloads and updates."
-#~ msgstr ""
-#~ "Wymaga Spotify Premium. Spotifast zajmuje się pobieraniem i "
-#~ "aktualizacjami."
-
-#~ msgid ""
-#~ "Open Spotify with the same account and network.\n"
-#~ "In its device picker, choose:"
-#~ msgstr ""
-#~ "Otwórz Spotify na tym samym koncie i w tej samej sieci.\n"
-#~ "Na liście urządzeń wybierz:"
-
-#~ msgid "Enabled on this computer"
-#~ msgstr "Włączony na tym komputerze"
-
-#~ msgid "Updates automatically."
-#~ msgstr "Aktualizuje się automatycznie."
-
-#~ msgid "Spotify's player, with lossless support. Requires Premium."
-#~ msgstr "Odtwarzacz Spotify z obsługą dźwięku bezstratnego. Wymaga Premium."
-
-#~ msgid "Sign in to Spotify before setting up Soloist."
-#~ msgstr "Zaloguj się do Spotify przed konfiguracją Soloist."
-
-#~ msgid "1. Get your Soloist key from Spotify"
-#~ msgstr "1. Pobierz swój klucz Soloist ze Spotify"
-
-#~ msgid "Paste your personal Soloist key"
-#~ msgstr "Wklej osobisty klucz Soloist"
-
-#~ msgid "Retry with saved key"
-#~ msgstr "Spróbuj ponownie z zapisanym kluczem"
-
-#~ msgid "2. Download and enable Soloist"
-#~ msgstr "2. Pobierz i włącz Soloist"
-
-#~ msgid "Enable with saved key"
-#~ msgstr "Włącz z zapisanym kluczem"
-
-#~ msgid ""
-#~ "Open Spotify with the same account and network. In its device picker, "
-#~ "choose:"
-#~ msgstr ""
-#~ "Otwórz Spotify na tym samym koncie i w tej samej sieci. Z listy urządzeń "
-#~ "wybierz:"
-
-#~ msgid "Spotify manages audio quality."
-#~ msgstr "Spotify zarządza jakością dźwięku."
-
-#~ msgid "Winamp mini player"
-#~ msgstr "Miniodtwarzacz Winamp"
-
-#~ msgid "Winamp mini player (Ctrl+M)"
-#~ msgstr "Miniodtwarzacz Winamp (Ctrl+M)"
-
-#~ msgid "Winamp mini player (Cmd+Shift+M)"
-#~ msgstr "Miniodtwarzacz Winamp (Cmd+Shift+M)"
-
-#~ msgid ""
-#~ "Spotify refused this cover. Check that you own the playlist, then sign in "
-#~ "again to grant image upload permission. If using a personal app, "
-#~ "reconnect it in Settings too."
-#~ msgstr ""
-#~ "Spotify odrzucił tę okładkę. Sprawdź, czy playlista należy do Ciebie, a "
-#~ "potem zaloguj się ponownie, aby przyznać uprawnienie do przesyłania "
-#~ "obrazów. Jeśli używasz osobistej aplikacji, połącz ją ponownie także w "
-#~ "Ustawieniach."
-
-#~ msgid "Personal Spotify app"
-#~ msgstr "Osobista aplikacja Spotify"
-
-#~ msgid ""
-#~ "You're still signed in through the shared app Spotifast used before, "
-#~ "which Spotify can stop accepting at any time. Set up your own app to keep "
-#~ "listening."
-#~ msgstr ""
-#~ "Nadal logujesz się przez wspólną aplikację, której Spotifast używał "
-#~ "wcześniej, a Spotify może w każdej chwili przestać ją akceptować. "
-#~ "Skonfiguruj własną aplikację, aby dalej słuchać."
-
-#~ msgid "Spotifast signs in through your own free Spotify app."
-#~ msgstr "Spotifast loguje się przez Twoją własną, darmową aplikację Spotify."
-
-#~ msgid "Create an app"
-#~ msgstr "Utwórz aplikację"
-
-#~ msgid "Create one for free in Spotify's developer dashboard."
-#~ msgstr "Utwórz ją za darmo w panelu dewelopera Spotify."
-
-#~ msgid "Personal app ready"
-#~ msgstr "Osobista aplikacja gotowa"
-
-#~ msgid "Supported requests use your app. Other requests use the shared app."
-#~ msgstr ""
-#~ "Obsługiwane żądania używają Twojej aplikacji. Pozostałe używają wspólnej "
-#~ "aplikacji."
-
-#~ msgid "Spotifast uses your app for Spotify's Web API."
-#~ msgstr "Spotifast używa Twojej aplikacji do Web API Spotify."
-
-#~ msgid "Authorize your personal app"
-#~ msgstr "Autoryzuj swoją osobistą aplikację"
-
-#~ msgid "Move to your own Spotify app"
-#~ msgstr "Przejdź na własną aplikację Spotify"
-
-#~ msgid ""
-#~ "You're signed in through the shared app Spotifast used before. Spotifast "
-#~ "no longer offers it, and Spotify can stop accepting it at any time. Set "
-#~ "up your own free Spotify app so nothing stops your music. It takes a few "
-#~ "minutes."
-#~ msgstr ""
-#~ "Logujesz się przez wspólną aplikację, której Spotifast używał wcześniej. "
-#~ "Spotifast już jej nie oferuje, a Spotify może w każdej chwili przestać ją "
-#~ "akceptować. Skonfiguruj własną, darmową aplikację Spotify, aby nic nie "
-#~ "przerwało Twojej muzyki. To zajmie kilka minut."
-
-#~ msgid "Set up personal app"
-#~ msgstr "Skonfiguruj osobistą aplikację"
-
-#~ msgid ""
-#~ "That doesn't look like a Client ID. It is 32 letters and digits, shown on "
-#~ "your app's page in the dashboard."
-#~ msgstr ""
-#~ "To nie wygląda na Client ID. Składa się on z 32 liter i cyfr i widnieje "
-#~ "na stronie Twojej aplikacji w panelu."
-
-#~ msgid ""
-#~ "Spotify doesn't know this Client ID. Copy it again from your app's page "
-#~ "in the dashboard."
-#~ msgstr ""
-#~ "Spotify nie zna tego Client ID. Skopiuj go ponownie ze strony Twojej "
-#~ "aplikacji w panelu."
-
-#~ msgid ""
-#~ "Spotify didn't let this account use the app. Sign in with the Spotify "
-#~ "account that created it, which needs Premium."
-#~ msgstr ""
-#~ "Spotify nie pozwolił temu kontu używać aplikacji. Zaloguj się na konto "
-#~ "Spotify, które ją utworzyło i które musi mieć Premium."
-
-#~ msgid ""
-#~ "Spotify no longer accepts the shared sign-in Spotifast used before. Set "
-#~ "up your own Spotify app to keep listening."
-#~ msgstr ""
-#~ "Spotify nie akceptuje już wspólnego logowania, którego Spotifast używał "
-#~ "wcześniej. Skonfiguruj własną aplikację Spotify, aby dalej słuchać."
-
-#~ msgid "How to set up your Spotify app"
-#~ msgstr "Jak skonfigurować aplikację Spotify"
-
-#~ msgid "A Client ID is 32 letters and digits. Copy it from your app's page."
-#~ msgstr ""
-#~ "Client ID składa się z 32 liter i cyfr. Skopiuj go ze strony Twojej "
-#~ "aplikacji."
-
-#~ msgid "Set up your Spotify app"
-#~ msgstr "Skonfiguruj aplikację Spotify"
-
-#~ msgid ""
-#~ "Spotifast signs in through your own free Spotify app. Spotify requires "
-#~ "its owner to have Premium."
-#~ msgstr ""
-#~ "Spotifast loguje się przez Twoją własną, darmową aplikację Spotify. "
-#~ "Spotify wymaga, aby jej właściciel miał Premium."
-
-#~ msgid "Click Create app. Any name will do."
-#~ msgstr "Kliknij „Create app”. Nazwa może być dowolna."
-
-#~ msgid "Paste the app's Client ID into the field and sign in."
-#~ msgstr "Wklej Client ID aplikacji w pole i zaloguj się."
-
-#~ msgid "Spotify is being slow on the shared app."
-#~ msgstr "Spotify działa wolno we wspólnej aplikacji."
-
-#~ msgid ""
-#~ "Spotifast no longer offers the shared app, and Spotify can stop accepting "
-#~ "it at any time. Set up your own free Spotify app and you won't have to "
-#~ "wait."
-#~ msgstr ""
-#~ "Spotifast nie oferuje już wspólnej aplikacji, a Spotify może w każdej "
-#~ "chwili przestać ją akceptować. Skonfiguruj własną, darmową aplikację "
-#~ "Spotify, a nie trzeba będzie czekać."
-
-#~ msgid "Winamp skins"
-#~ msgstr "Skórki Winampa"
-
-#~ msgid "Show Winamp in taskbar"
-#~ msgstr "Pokazuj Winampa na pasku zadań"
-
-#~ msgid ""
-#~ "Use classic Winamp .wsz skins. Press Ctrl+M or click the skin logo to "
-#~ "return. Drop a skin on either window to add it."
-#~ msgstr ""
-#~ "Używaj klasycznych skórek .wsz Winampa. Naciśnij Ctrl+M lub kliknij logo "
-#~ "skórki, aby wrócić. Upuść skórkę na dowolne okno, aby ją dodać."
-
-#~ msgid ""
-#~ "Use classic Winamp .wsz skins. Press Cmd+Shift+M or click the skin logo "
-#~ "to return. Drop a skin on either window to add it."
-#~ msgstr ""
-#~ "Używaj klasycznych skórek .wsz Winampa. Naciśnij Cmd+Shift+M lub kliknij "
-#~ "logo skórki, aby wrócić. Upuść skórkę na dowolne okno, aby ją dodać."
-
-#~ msgid "Skin"
-#~ msgstr "Skórka"
-
-#~ msgid "Keep the Winamp window above everything else."
-#~ msgstr "Utrzymuj okno Winampa nad wszystkimi innymi."
-
-#~ msgid "Installed skins"
-#~ msgstr "Zainstalowane skórki"
-
-#~ msgid "Random"
-#~ msgstr "Losowa"
-
-#~ msgid "Spotify's own player, with lossless support."
-#~ msgstr "Odtwarzacz Spotify z obsługą bezstratnego dźwięku."
-
-#~ msgid ""
-#~ "You'll need Spotify Premium, your personal Soloist key and one pairing in "
-#~ "Spotify. Spotifast handles the download and updates."
-#~ msgstr ""
-#~ "Potrzebujesz Spotify Premium, osobistego klucza Soloist i jednorazowego "
-#~ "parowania w Spotify. Spotifast zajmie się pobieraniem i aktualizacjami."
-
-#~ msgid ""
-#~ "For local files and full queue editing, use the built-in player. You can "
-#~ "switch later in Settings."
-#~ msgstr ""
-#~ "Do plików lokalnych i pełnej edycji kolejki użyj wbudowanego odtwarzacza. "
-#~ "Możesz go później zmienić w Ustawieniach."
-
-#~ msgid ""
-#~ "Create a Soloist key in Spotify's developer dashboard. This is separate "
-#~ "from your Web API app's Client ID."
-#~ msgstr ""
-#~ "Utwórz klucz Soloist w panelu deweloperskim Spotify. To osobny klucz, "
-#~ "niezależny od Client ID aplikacji Web API."
-
-#~ msgid ""
-#~ "Soloist makes its own Spotify connections. Spotifast's proxy settings do "
-#~ "not route its audio traffic."
-#~ msgstr ""
-#~ "Soloist nawiązuje własne połączenia ze Spotify. Ustawienia proxy "
-#~ "Spotifast nie obejmują jego transmisji audio."
-
-#~ msgid ""
-#~ "Downloads directly from Spotify and saves your key in the system "
-#~ "credential store. By enabling Soloist, you use Spotify's separate "
-#~ "software under its terms."
-#~ msgstr ""
-#~ "Pobiera bezpośrednio ze Spotify i zapisuje klucz w systemowym magazynie "
-#~ "poświadczeń. Włączając Soloist, korzystasz z osobnego oprogramowania "
-#~ "Spotify na jego warunkach."
-
-#~ msgid ""
-#~ "Open Spotify on the same network, using the account signed in here. In "
-#~ "the device picker, choose:"
-#~ msgstr ""
-#~ "Otwórz Spotify w tej samej sieci, używając konta zalogowanego tutaj. Na "
-#~ "liście urządzeń wybierz:"
-
-#~ msgid ""
-#~ "Spotifast will notice when pairing finishes. Future starts reconnect "
-#~ "automatically."
-#~ msgstr ""
-#~ "Spotifast wykryje zakończenie parowania. Przy kolejnych uruchomieniach "
-#~ "połączenie zostanie nawiązane automatycznie."
-
-#~ msgid ""
-#~ "If this takes a while, make sure Spotify is signed in to the same account "
-#~ "as Spotifast, then select this device there."
-#~ msgstr ""
-#~ "Jeśli trwa to długo, sprawdź, czy Spotify używa tego samego konta co "
-#~ "Spotifast, a następnie wybierz to urządzenie w Spotify."
-
-#~ msgid ""
-#~ "For EQ, visualizers, local files and queue editing, use the built-in "
-#~ "player. You can switch later in Settings."
-#~ msgstr ""
-#~ "Aby korzystać z korektora, wizualizacji, plików lokalnych i edycji "
-#~ "kolejki, wybierz wbudowany odtwarzacz. Możesz to później zmienić w "
-#~ "Ustawieniach."
-
-#~ msgid ""
-#~ "Spotify manages audio quality. EQ, visualizers and local files use the "
-#~ "built-in player."
-#~ msgstr ""
-#~ "Spotify zarządza jakością dźwięku. Korektor, wizualizacje i pliki lokalne "
-#~ "korzystają z wbudowanego odtwarzacza."
-
-#~ msgid "Confirming your Spotify account…"
-#~ msgstr "Potwierdzanie konta Spotify…"
-
-#~ msgid "Details"
-#~ msgstr "Szczegóły"
-
-#~ msgid ""
-#~ "Spotifast checks daily for a replacement during the last 30 days of each "
-#~ "build. Updates wait until Soloist is inactive."
-#~ msgstr ""
-#~ "Przez ostatnie 30 dni ważności każdej wersji Spotifast codziennie szuka "
-#~ "nowej. Aktualizacje czekają, aż Soloist będzie nieaktywny."
-
-#~ msgid ""
-#~ "Soloist uses your system audio output. Turn it off to use the built-in "
-#~ "player's EQ, visualizers, local files and queue editing."
-#~ msgstr ""
-#~ "Soloist używa systemowego wyjścia dźwięku. Wyłącz go, aby korzystać z "
-#~ "korektora, wizualizacji, plików lokalnych i edycji kolejki wbudowanego "
-#~ "odtwarzacza."
-
-#~ msgid ""
-#~ "Spotify chooses playback quality. Soloist does not report the delivered "
-#~ "audio format yet."
-#~ msgstr ""
-#~ "Spotify wybiera jakość odtwarzania. Soloist nie podaje jeszcze formatu "
-#~ "otrzymywanego dźwięku."
-
-#~ msgid ""
-#~ "Audio quality, output, EQ and local-file settings below apply to the "
-#~ "built-in player."
-#~ msgstr ""
-#~ "Poniższe ustawienia jakości dźwięku, wyjścia, korektora i plików "
-#~ "lokalnych dotyczą wbudowanego odtwarzacza."
-
-#~ msgid ""
-#~ "Spotify's own player, with support for lossless audio. Requires Premium, "
-#~ "your personal Soloist key, and one pairing in the Spotify app."
-#~ msgstr ""
-#~ "Odtwarzacz Spotify z obsługą bezstratnego dźwięku. Wymaga Premium, "
-#~ "osobistego klucza Soloist i jednorazowego parowania w aplikacji Spotify."
-
-#~ msgid ""
-#~ "Soloist plays through your system audio output. Spotifast's EQ, "
-#~ "visualizers, local files, and full queue editing are available with the "
-#~ "built-in player."
-#~ msgstr ""
-#~ "Soloist używa systemowego wyjścia audio. Korektor, wizualizacje, pliki "
-#~ "lokalne i pełna edycja kolejki Spotifast są dostępne we wbudowanym "
-#~ "odtwarzaczu."
-
-#~ msgid "Soloist is ready"
-#~ msgstr "Soloist jest gotowy"
-
-#~ msgid ""
-#~ "A fresh build is downloaded. It will be applied when Soloist is inactive "
-#~ "or Spotifast restarts."
-#~ msgstr ""
-#~ "Nowa wersja została pobrana. Zostanie zastosowana, gdy Soloist będzie "
-#~ "nieaktywny lub Spotifast uruchomi się ponownie."
-
-#~ msgid "Soloist setup, privacy and limitations"
-#~ msgstr "Konfiguracja, prywatność i ograniczenia Soloist"
-
-#~ msgid ""
-#~ "Use a personal Development Mode app for a separate API quota. The shared "
-#~ "app stays active."
-#~ msgstr ""
-#~ "Użyj osobistej aplikacji w trybie deweloperskim, aby mieć osobny limit "
-#~ "API. Wspólna aplikacja pozostaje aktywna."
-
-#~ msgid "Remove personal app"
-#~ msgstr "Usuń osobistą aplikację"
-
-#~ msgid "Shared access remains signed in."
-#~ msgstr "Wspólny dostęp pozostaje zalogowany."
-
-#~ msgid "Spotify can be slow on the shared app"
-#~ msgstr "Spotify może działać wolno we wspólnej aplikacji"
-
-#~ msgid ""
-#~ "Everyone using Spotifast shares one app, and Spotify slows it down when "
-#~ "it's busy. Set up your own personal Spotify app and you won't have to "
-#~ "wait. It's free and takes a few minutes."
-#~ msgstr ""
-#~ "Wszyscy użytkownicy Spotifast korzystają z jednej wspólnej aplikacji, a "
-#~ "Spotify spowalnia ją, gdy jest duży ruch. Skonfiguruj własną osobistą "
-#~ "aplikację Spotify i nie trzeba będzie czekać. To nic nie kosztuje i "
-#~ "zajmuje kilka minut."
-
-#~ msgid "Use the shared Spotify app instead"
-#~ msgstr "Zamiast tego użyj wspólnej aplikacji Spotify"
-
-#~ msgid ""
-#~ "Set up your own personal Spotify app and you won't have to wait. It's "
-#~ "free and takes a few minutes."
-#~ msgstr ""
-#~ "Skonfiguruj własną osobistą aplikację Spotify i nie trzeba będzie czekać. "
-#~ "To nic nie kosztuje i zajmuje kilka minut."
-
-#~ msgid ""
-#~ "Spotifast hides to the system tray. Quit from the tray menu or with Cmd+Q."
-#~ msgstr ""
-#~ "Spotifast chowa się do zasobnika systemowego. Zamknij go z menu zasobnika "
-#~ "lub skrótem Cmd+Q."
-
-#~ msgid "Your most-played tracks from the last four weeks."
-#~ msgstr "Twoje najczęściej odtwarzane utwory z ostatnich czterech tygodni."
-
-#~ msgid "Spend less time waiting for Spotify"
-#~ msgstr "Krócej czekaj na Spotify"
-
-#~ msgid ""
-#~ "Spotifast's default connection shares Spotify's request limit with other "
-#~ "listeners. When it gets busy, loading music and using playback controls "
-#~ "can take longer."
-#~ msgstr ""
-#~ "Domyślne połączenie Spotifast dzieli limit żądań Spotify z innymi "
-#~ "słuchaczami. Gdy jest duży ruch, wczytywanie muzyki i sterowanie "
-#~ "odtwarzaniem może trwać dłużej."
-
-#~ msgid ""
-#~ "Your Premium account lets you create a free personal Spotify app. Connect "
-#~ "it here to give supported requests your own allowance. Some pages still "
-#~ "use the shared connection."
-#~ msgstr ""
-#~ "Konto Premium pozwala Ci utworzyć za darmo osobistą aplikację Spotify. "
-#~ "Połącz ją tutaj, aby obsługiwane żądania korzystały z Twojego własnego "
-#~ "limitu. Niektóre strony nadal używają wspólnego połączenia."
-
-#~ msgid ""
-#~ "Setup takes a few minutes. You can also find it later in Settings under "
-#~ "Personal Spotify app."
-#~ msgstr ""
-#~ "Konfiguracja zajmuje kilka minut. Znajdziesz ją też później w "
-#~ "Ustawieniach, w sekcji Osobista aplikacja Spotify."
-
-#~ msgid "Keep shared app"
-#~ msgstr "Zostań przy wspólnej aplikacji"
-
-#~ msgid ""
-#~ "Play the local files your playlists list from a folder on this computer. "
-#~ "Only 44.1 kHz files play."
-#~ msgstr ""
-#~ "Odtwarzaj pliki lokalne z playlist z folderu na tym komputerze. "
-#~ "Odtwarzane są tylko pliki 44,1 kHz."
-
-#~ msgid "PulseAudio also covers PipeWire. Rodio talks to ALSA directly."
-#~ msgstr ""
-#~ "PulseAudio obejmuje też PipeWire. Rodio komunikuje się bezpośrednio z "
-#~ "ALSA."
-
-#~ msgid "Couldn't load this shelf"
-#~ msgstr "Nie udało się wczytać tej sekcji"
-
-#~ msgid "Spotify does not let apps remove one queued song."
-#~ msgstr ""
-#~ "Spotify nie pozwala aplikacjom usuwać pojedynczego utworu z kolejki."
-
-#~ msgid "MacBook notch interactive widget"
-#~ msgstr "Interaktywny widżet wycięcia w MacBooku"
-
-#~ msgid "Scroll left"
-#~ msgstr "Przewiń w lewo"
-
-#~ msgid "Scroll right"
-#~ msgstr "Przewiń w prawo"
-
-#~ msgid "Enable lyrics motion"
-#~ msgstr "Włącz animacje tekstu"
-
-#~ msgid "Reduce lyrics motion"
-#~ msgstr "Ogranicz animacje tekstu"

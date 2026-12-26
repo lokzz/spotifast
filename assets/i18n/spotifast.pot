@@ -9,7 +9,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-12 00:00+0000\n"
+"POT-Creation-Date: 2026-12-24 14:15+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -131,6 +131,11 @@ msgstr ""
 #: src/ui/sidebar.rs:1173 src/model.rs:808 src/ui/library.rs:27
 #: src/ui/search.rs:719
 msgid "Podcasts"
+msgstr ""
+
+#. Translators: Library filter for playlists created by the signed-in user.
+#: src/ui/sidebar.rs:1206
+msgid "By You"
 msgstr ""
 
 #: src/ui/sidebar.rs:1214
@@ -556,6 +561,14 @@ msgstr ""
 msgid "Open in Spotify"
 msgstr ""
 
+#: src/ui/widgets.rs:1604 src/ui/widgets.rs:1626
+msgid "End of track"
+msgstr ""
+
+#: src/ui/widgets.rs:1608
+msgid "Sleep timer"
+msgstr ""
+
 #: src/ui/widgets.rs:1490
 msgid "Shuffle play"
 msgstr ""
@@ -617,6 +630,14 @@ msgid "{name} + {count} more"
 msgid_plural "{name} + {count} more"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/ui/widgets.rs:3470
+msgid "Scroll left"
+msgstr ""
+
+#: src/ui/widgets.rs:3477
+msgid "Scroll right"
+msgstr ""
 
 #. Translators: {column} is a column heading of a song list, such as Title.
 #: src/ui/widgets.rs:2578
@@ -1123,6 +1144,10 @@ msgstr[1] ""
 #: src/app.rs:12077
 #, rust-format
 msgid "{name} added to queue"
+msgstr ""
+
+#: src/app.rs:15204
+msgid "This episode is only for the podcast's subscribers."
 msgstr ""
 
 #: src/app.rs:12674
@@ -2126,6 +2151,11 @@ msgstr ""
 msgid "About"
 msgstr ""
 
+#: src/ui/settings.rs:2507
+msgid ""
+"Built with Rust, egui, fastframe, and librespot. Not affiliated with Spotify."
+msgstr ""
+
 #: src/ui/settings.rs:2497
 msgid "Built with Rust, egui, and librespot. Not affiliated with Spotify."
 msgstr ""
@@ -2691,6 +2721,23 @@ msgstr ""
 msgid "Fans also like"
 msgstr ""
 
+#: src/ui/artist.rs:445
+#, rust-format
+msgid "Liked songs by {artist}"
+msgstr ""
+
+#: src/ui/artist.rs:534
+msgid "No liked songs by this artist."
+msgstr ""
+
+#. Translators: {count} is the number of liked songs by this artist.
+#: src/ui/artist.rs:586
+#, rust-format
+msgid "You've liked {count} song"
+msgid_plural "You've liked {count} songs"
+msgstr[0] ""
+msgstr[1] ""
+
 #: src/ui/artist.rs:376
 msgid "Release countdown"
 msgstr ""
@@ -2750,6 +2797,11 @@ msgstr ""
 msgid "Refresh"
 msgstr ""
 
+#: src/ui/collection.rs:846
+msgctxt "column heading"
+msgid "ARTIST"
+msgstr ""
+
 #: src/ui/collection.rs:995
 msgid "You're offline. Reconnect to load more songs."
 msgstr ""
@@ -2762,6 +2814,12 @@ msgstr ""
 msgid "Added songs appear here."
 msgstr ""
 
+#. Translators: {number} is the disc's number on an album of several discs.
+#: src/ui/collection.rs:2560
+#, rust-format
+msgid "Disc {number}"
+msgstr ""
+
 #: src/ui/collection.rs:1782 src/ui/home.rs:905
 msgid "Your top songs"
 msgstr ""
@@ -2772,6 +2830,10 @@ msgstr ""
 
 #: src/ui/collection.rs:2324
 msgid "Public Playlist"
+msgstr ""
+
+#: src/ui/collection.rs:3683
+msgid "Private Playlist"
 msgstr ""
 
 #: src/ui/collection.rs:2398
@@ -2921,6 +2983,10 @@ msgstr ""
 msgid "Add anyway"
 msgstr ""
 
+#: src/ui/dialogs.rs:164
+msgid "Skip duplicates"
+msgstr ""
+
 #: src/ui/dialogs.rs:204
 msgid "This account cannot play music here"
 msgstr ""
@@ -3056,6 +3122,12 @@ msgstr ""
 msgid "Your podcasts"
 msgstr ""
 
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:713
+#, rust-format
+msgid "Subscribers only • {show}"
+msgstr ""
+
 #. Translators: {time} is the time left in an episode, such as 12 min; {show} is the podcast's name.
 #: src/ui/home.rs:697
 #, rust-format
@@ -3177,6 +3249,11 @@ msgstr ""
 
 #: src/ui/keys.rs:359
 msgid "Show or hide the sidebar"
+msgstr ""
+
+#. Translators: The hint in the text field of the box Ctrl+K opens.
+#: src/ui/keys.rs:382 src/ui/palette.rs:462
+msgid "Go to a page, playlist or recent search"
 msgstr ""
 
 #: src/ui/keys.rs:361
@@ -3432,6 +3509,19 @@ msgstr ""
 msgid "Restore"
 msgstr ""
 
+#: src/ui/palette.rs:154
+#, rust-format
+msgid "Search Spotify for “{query}”"
+msgstr ""
+
+#: src/ui/palette.rs:168
+msgid "Go to"
+msgstr ""
+
+#: src/ui/palette.rs:169
+msgid "Your playlists"
+msgstr ""
+
 #: src/ui/prerelease.rs:135
 msgid "Releases"
 msgstr ""
@@ -3591,6 +3681,10 @@ msgstr ""
 msgid "Follow podcast"
 msgstr ""
 
+#: src/ui/show.rs:380
+msgid "Only for the podcast's subscribers"
+msgstr ""
+
 #. Translators: {duration} is the time left in an episode, such as "12 min".
 #: src/ui/show.rs:418
 #, rust-format
@@ -3743,6 +3837,20 @@ msgstr ""
 #. Translators: the AUR is the Arch User Repository. A command to copy follows.
 #: src/ui/update.rs:273
 msgid "Installed from the AUR. Update it with this command:"
+msgstr ""
+
+#. Translators: COPR is Fedora's community package service. A command to copy follows.
+#: src/ui/update.rs:291
+msgid ""
+"Installed from the Fedora COPR, which no longer gets new versions. Move to "
+"Spotifast's package repository with this command:"
+msgstr ""
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:298
+msgid ""
+"Installed from a downloaded package. Add Spotifast's package repository, "
+"which updates it with the rest of your system, with this command:"
 msgstr ""
 
 #. Translators: COPR is Fedora's community package service. A command to copy follows.
@@ -3940,6 +4048,10 @@ msgstr ""
 #: src/util.rs:52
 #, rust-format
 msgid "{minutes} min"
+msgstr ""
+
+#: src/ui/widgets.rs:1632
+msgid "Cancel timer"
 msgstr ""
 
 #: src/util.rs:77

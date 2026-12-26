@@ -64,6 +64,8 @@ pub(super) fn fullscreen_key(setting: &str) -> Key {
     }
 }
 
+pub(super) const MILKDROP_SHORTCUT: &str = platform_shortcut("Ctrl+Shift+K", "Cmd+Shift+K");
+
 pub fn handle(app: &mut App, ctx: &egui::Context) {
     if app.soloist_view() != crate::app::SoloistView::App {
         // Setup owns navigation, but the window must still close and quit.
@@ -94,11 +96,29 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         });
         return;
     }
-    ctx.input_mut(|input| {
-        if input.consume_key(Modifiers::COMMAND, Key::K) {
-            app.actions.push(Action::OpenQuickSearch);
-        }
+    // Ctrl+Shift+K is Winamp's MilkDrop shortcut; the plain Ctrl+K opens
+    // quick search only without Shift, since consume_key ignores an extra
+    // Shift when it matches.
+    let milkdrop_k = ctx.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key {
+                    key: Key::K,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.shift && modifiers.command
+            )
+        })
     });
+    if !milkdrop_k {
+        ctx.input_mut(|input| {
+            if input.consume_key(Modifiers::COMMAND, Key::K) {
+                app.actions.push(Action::OpenQuickSearch);
+            }
+        });
+    }
     let editing_text = ctx.text_edit_focused();
     let songs_picked = app.picked_rows(app.page()).is_some();
     let mut actions = Vec::new();
@@ -167,6 +187,12 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         } else {
             key(Modifiers::COMMAND, Key::M, Action::ToggleWinampWindow);
         }
+        // Winamp's key for starting and stopping the visualisation plug-in.
+        key(
+            Modifiers::COMMAND | Modifiers::SHIFT,
+            Key::K,
+            Action::ToggleWinampMilkdrop,
+        );
         key(
             Modifiers::COMMAND,
             Key::Slash,
@@ -394,6 +420,10 @@ pub fn shortcuts(locale: Locale) -> Vec<(Cow<'static, str>, Cow<'static, str>)> 
         (
             keys(SIDEBAR_SHORTCUT),
             gettext(locale, "Show or hide the sidebar"),
+        ),
+        (
+            keys(MILKDROP_SHORTCUT),
+            gettext(locale, "MilkDrop visualiser"),
         ),
         (keys("Alt+←  /  Alt+→"), gettext(locale, "Back or forward")),
         (
@@ -846,6 +876,16 @@ mod tests {
             press(&mut app, Key::F, command),
             format!("{:?}", [Action::FocusFilterOrSearch]),
             "the filter-or-search shortcut is not taken by plain F"
+        );
+        assert_eq!(
+            press(&mut app, Key::K, shift),
+            format!("{:?}", [Action::ToggleWinampMilkdrop]),
+            "the MilkDrop shortcut is not taken by the palette's"
+        );
+        assert_eq!(
+            press(&mut app, Key::K, command),
+            format!("{:?}", [Action::OpenQuickSearch]),
+            "the quick search shortcut opens quick search"
         );
         assert_eq!(
             press(&mut app, Key::F, Modifiers::NONE),

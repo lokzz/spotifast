@@ -96,7 +96,7 @@ dependencies = [
  "futures-lite",
  "futures-util",
  "serde",
- "zbus 5.19.0",
+ "zbus",
 ]
 
 [[package]]
@@ -525,7 +525,7 @@ dependencies = [
  "enumflags2",
  "serde",
  "static_assertions",
- "zbus 5.19.0",
+ "zbus",
  "zbus-lockstep",
  "zbus-lockstep-macros",
  "zbus_names",
@@ -540,7 +540,7 @@ checksum = "2230e48787ed3eb4088996eab66a32ca20c0b67bbd4fd6cdfe79f04f1f04c9fc"
 dependencies = [
  "atspi-common",
  "serde",
- "zbus 5.19.0",
+ "zbus",
 ]
 
 [[package]]
@@ -1615,7 +1615,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 [[package]]
 name = "dpi"
 version = "0.1.1"
-source = "git+https://github.com/crmne/winit?rev=87de1de06e4561e7a77a1f05ab337fbaac4adbb9#87de1de06e4561e7a77a1f05ab337fbaac4adbb9"
+source = "git+https://github.com/crmne/winit?rev=cfa4c46bcdfa807b3ef82365ba1523ba3d6fa396#cfa4c46bcdfa807b3ef82365ba1523ba3d6fa396"
 
 [[package]]
 name = "dpi"
@@ -1632,7 +1632,7 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 [[package]]
 name = "ecolor"
 version = "0.38.0"
-source = "git+https://github.com/crmne/egui?rev=b6bb69b899a7dac61bda919a47aa95aa10def5c0#b6bb69b899a7dac61bda919a47aa95aa10def5c0"
+source = "git+https://github.com/crmne/egui?rev=1b25156bb3606db4c5280c0369855862f041a038#1b25156bb3606db4c5280c0369855862f041a038"
 dependencies = [
  "bytemuck",
  "emath",
@@ -1642,7 +1642,7 @@ dependencies = [
 [[package]]
 name = "eframe"
 version = "0.38.0"
-source = "git+https://github.com/crmne/egui?rev=b6bb69b899a7dac61bda919a47aa95aa10def5c0#b6bb69b899a7dac61bda919a47aa95aa10def5c0"
+source = "git+https://github.com/crmne/egui?rev=1b25156bb3606db4c5280c0369855862f041a038#1b25156bb3606db4c5280c0369855862f041a038"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1679,7 +1679,7 @@ dependencies = [
 [[package]]
 name = "egui"
 version = "0.38.0"
-source = "git+https://github.com/crmne/egui?rev=b6bb69b899a7dac61bda919a47aa95aa10def5c0#b6bb69b899a7dac61bda919a47aa95aa10def5c0"
+source = "git+https://github.com/crmne/egui?rev=1b25156bb3606db4c5280c0369855862f041a038#1b25156bb3606db4c5280c0369855862f041a038"
 dependencies = [
  "accesskit",
  "ahash",
@@ -1700,7 +1700,7 @@ dependencies = [
 [[package]]
 name = "egui-wgpu"
 version = "0.38.0"
-source = "git+https://github.com/crmne/egui?rev=b6bb69b899a7dac61bda919a47aa95aa10def5c0#b6bb69b899a7dac61bda919a47aa95aa10def5c0"
+source = "git+https://github.com/crmne/egui?rev=1b25156bb3606db4c5280c0369855862f041a038#1b25156bb3606db4c5280c0369855862f041a038"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1719,7 +1719,7 @@ dependencies = [
 [[package]]
 name = "egui-winit"
 version = "0.38.0"
-source = "git+https://github.com/crmne/egui?rev=b6bb69b899a7dac61bda919a47aa95aa10def5c0#b6bb69b899a7dac61bda919a47aa95aa10def5c0"
+source = "git+https://github.com/crmne/egui?rev=1b25156bb3606db4c5280c0369855862f041a038#1b25156bb3606db4c5280c0369855862f041a038"
 dependencies = [
  "accesskit_winit",
  "arboard",
@@ -1744,7 +1744,7 @@ dependencies = [
 [[package]]
 name = "egui_extras"
 version = "0.38.0"
-source = "git+https://github.com/crmne/egui?rev=b6bb69b899a7dac61bda919a47aa95aa10def5c0#b6bb69b899a7dac61bda919a47aa95aa10def5c0"
+source = "git+https://github.com/crmne/egui?rev=1b25156bb3606db4c5280c0369855862f041a038#1b25156bb3606db4c5280c0369855862f041a038"
 dependencies = [
  "ahash",
  "egui",
@@ -1760,7 +1760,7 @@ dependencies = [
 [[package]]
 name = "egui_glow"
 version = "0.38.0"
-source = "git+https://github.com/crmne/egui?rev=b6bb69b899a7dac61bda919a47aa95aa10def5c0#b6bb69b899a7dac61bda919a47aa95aa10def5c0"
+source = "git+https://github.com/crmne/egui?rev=1b25156bb3606db4c5280c0369855862f041a038#1b25156bb3606db4c5280c0369855862f041a038"
 dependencies = [
  "bytemuck",
  "egui",
@@ -1790,7 +1790,7 @@ checksum = "252afb9ae5eaa683babdc6a068b3f5726eb19e05070c731f9b2a23a7c3e8ed34"
 [[package]]
 name = "emath"
 version = "0.38.0"
-source = "git+https://github.com/crmne/egui?rev=b6bb69b899a7dac61bda919a47aa95aa10def5c0#b6bb69b899a7dac61bda919a47aa95aa10def5c0"
+source = "git+https://github.com/crmne/egui?rev=1b25156bb3606db4c5280c0369855862f041a038#1b25156bb3606db4c5280c0369855862f041a038"
 dependencies = [
  "bytemuck",
  "serde",
@@ -1902,14 +1902,14 @@ dependencies = [
  "anstream",
  "anstyle",
  "env_filter",
- "jiff",
+ "jiff 0.2.38",
  "log",
 ]
 
 [[package]]
 name = "epaint"
 version = "0.38.0"
-source = "git+https://github.com/crmne/egui?rev=b6bb69b899a7dac61bda919a47aa95aa10def5c0#b6bb69b899a7dac61bda919a47aa95aa10def5c0"
+source = "git+https://github.com/crmne/egui?rev=1b25156bb3606db4c5280c0369855862f041a038#1b25156bb3606db4c5280c0369855862f041a038"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1936,7 +1936,7 @@ dependencies = [
 [[package]]
 name = "epaint_default_fonts"
 version = "0.38.0"
-source = "git+https://github.com/crmne/egui?rev=b6bb69b899a7dac61bda919a47aa95aa10def5c0#b6bb69b899a7dac61bda919a47aa95aa10def5c0"
+source = "git+https://github.com/crmne/egui?rev=1b25156bb3606db4c5280c0369855862f041a038#1b25156bb3606db4c5280c0369855862f041a038"
 
 [[package]]
 name = "equivalent"
@@ -1991,20 +1991,20 @@ dependencies = [
 
 [[package]]
 name = "fastframe-audio"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "cpal",
  "libc",
  "log",
  "windows-sys 0.61.2",
- "zbus 5.19.0",
+ "zbus",
 ]
 
 [[package]]
 name = "fastframe-autostart"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "fastframe-file",
  "log",
@@ -2012,29 +2012,29 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-service-management",
  "windows-sys 0.61.2",
- "zbus 5.19.0",
+ "zbus",
 ]
 
 [[package]]
 name = "fastframe-desktop"
-version = "0.19.0"
-source = "git+https://github.com/lokzz/fastframe?rev=7175302b2052da4e594a3b543a46a99c21d95aac#7175302b2052da4e594a3b543a46a99c21d95aac"
+version = "0.19.1"
+source = "git+https://github.com/lokzz/fastframe?rev=df92f1def4d94525baad9c6f0160124d3c7046da#df92f1def4d94525baad9c6f0160124d3c7046da"
 dependencies = [
- "zbus 5.19.0",
+ "zbus",
 ]
 
 [[package]]
 name = "fastframe-dirs"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "directories",
 ]
 
 [[package]]
 name = "fastframe-dock"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "log",
  "objc2 0.6.5",
@@ -2042,13 +2042,13 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "raw-window-handle",
  "windows 0.62.2",
- "zbus 5.19.0",
+ "zbus",
 ]
 
 [[package]]
 name = "fastframe-emoji"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "egui",
  "fastframe-fonts",
@@ -2066,8 +2066,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-file"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "log",
  "windows-sys 0.61.2",
@@ -2075,8 +2075,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-fonts"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "directories",
  "egui",
@@ -2088,8 +2088,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-graphics"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "eframe",
  "log",
@@ -2101,8 +2101,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-i18n"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "include-po",
  "polib",
@@ -2112,16 +2112,16 @@ dependencies = [
 
 [[package]]
 name = "fastframe-icons"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "egui",
 ]
 
 [[package]]
 name = "fastframe-instance"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "directories",
  "getrandom 0.4.3",
@@ -2130,18 +2130,18 @@ dependencies = [
 
 [[package]]
 name = "fastframe-log"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "env_logger",
- "jiff",
+ "jiff 0.2.38",
  "log",
 ]
 
 [[package]]
 name = "fastframe-now-playing"
-version = "0.19.0"
-source = "git+https://github.com/lokzz/fastframe?rev=7175302b2052da4e594a3b543a46a99c21d95aac#7175302b2052da4e594a3b543a46a99c21d95aac"
+version = "0.19.1"
+source = "git+https://github.com/lokzz/fastframe?rev=df92f1def4d94525baad9c6f0160124d3c7046da#df92f1def4d94525baad9c6f0160124d3c7046da"
 dependencies = [
  "fastframe-desktop",
  "log",
@@ -2154,20 +2154,20 @@ dependencies = [
 
 [[package]]
 name = "fastframe-power"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "log",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "windows-sys 0.61.2",
- "zbus 5.19.0",
+ "zbus",
 ]
 
 [[package]]
 name = "fastframe-scroll"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "egui",
  "windows-sys 0.61.2",
@@ -2175,8 +2175,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-shell"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "eframe",
  "egui",
@@ -2192,17 +2192,17 @@ dependencies = [
 
 [[package]]
 name = "fastframe-text"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "egui",
- "zbus 5.19.0",
+ "zbus",
 ]
 
 [[package]]
 name = "fastframe-theme"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "directories",
  "egui",
@@ -2214,8 +2214,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-titlebar"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "block2 0.6.2",
  "directories",
@@ -2231,8 +2231,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-tray"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "ksni",
  "log",
@@ -2244,8 +2244,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-ui"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "egui",
  "egui_table",
@@ -2258,8 +2258,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-update"
-version = "0.19.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.19.0#f90acaa23b41f928b700d18d07e6cc9b6ea40ecd"
+version = "0.19.1"
+source = "git+https://github.com/crmne/fastframe?rev=efeb8a9e03af6c82b6d2220e87515e6b378279dd#efeb8a9e03af6c82b6d2220e87515e6b378279dd"
 dependencies = [
  "anyhow",
  "fastframe-dirs",
@@ -3406,9 +3406,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b2b005715dcbeb0089a3c0dab99f2ff1cc3b2525323552703d648585d342a383"
 dependencies = [
  "defmt",
- "jiff-core",
- "jiff-static",
- "jiff-tzdb-platform",
+ "jiff-core 0.1.0",
+ "jiff-static 0.2.38",
+ "jiff-tzdb-platform 0.1.3",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "jiff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+dependencies = [
+ "jiff-core 1.1.1",
+ "jiff-static 1.1.1",
+ "jiff-tzdb-platform 1.0.0",
  "log",
  "portable-atomic",
  "portable-atomic-util",
@@ -3426,15 +3442,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "jiff-core"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "jiff-static"
 version = "0.2.38"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cc9817253cf7c7ee4684451bd327e88d6f3658014e54a29198625590650695c"
 dependencies = [
- "jiff-core",
+ "jiff-core 0.1.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
+dependencies = [
+ "jiff-core 1.1.1",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.4",
 ]
 
 [[package]]
@@ -3444,12 +3481,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "142bd39932ad231f10513df9ab62661fead8719872150b7ad02a2df79f4e141e"
 
 [[package]]
+name = "jiff-tzdb"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
+
+[[package]]
 name = "jiff-tzdb-platform"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8"
 dependencies = [
- "jiff-tzdb",
+ "jiff-tzdb 0.1.8",
+]
+
+[[package]]
+name = "jiff-tzdb-platform"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e"
+dependencies = [
+ "jiff-tzdb 1.0.0",
 ]
 
 [[package]]
@@ -3595,7 +3647,7 @@ dependencies = [
  "pastey",
  "serde",
  "tokio",
- "zbus 5.19.0",
+ "zbus",
 ]
 
 [[package]]
@@ -3656,7 +3708,7 @@ dependencies = [
 [[package]]
 name = "librespot-audio"
 version = "0.8.0"
-source = "git+https://github.com/crmne/librespot?rev=46053103d75932e3fa66250d794d4dd827e67c93#46053103d75932e3fa66250d794d4dd827e67c93"
+source = "git+https://github.com/crmne/librespot?rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b#87687cb663a940ed6ae2974a2d8a4466ff7cdf6b"
 dependencies = [
  "aes 0.8.4",
  "bytes",
@@ -3675,7 +3727,7 @@ dependencies = [
 [[package]]
 name = "librespot-connect"
 version = "0.8.0"
-source = "git+https://github.com/crmne/librespot?rev=46053103d75932e3fa66250d794d4dd827e67c93#46053103d75932e3fa66250d794d4dd827e67c93"
+source = "git+https://github.com/crmne/librespot?rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b#87687cb663a940ed6ae2974a2d8a4466ff7cdf6b"
 dependencies = [
  "futures-util",
  "librespot-core",
@@ -3694,7 +3746,7 @@ dependencies = [
 [[package]]
 name = "librespot-core"
 version = "0.8.0"
-source = "git+https://github.com/crmne/librespot?rev=46053103d75932e3fa66250d794d4dd827e67c93#46053103d75932e3fa66250d794d4dd827e67c93"
+source = "git+https://github.com/crmne/librespot?rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b#87687cb663a940ed6ae2974a2d8a4466ff7cdf6b"
 dependencies = [
  "aes 0.8.4",
  "base64 0.22.1",
@@ -3752,7 +3804,7 @@ dependencies = [
 [[package]]
 name = "librespot-metadata"
 version = "0.8.0"
-source = "git+https://github.com/crmne/librespot?rev=46053103d75932e3fa66250d794d4dd827e67c93#46053103d75932e3fa66250d794d4dd827e67c93"
+source = "git+https://github.com/crmne/librespot?rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b#87687cb663a940ed6ae2974a2d8a4466ff7cdf6b"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3769,7 +3821,7 @@ dependencies = [
 [[package]]
 name = "librespot-oauth"
 version = "0.8.0"
-source = "git+https://github.com/crmne/librespot?rev=46053103d75932e3fa66250d794d4dd827e67c93#46053103d75932e3fa66250d794d4dd827e67c93"
+source = "git+https://github.com/crmne/librespot?rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b#87687cb663a940ed6ae2974a2d8a4466ff7cdf6b"
 dependencies = [
  "log",
  "oauth2",
@@ -3783,7 +3835,7 @@ dependencies = [
 [[package]]
 name = "librespot-playback"
 version = "0.8.0"
-source = "git+https://github.com/crmne/librespot?rev=46053103d75932e3fa66250d794d4dd827e67c93#46053103d75932e3fa66250d794d4dd827e67c93"
+source = "git+https://github.com/crmne/librespot?rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b#87687cb663a940ed6ae2974a2d8a4466ff7cdf6b"
 dependencies = [
  "form_urlencoded",
  "futures-util",
@@ -3804,7 +3856,7 @@ dependencies = [
 [[package]]
 name = "librespot-protocol"
 version = "0.8.0"
-source = "git+https://github.com/crmne/librespot?rev=46053103d75932e3fa66250d794d4dd827e67c93#46053103d75932e3fa66250d794d4dd827e67c93"
+source = "git+https://github.com/crmne/librespot?rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b#87687cb663a940ed6ae2974a2d8a4466ff7cdf6b"
 dependencies = [
  "protobuf",
  "protobuf-codegen",
@@ -4136,15 +4188,15 @@ dependencies = [
 
 [[package]]
 name = "mpris-server"
-version = "0.11.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b8bd72df87f89d5c791fa8a8155fce408596ae20c34fefce84c17168c5d304a"
+checksum = "70cf358e9a9516cc35ed40eebd56cbe80f5190a7a2b3cd0c2d358c86b879132b"
 dependencies = [
  "async-channel",
  "futures-channel",
  "serde",
  "trait-variant",
- "zbus 6.3.0",
+ "zbus",
 ]
 
 [[package]]
@@ -6341,7 +6393,7 @@ dependencies = [
  "once_cell",
  "serde",
  "sha2 0.11.3",
- "zbus 5.19.0",
+ "zbus",
 ]
 
 [[package]]
@@ -6799,7 +6851,7 @@ dependencies = [
 
 [[package]]
 name = "spotifast"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "aes 0.8.4",
  "anyhow",
@@ -6845,7 +6897,7 @@ dependencies = [
  "http",
  "hyper-util",
  "image",
- "jiff",
+ "jiff 1.1.1",
  "keyring-core",
  "libc",
  "librespot-connect",
@@ -6899,7 +6951,7 @@ dependencies = [
  "winit",
  "winresource",
  "x11rb",
- "zbus 5.19.0",
+ "zbus",
  "zbus-secret-service-keyring-store",
  "zip",
 ]
@@ -8785,7 +8837,7 @@ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "git+https://github.com/crmne/winit?rev=87de1de06e4561e7a77a1f05ab337fbaac4adbb9#87de1de06e4561e7a77a1f05ab337fbaac4adbb9"
+source = "git+https://github.com/crmne/winit?rev=cfa4c46bcdfa807b3ef82365ba1523ba3d6fa396#cfa4c46bcdfa807b3ef82365ba1523ba3d6fa396"
 dependencies = [
  "ahash",
  "android-activity",
@@ -9015,38 +9067,9 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winnow",
- "zbus_macros 5.19.0",
+ "zbus_macros",
  "zbus_names",
  "zvariant",
-]
-
-[[package]]
-name = "zbus"
-version = "6.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b4aae740b23927ceabed962431abab2cdefb9f7f885e5bbab062da09bf580e4"
-dependencies = [
- "async-trait",
- "bitflags 2.13.2",
- "endi",
- "futures-core",
- "hex",
- "libc",
- "ordered-stream",
- "rustix 1.1.6",
- "serde",
- "serde_repr",
- "socket2",
- "tokio",
- "tracing",
- "uds_windows",
- "uuid",
- "windows-sys 0.61.2",
- "winnow",
- "zbus_macros 6.5.0",
- "zbus_utils",
- "zcheapstr",
- "zruntime",
 ]
 
 [[package]]
@@ -9081,7 +9104,7 @@ checksum = "74801d001b9e7729adb4f1825b67b398185fed424749aa3d8bacf70417137d9a"
 dependencies = [
  "keyring-core",
  "secret-service",
- "zbus 5.19.0",
+ "zbus",
 ]
 
 [[package]]
@@ -9100,18 +9123,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "zbus_macros"
-version = "6.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f5aa7f2c4ea81b7ccfb26bafefdb4d1a44dd9d4f82c8426173a3727311743e4"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.4",
- "zbus_utils",
-]
-
-[[package]]
 name = "zbus_names"
 version = "4.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9120,19 +9131,6 @@ dependencies = [
  "serde",
  "winnow",
  "zvariant",
-]
-
-[[package]]
-name = "zbus_utils"
-version = "6.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af55e52da295311b368c45bcae221f020e28e97a2420360170ce389218e76ec7"
-dependencies = [
- "proc-macro2",
- "quote",
- "serde",
- "syn 3.0.4",
- "winnow",
 ]
 
 [[package]]
@@ -9263,20 +9261,6 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[package]]
-name = "zruntime"
-version = "0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac67096b97c00742108c4674db6bb6178adb78c4b66a506b0e4a7a9593aa5d9e"
-dependencies = [
- "futures-core",
- "futures-io",
- "rustix 1.1.6",
- "socket2",
- "tracing",
- "windows-sys 0.61.2",
-]
 
 [[package]]
 name = "zune-core"

@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-12 00:00+0000\n"
+"POT-Creation-Date: 2026-12-24 14:15+0100\n"
 "PO-Revision-Date: 2026-10-15 12:00+0900\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Korean\n"
@@ -129,6 +129,11 @@ msgstr "아티스트"
 #: src/ui/search.rs:719
 msgid "Podcasts"
 msgstr "팟캐스트"
+
+#. Translators: Library filter for playlists created by the signed-in user.
+#: src/ui/sidebar.rs:1206
+msgid "By You"
+msgstr "내가 만든 항목"
 
 #: src/ui/sidebar.rs:1214
 msgid "Search in Your Library"
@@ -549,6 +554,14 @@ msgstr "아티스트 및 곡 제목"
 msgid "Open in Spotify"
 msgstr "Spotify에서 열기"
 
+#: src/ui/widgets.rs:1604 src/ui/widgets.rs:1626
+msgid "End of track"
+msgstr "곡이 끝날 때"
+
+#: src/ui/widgets.rs:1608
+msgid "Sleep timer"
+msgstr "수면 타이머"
+
 #: src/ui/widgets.rs:1490
 msgid "Shuffle play"
 msgstr "셔플 재생"
@@ -609,6 +622,14 @@ msgstr "더 보기"
 msgid "{name} + {count} more"
 msgid_plural "{name} + {count} more"
 msgstr[0] "{name} 외 {count}곡"
+
+#: src/ui/widgets.rs:3470
+msgid "Scroll left"
+msgstr "왼쪽으로 스크롤"
+
+#: src/ui/widgets.rs:3477
+msgid "Scroll right"
+msgstr "오른쪽으로 스크롤"
 
 #. Translators: {column} is a column heading of a song list, such as Title.
 #: src/ui/widgets.rs:2578
@@ -1124,6 +1145,10 @@ msgstr[0] "{count}곡을 재생목록에 추가했습니다"
 #, rust-format
 msgid "{name} added to queue"
 msgstr "{name}을(를) 재생목록에 추가했습니다"
+
+#: src/app.rs:15204
+msgid "This episode is only for the podcast's subscribers."
+msgstr "이 에피소드는 팟캐스트 구독자 전용입니다."
 
 #: src/app.rs:12674
 msgid "The clipboard has no Spotify song links"
@@ -2180,6 +2205,12 @@ msgstr ""
 msgid "About"
 msgstr "정보"
 
+#: src/ui/settings.rs:2507
+msgid ""
+"Built with Rust, egui, fastframe, and librespot. Not affiliated with Spotify."
+msgstr ""
+"Rust, egui, fastframe, librespot으로 만들었습니다. Spotify와 관련이 없습니다."
+
 #: src/ui/settings.rs:2497
 msgid "Built with Rust, egui, and librespot. Not affiliated with Spotify."
 msgstr "Rust, egui, librespot으로 만들었습니다. Spotify와 관련이 없습니다."
@@ -2785,6 +2816,22 @@ msgstr "이 카테고리에 항목이 없습니다."
 msgid "Fans also like"
 msgstr "팬들이 좋아하는 다른 아티스트"
 
+#: src/ui/artist.rs:445
+#, rust-format
+msgid "Liked songs by {artist}"
+msgstr "좋아요 표시한 {artist}의 곡"
+
+#: src/ui/artist.rs:534
+msgid "No liked songs by this artist."
+msgstr "이 아티스트의 곡 중 좋아요 표시한 곡이 없습니다."
+
+#. Translators: {count} is the number of liked songs by this artist.
+#: src/ui/artist.rs:586
+#, rust-format
+msgid "You've liked {count} song"
+msgid_plural "You've liked {count} songs"
+msgstr[0] "좋아요 표시한 곡 {count}곡"
+
 #: src/ui/artist.rs:376
 msgid "Release countdown"
 msgstr "발매 카운트다운"
@@ -2842,6 +2889,11 @@ msgstr "새로고침하는 중…"
 msgid "Refresh"
 msgstr "새로고침"
 
+#: src/ui/collection.rs:846
+msgctxt "column heading"
+msgid "ARTIST"
+msgstr "아티스트"
+
 #: src/ui/collection.rs:995
 msgid "You're offline. Reconnect to load more songs."
 msgstr "오프라인 상태입니다. 곡을 더 불러오려면 다시 연결하세요."
@@ -2854,6 +2906,12 @@ msgstr "아직 아무것도 없습니다"
 msgid "Added songs appear here."
 msgstr "추가한 곡이 여기에 표시됩니다."
 
+#. Translators: {number} is the disc's number on an album of several discs.
+#: src/ui/collection.rs:2560
+#, rust-format
+msgid "Disc {number}"
+msgstr "디스크 {number}"
+
 #: src/ui/collection.rs:1782 src/ui/home.rs:905
 msgid "Your top songs"
 msgstr "내 인기 곡"
@@ -2865,6 +2923,10 @@ msgstr "공동 작업 플레이리스트"
 #: src/ui/collection.rs:2324
 msgid "Public Playlist"
 msgstr "공개 플레이리스트"
+
+#: src/ui/collection.rs:3683
+msgid "Private Playlist"
+msgstr "비공개 플레이리스트"
 
 #: src/ui/collection.rs:2398
 msgid "Save to Your Library"
@@ -3015,6 +3077,10 @@ msgstr "이미 이 플레이리스트에 있는 곡"
 msgid "Add anyway"
 msgstr "그래도 추가"
 
+#: src/ui/dialogs.rs:164
+msgid "Skip duplicates"
+msgstr "중복 건너뛰기"
+
 #: src/ui/dialogs.rs:204
 msgid "This account cannot play music here"
 msgstr "이 계정으로는 여기에서 음악을 재생할 수 없습니다"
@@ -3155,6 +3221,12 @@ msgstr "{owner}"
 msgid "Your podcasts"
 msgstr "내 팟캐스트"
 
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:713
+#, rust-format
+msgid "Subscribers only • {show}"
+msgstr "구독자 전용 • {show}"
+
 #. Translators: {time} is the time left in an episode, such as 12 min; {show} is the podcast's name.
 #: src/ui/home.rs:697
 #, rust-format
@@ -3277,6 +3349,11 @@ msgstr "Ctrl+F  또는  /"
 #: src/ui/keys.rs:359
 msgid "Show or hide the sidebar"
 msgstr "사이드바 표시 또는 숨기기"
+
+#. Translators: The hint in the text field of the box Ctrl+K opens.
+#: src/ui/keys.rs:382 src/ui/palette.rs:462
+msgid "Go to a page, playlist or recent search"
+msgstr "페이지, 플레이리스트 또는 최근 검색으로 이동"
 
 #: src/ui/keys.rs:361
 msgid "Back or forward"
@@ -3553,6 +3630,19 @@ msgstr "최대화"
 msgid "Restore"
 msgstr "복원"
 
+#: src/ui/palette.rs:154
+#, rust-format
+msgid "Search Spotify for “{query}”"
+msgstr "Spotify에서 “{query}” 검색"
+
+#: src/ui/palette.rs:168
+msgid "Go to"
+msgstr "이동"
+
+#: src/ui/palette.rs:169
+msgid "Your playlists"
+msgstr "내 플레이리스트"
+
 #: src/ui/prerelease.rs:135
 msgid "Releases"
 msgstr "발매작"
@@ -3711,6 +3801,10 @@ msgstr "최신 에피소드 재생"
 msgid "Follow podcast"
 msgstr "팟캐스트 팔로우"
 
+#: src/ui/show.rs:380
+msgid "Only for the podcast's subscribers"
+msgstr "팟캐스트 구독자 전용"
+
 #. Translators: {duration} is the time left in an episode, such as "12 min".
 #: src/ui/show.rs:418
 #, rust-format
@@ -3865,6 +3959,24 @@ msgstr "{manager}(으)로 설치되었습니다. 설치한 방법 그대로 업�
 #: src/ui/update.rs:273
 msgid "Installed from the AUR. Update it with this command:"
 msgstr "AUR에서 설치되었습니다. 다음 명령으로 업데이트하세요:"
+
+#. Translators: COPR is Fedora's community package service. A command to copy follows.
+#: src/ui/update.rs:291
+msgid ""
+"Installed from the Fedora COPR, which no longer gets new versions. Move to "
+"Spotifast's package repository with this command:"
+msgstr ""
+"Fedora COPR에서 설치되었지만 COPR에는 더 이상 새 버전이 올라오지 않습니다. 다"
+"음 명령으로 Spotifast 패키지 저장소로 옮기세요:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:298
+msgid ""
+"Installed from a downloaded package. Add Spotifast's package repository, "
+"which updates it with the rest of your system, with this command:"
+msgstr ""
+"내려받은 패키지로 설치되었습니다. 다음 명령으로 Spotifast 패키지 저장소를 추"
+"가하면 시스템의 나머지와 함께 업데이트됩니다:"
 
 #. Translators: COPR is Fedora's community package service. A command to copy follows.
 #: src/ui/update.rs:290
@@ -4066,6 +4178,10 @@ msgstr "{seconds}초"
 #, rust-format
 msgid "{minutes} min"
 msgstr "{minutes}분"
+
+#: src/ui/widgets.rs:1632
+msgid "Cancel timer"
+msgstr "타이머 취소"
 
 #: src/util.rs:77
 msgctxt "month"
@@ -4661,462 +4777,3 @@ msgid "Quick search"
 msgstr ""
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "지금 다시 시작하지 않으면 다음에 Spotifast를 시작할 때 설치됩니다."
-
-#~ msgid "Downloads in the background. You choose when to restart."
-#~ msgstr "백그라운드에서 다운로드합니다. 다시 시작할 시점은 직접 선택합니다."
-
-#~ msgid "Download updates automatically"
-#~ msgstr "업데이트 자동 다운로드"
-
-#~ msgid "3. Pair once in Spotify"
-#~ msgstr "3. Spotify에서 한 번 페어링"
-
-#~ msgid "Soloist needs attention"
-#~ msgstr "Soloist 확인이 필요합니다"
-
-#~ msgid ""
-#~ "Windows Media Player .wmz skins. Drop one on either window to add it."
-#~ msgstr ""
-#~ "Windows Media Player .wmz 스킨입니다. 두 창 중 하나에 끌어다 놓으면 추가됩"
-#~ "니다."
-
-#~ msgid ""
-#~ "This skin has no equalizer or playlist window, and its scripts do not run."
-#~ msgstr ""
-#~ "이 스킨에는 이퀄라이저 창과 재생목록 창이 없고, 스크립트도 실행되지 않습니"
-#~ "다."
-
-#~ msgid "Spotify's official player for listening outside the Spotify app."
-#~ msgstr "Spotify 앱 밖에서 음악을 듣기 위한 Spotify 공식 플레이어입니다."
-
-#~ msgid "Requires Spotify Premium. Spotifast handles downloads and updates."
-#~ msgstr ""
-#~ "Spotify Premium이 필요합니다. 다운로드와 업데이트는 Spotifast가 처리합니"
-#~ "다."
-
-#~ msgid ""
-#~ "Open Spotify with the same account and network.\n"
-#~ "In its device picker, choose:"
-#~ msgstr ""
-#~ "같은 계정과 네트워크로 Spotify를 여세요.\n"
-#~ "기기 선택 화면에서 다음을 선택하세요:"
-
-#~ msgid "Enabled on this computer"
-#~ msgstr "이 컴퓨터에서 활성화됨"
-
-#~ msgid "Updates automatically."
-#~ msgstr "자동으로 업데이트됩니다."
-
-#~ msgid "Spotify's player, with lossless support. Requires Premium."
-#~ msgstr ""
-#~ "무손실 오디오를 지원하는 Spotify 플레이어입니다. Premium이 필요합니다."
-
-#~ msgid "Sign in to Spotify before setting up Soloist."
-#~ msgstr "Soloist를 설정하기 전에 Spotify에 로그인하세요."
-
-#~ msgid "1. Get your Soloist key from Spotify"
-#~ msgstr "1. Spotify에서 Soloist 키 받기"
-
-#~ msgid "Paste your personal Soloist key"
-#~ msgstr "개인 Soloist 키 붙여넣기"
-
-#~ msgid "Retry with saved key"
-#~ msgstr "저장된 키로 다시 시도"
-
-#~ msgid "2. Download and enable Soloist"
-#~ msgstr "2. Soloist 다운로드 및 활성화"
-
-#~ msgid "Enable with saved key"
-#~ msgstr "저장된 키로 활성화"
-
-#~ msgid ""
-#~ "Open Spotify with the same account and network. In its device picker, "
-#~ "choose:"
-#~ msgstr ""
-#~ "같은 계정과 네트워크로 Spotify를 열고 기기 목록에서 다음을 선택하세요:"
-
-#~ msgid "Spotify manages audio quality."
-#~ msgstr "Spotify가 음질을 관리합니다."
-
-#~ msgid "Winamp mini player"
-#~ msgstr "Winamp 미니 플레이어"
-
-#~ msgid "Winamp mini player (Ctrl+M)"
-#~ msgstr "Winamp 미니 플레이어 (Ctrl+M)"
-
-#~ msgid "Winamp mini player (Cmd+Shift+M)"
-#~ msgstr "Winamp 미니 플레이어 (Cmd+Shift+M)"
-
-#~ msgid ""
-#~ "Spotify refused this cover. Check that you own the playlist, then sign in "
-#~ "again to grant image upload permission. If using a personal app, "
-#~ "reconnect it in Settings too."
-#~ msgstr ""
-#~ "Spotify에서 이 커버를 거부했습니다. 플레이리스트 소유자인지 확인한 후 다"
-#~ "시 로그인하여 이미지 업로드 권한을 허용하세요. 개인 앱을 사용 중이라면 설"
-#~ "정에서도 다시 연결하세요."
-
-#~ msgid "Personal Spotify app"
-#~ msgstr "개인 Spotify 앱"
-
-#~ msgid ""
-#~ "You're still signed in through the shared app Spotifast used before, "
-#~ "which Spotify can stop accepting at any time. Set up your own app to keep "
-#~ "listening."
-#~ msgstr ""
-#~ "아직 Spotifast가 이전에 사용하던 공유 앱으로 로그인되어 있습니다. Spotify"
-#~ "는 언제든지 이 앱을 허용하지 않을 수 있습니다. 계속 들으려면 내 앱을 설정"
-#~ "하세요."
-
-#~ msgid "Spotifast signs in through your own free Spotify app."
-#~ msgstr "Spotifast는 무료로 만든 내 Spotify 앱으로 로그인합니다."
-
-#~ msgid "Create an app"
-#~ msgstr "앱 만들기"
-
-#~ msgid "Create one for free in Spotify's developer dashboard."
-#~ msgstr "Spotify 개발자 대시보드에서 무료로 만들 수 있습니다."
-
-#~ msgid "Personal app ready"
-#~ msgstr "개인 앱 준비됨"
-
-#~ msgid "Supported requests use your app. Other requests use the shared app."
-#~ msgstr ""
-#~ "지원되는 요청은 내 앱을 사용합니다. 그 외 요청은 공유 앱을 사용합니다."
-
-#~ msgid "Spotifast uses your app for Spotify's Web API."
-#~ msgstr "Spotifast는 Spotify의 Web API에 내 앱을 사용합니다."
-
-#~ msgid "Authorize your personal app"
-#~ msgstr "개인 앱 승인"
-
-#~ msgid "Move to your own Spotify app"
-#~ msgstr "내 Spotify 앱으로 옮기기"
-
-#~ msgid ""
-#~ "You're signed in through the shared app Spotifast used before. Spotifast "
-#~ "no longer offers it, and Spotify can stop accepting it at any time. Set "
-#~ "up your own free Spotify app so nothing stops your music. It takes a few "
-#~ "minutes."
-#~ msgstr ""
-#~ "Spotifast가 이전에 사용하던 공유 앱으로 로그인되어 있습니다. Spotifast는 "
-#~ "더 이상 이 앱을 제공하지 않으며, Spotify는 언제든지 이 앱을 허용하지 않을 "
-#~ "수 있습니다. 음악이 끊기지 않도록 무료 Spotify 앱을 직접 설정하세요. 몇 분"
-#~ "이면 됩니다."
-
-#~ msgid "Set up personal app"
-#~ msgstr "개인 앱 설정"
-
-#~ msgid ""
-#~ "That doesn't look like a Client ID. It is 32 letters and digits, shown on "
-#~ "your app's page in the dashboard."
-#~ msgstr ""
-#~ "클라이언트 ID가 아닌 것 같습니다. 클라이언트 ID는 영문자와 숫자 32자이며, "
-#~ "대시보드의 앱 페이지에 표시됩니다."
-
-#~ msgid ""
-#~ "Spotify doesn't know this Client ID. Copy it again from your app's page "
-#~ "in the dashboard."
-#~ msgstr ""
-#~ "Spotify에서 이 클라이언트 ID를 찾을 수 없습니다. 대시보드의 앱 페이지에서 "
-#~ "다시 복사하세요."
-
-#~ msgid ""
-#~ "Spotify didn't let this account use the app. Sign in with the Spotify "
-#~ "account that created it, which needs Premium."
-#~ msgstr ""
-#~ "Spotify에서 이 계정의 앱 사용을 허용하지 않았습니다. 앱을 만든 Spotify 계"
-#~ "정으로 로그인하세요. 이 계정에는 Premium이 필요합니다."
-
-#~ msgid ""
-#~ "Spotify no longer accepts the shared sign-in Spotifast used before. Set "
-#~ "up your own Spotify app to keep listening."
-#~ msgstr ""
-#~ "Spotify는 더 이상 Spotifast가 이전에 사용하던 공유 로그인을 허용하지 않습"
-#~ "니다. 계속 들으려면 내 Spotify 앱을 설정하세요."
-
-#~ msgid "How to set up your Spotify app"
-#~ msgstr "Spotify 앱 설정 방법"
-
-#~ msgid "A Client ID is 32 letters and digits. Copy it from your app's page."
-#~ msgstr "클라이언트 ID는 영문자와 숫자 32자입니다. 앱 페이지에서 복사하세요."
-
-#~ msgid "Set up your Spotify app"
-#~ msgstr "Spotify 앱 설정"
-
-#~ msgid ""
-#~ "Spotifast signs in through your own free Spotify app. Spotify requires "
-#~ "its owner to have Premium."
-#~ msgstr ""
-#~ "Spotifast는 무료로 만든 내 Spotify 앱으로 로그인합니다. Spotify에서는 앱 "
-#~ "소유자에게 Premium이 필요합니다."
-
-#~ msgid "Click Create app. Any name will do."
-#~ msgstr "“Create app”을 클릭하세요. 이름은 아무거나 괜찮습니다."
-
-#~ msgid "Paste the app's Client ID into the field and sign in."
-#~ msgstr "앱의 클라이언트 ID를 입력란에 붙여넣고 로그인하세요."
-
-#~ msgid "Spotify is being slow on the shared app."
-#~ msgstr "공유 앱에서 Spotify가 느려지고 있습니다."
-
-#~ msgid ""
-#~ "Spotifast no longer offers the shared app, and Spotify can stop accepting "
-#~ "it at any time. Set up your own free Spotify app and you won't have to "
-#~ "wait."
-#~ msgstr ""
-#~ "Spotifast는 더 이상 공유 앱을 제공하지 않으며, Spotify는 언제든지 이 앱을 "
-#~ "허용하지 않을 수 있습니다. 무료 Spotify 앱을 직접 설정하면 기다릴 필요가 "
-#~ "없습니다."
-
-#~ msgid "Winamp skins"
-#~ msgstr "Winamp 스킨"
-
-#~ msgid "Show Winamp in taskbar"
-#~ msgstr "작업 표시줄에 Winamp 표시"
-
-#~ msgid ""
-#~ "Use classic Winamp .wsz skins. Press Ctrl+M or click the skin logo to "
-#~ "return. Drop a skin on either window to add it."
-#~ msgstr ""
-#~ "클래식 Winamp .wsz 스킨을 사용합니다. 돌아가려면 Ctrl+M을 누르거나 스킨 로"
-#~ "고를 클릭하세요. 창에 스킨을 끌어다 놓으면 추가됩니다."
-
-#~ msgid ""
-#~ "Use classic Winamp .wsz skins. Press Cmd+Shift+M or click the skin logo "
-#~ "to return. Drop a skin on either window to add it."
-#~ msgstr ""
-#~ "클래식 Winamp .wsz 스킨을 사용합니다. 돌아가려면 Cmd+Shift+M을 누르거나 스"
-#~ "킨 로고를 클릭하세요. 창에 스킨을 끌어다 놓으면 추가됩니다."
-
-#~ msgid "Skin"
-#~ msgstr "스킨"
-
-#~ msgid "Keep the Winamp window above everything else."
-#~ msgstr "Winamp 창을 다른 모든 창 위에 유지합니다."
-
-#~ msgid "Installed skins"
-#~ msgstr "설치된 스킨"
-
-#~ msgid "Random"
-#~ msgstr "무작위"
-
-#~ msgid "Spotify's own player, with lossless support."
-#~ msgstr "무손실 오디오를 지원하는 Spotify 공식 플레이어입니다."
-
-#~ msgid ""
-#~ "You'll need Spotify Premium, your personal Soloist key and one pairing in "
-#~ "Spotify. Spotifast handles the download and updates."
-#~ msgstr ""
-#~ "Spotify Premium, 개인 Soloist 키, Spotify에서 한 번의 페어링이 필요합니"
-#~ "다. 다운로드와 업데이트는 Spotifast가 처리합니다."
-
-#~ msgid ""
-#~ "For local files and full queue editing, use the built-in player. You can "
-#~ "switch later in Settings."
-#~ msgstr ""
-#~ "로컬 파일과 전체 대기열 편집 기능을 사용하려면 내장 플레이어를 선택하세"
-#~ "요. 나중에 설정에서 전환할 수 있습니다."
-
-#~ msgid ""
-#~ "Create a Soloist key in Spotify's developer dashboard. This is separate "
-#~ "from your Web API app's Client ID."
-#~ msgstr ""
-#~ "Spotify 개발자 대시보드에서 Soloist 키를 만드세요. Web API 앱의 Client ID"
-#~ "와는 별개입니다."
-
-#~ msgid ""
-#~ "Soloist makes its own Spotify connections. Spotifast's proxy settings do "
-#~ "not route its audio traffic."
-#~ msgstr ""
-#~ "Soloist는 자체적으로 Spotify에 연결합니다. Spotifast의 프록시 설정은 "
-#~ "Soloist의 오디오 트래픽에 적용되지 않습니다."
-
-#~ msgid ""
-#~ "Downloads directly from Spotify and saves your key in the system "
-#~ "credential store. By enabling Soloist, you use Spotify's separate "
-#~ "software under its terms."
-#~ msgstr ""
-#~ "Spotify에서 직접 다운로드하고 시스템 자격 증명 저장소에 키를 저장합니다. "
-#~ "Soloist를 활성화하면 Spotify의 별도 소프트웨어를 해당 약관에 따라 사용하"
-#~ "게 됩니다."
-
-#~ msgid ""
-#~ "Open Spotify on the same network, using the account signed in here. In "
-#~ "the device picker, choose:"
-#~ msgstr ""
-#~ "같은 네트워크에서 여기에 로그인한 계정으로 Spotify를 여세요. 기기 목록에"
-#~ "서 다음을 선택하세요:"
-
-#~ msgid ""
-#~ "Spotifast will notice when pairing finishes. Future starts reconnect "
-#~ "automatically."
-#~ msgstr ""
-#~ "Spotifast가 페어링 완료를 감지합니다. 이후 시작할 때는 자동으로 다시 연결"
-#~ "합니다."
-
-#~ msgid ""
-#~ "If this takes a while, make sure Spotify is signed in to the same account "
-#~ "as Spotifast, then select this device there."
-#~ msgstr ""
-#~ "오래 걸리면 Spotify가 Spotifast와 같은 계정에 로그인되어 있는지 확인한 후 "
-#~ "Spotify에서 이 기기를 선택하세요."
-
-#~ msgid ""
-#~ "For EQ, visualizers, local files and queue editing, use the built-in "
-#~ "player. You can switch later in Settings."
-#~ msgstr ""
-#~ "EQ, 시각화, 로컬 파일, 대기열 편집을 사용하려면 내장 플레이어를 선택하세"
-#~ "요. 나중에 설정에서 전환할 수 있습니다."
-
-#~ msgid ""
-#~ "Spotify manages audio quality. EQ, visualizers and local files use the "
-#~ "built-in player."
-#~ msgstr ""
-#~ "음질은 Spotify에서 관리합니다. EQ, 시각화 및 로컬 파일은 내장 플레이어를 "
-#~ "사용합니다."
-
-#~ msgid "Confirming your Spotify account…"
-#~ msgstr "Spotify 계정 확인 중…"
-
-#~ msgid "Details"
-#~ msgstr "세부 정보"
-
-#~ msgid ""
-#~ "Spotifast checks daily for a replacement during the last 30 days of each "
-#~ "build. Updates wait until Soloist is inactive."
-#~ msgstr ""
-#~ "각 버전의 만료 전 마지막 30일 동안 Spotifast는 매일 새 버전을 확인합니다. "
-#~ "업데이트는 Soloist가 비활성 상태가 될 때까지 기다립니다."
-
-#~ msgid ""
-#~ "Soloist uses your system audio output. Turn it off to use the built-in "
-#~ "player's EQ, visualizers, local files and queue editing."
-#~ msgstr ""
-#~ "Soloist는 시스템 오디오 출력을 사용합니다. 내장 플레이어의 이퀄라이저, 시"
-#~ "각화, 로컬 파일 및 대기열 편집을 사용하려면 Soloist를 끄세요."
-
-#~ msgid ""
-#~ "Spotify chooses playback quality. Soloist does not report the delivered "
-#~ "audio format yet."
-#~ msgstr ""
-#~ "Spotify가 재생 품질을 선택합니다. Soloist는 실제로 수신한 오디오 형식을 아"
-#~ "직 알려주지 않습니다."
-
-#~ msgid ""
-#~ "Audio quality, output, EQ and local-file settings below apply to the "
-#~ "built-in player."
-#~ msgstr ""
-#~ "아래의 음질, 출력, EQ 및 로컬 파일 설정은 내장 플레이어에 적용됩니다."
-
-#~ msgid ""
-#~ "Spotify's own player, with support for lossless audio. Requires Premium, "
-#~ "your personal Soloist key, and one pairing in the Spotify app."
-#~ msgstr ""
-#~ "무손실 오디오를 지원하는 Spotify의 자체 플레이어입니다. Premium, 개인 "
-#~ "Soloist 키, Spotify 앱에서의 최초 페어링이 필요합니다."
-
-#~ msgid ""
-#~ "Soloist plays through your system audio output. Spotifast's EQ, "
-#~ "visualizers, local files, and full queue editing are available with the "
-#~ "built-in player."
-#~ msgstr ""
-#~ "Soloist는 시스템 오디오 출력을 사용합니다. Spotifast의 EQ, 시각화, 로컬 파"
-#~ "일 및 전체 대기열 편집 기능은 내장 플레이어에서 사용할 수 있습니다."
-
-#~ msgid "Soloist is ready"
-#~ msgstr "Soloist가 준비되었습니다"
-
-#~ msgid ""
-#~ "A fresh build is downloaded. It will be applied when Soloist is inactive "
-#~ "or Spotifast restarts."
-#~ msgstr ""
-#~ "새 버전을 다운로드했습니다. Soloist가 비활성 상태가 되거나 Spotifast가 다"
-#~ "시 시작될 때 적용됩니다."
-
-#~ msgid "Soloist setup, privacy and limitations"
-#~ msgstr "Soloist 설정, 개인정보 보호 및 제한 사항"
-
-#~ msgid ""
-#~ "Use a personal Development Mode app for a separate API quota. The shared "
-#~ "app stays active."
-#~ msgstr ""
-#~ "별도의 API 할당량을 위해 개인 개발 모드 앱을 사용합니다. 공유 앱은 계속 활"
-#~ "성 상태로 유지됩니다."
-
-#~ msgid "Remove personal app"
-#~ msgstr "개인 앱 삭제"
-
-#~ msgid "Shared access remains signed in."
-#~ msgstr "공유 앱 접근은 로그인 상태로 유지됩니다."
-
-#~ msgid "Spotify can be slow on the shared app"
-#~ msgstr "공유 앱에서는 Spotify가 느릴 수 있습니다"
-
-#~ msgid ""
-#~ "Everyone using Spotifast shares one app, and Spotify slows it down when "
-#~ "it's busy. Set up your own personal Spotify app and you won't have to "
-#~ "wait. It's free and takes a few minutes."
-#~ msgstr ""
-#~ "Spotifast 사용자는 모두 하나의 앱을 함께 쓰며, 사용량이 많으면 Spotify가 "
-#~ "이 앱의 속도를 늦춥니다. 나만의 개인 Spotify 앱을 설정하면 기다릴 필요가 "
-#~ "없습니다. 무료이며 몇 분이면 됩니다."
-
-#~ msgid "Use the shared Spotify app instead"
-#~ msgstr "대신 공유 Spotify 앱 사용"
-
-#~ msgid ""
-#~ "Set up your own personal Spotify app and you won't have to wait. It's "
-#~ "free and takes a few minutes."
-#~ msgstr ""
-#~ "나만의 개인 Spotify 앱을 설정하면 기다릴 필요가 없습니다. 무료이며 몇 분이"
-#~ "면 됩니다."
-
-#~ msgid ""
-#~ "Spotifast hides to the system tray. Quit from the tray menu or with Cmd+Q."
-#~ msgstr ""
-#~ "Spotifast가 시스템 트레이로 숨겨집니다. 트레이 메뉴나 Cmd+Q로 종료하세요."
-
-#~ msgid "Your most-played tracks from the last four weeks."
-#~ msgstr "지난 4주 동안 가장 많이 재생한 트랙입니다."
-
-#~ msgid "Spend less time waiting for Spotify"
-#~ msgstr "Spotify 대기 시간 줄이기"
-
-#~ msgid ""
-#~ "Spotifast's default connection shares Spotify's request limit with other "
-#~ "listeners. When it gets busy, loading music and using playback controls "
-#~ "can take longer."
-#~ msgstr ""
-#~ "Spotifast의 기본 연결은 Spotify 요청 한도를 다른 사용자와 공유합니다. 요청"
-#~ "이 많을 때는 음악을 불러오거나 재생 컨트롤을 사용하는 데 시간이 더 걸릴 "
-#~ "수 있습니다."
-
-#~ msgid ""
-#~ "Your Premium account lets you create a free personal Spotify app. Connect "
-#~ "it here to give supported requests your own allowance. Some pages still "
-#~ "use the shared connection."
-#~ msgstr ""
-#~ "Premium 계정으로 무료 개인 Spotify 앱을 만들 수 있습니다. 여기에서 연결하"
-#~ "면 지원되는 요청에 나만의 한도가 적용됩니다. 일부 페이지는 계속 공유 연결"
-#~ "을 사용합니다."
-
-#~ msgid ""
-#~ "Setup takes a few minutes. You can also find it later in Settings under "
-#~ "Personal Spotify app."
-#~ msgstr ""
-#~ "설정에는 몇 분 정도 걸립니다. 나중에 설정의 개인 Spotify 앱에서도 찾을 수 "
-#~ "있습니다."
-
-#~ msgid "Keep shared app"
-#~ msgstr "공유 앱 유지"
-
-#~ msgid ""
-#~ "Play the local files your playlists list from a folder on this computer. "
-#~ "Only 44.1 kHz files play."
-#~ msgstr ""
-#~ "플레이리스트에 있는 로컬 파일을 이 컴퓨터의 폴더에서 재생합니다. 44.1kHz "
-#~ "파일만 재생됩니다."
-
-#~ msgid "PulseAudio also covers PipeWire. Rodio talks to ALSA directly."
-#~ msgstr "PulseAudio는 PipeWire도 지원합니다. Rodio는 ALSA와 직접 통신합니다."

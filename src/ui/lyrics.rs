@@ -11738,13 +11738,15 @@ mod tests {
                 "{label}: dots not on one horizontal line: {circles:?}"
             );
             let midpoint = (upper + lower) / 2.0;
+            // egui 0.38 rounds painted shapes to the pixel grid, so allow
+            // one point of rounding slop on each side of the centre.
             assert!(
-                (dots - midpoint).abs() < 0.5,
+                (dots - midpoint).abs() <= 0.5,
                 "{label}: dots at y={dots}, text midpoint y={midpoint} \
                  (upper={upper}, lower={lower})"
             );
             assert!(
-                ((dots - upper) - (lower - dots)).abs() < 0.5,
+                ((dots - upper) - (lower - dots)).abs() <= 1.0,
                 "{label}: uneven vertical gaps: upper={upper}, dots={dots}, lower={lower}"
             );
         };
