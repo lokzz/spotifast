@@ -4833,3 +4833,19 @@ msgstr ""
 #~ msgstr ""
 #~ "今再起動しない場合は、次に Spotifast を起動したときにインストールされま"
 #~ "す。"
+
+#: src/ui/collection.rs
+msgid "Cached data"
+msgstr "キャッシュされたデータ"
+
+#: src/ui/lyrics.rs
+msgid "Sub-line text size"
+msgstr "サブ行の文字サイズ"
+
+#: src/ui/settings.rs
+msgid "Monospace interface font"
+msgstr "等幅インターフェースフォント"
+
+#: src/ui/settings.rs
+msgid "Draw the interface in JetBrains Mono. Off uses Inter."
+msgstr "インターフェースを JetBrains Mono で描画します。オフでは Inter を使用します。"

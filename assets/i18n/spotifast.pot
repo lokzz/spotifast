@@ -4644,3 +4644,19 @@ msgstr ""
 #: src/ui/keys.rs:346
 msgid "Quick search"
 msgstr ""
+
+#: src/ui/collection.rs
+msgid "Cached data"
+msgstr ""
+
+#: src/ui/collection.rs
+msgid "Sub-line text size"
+msgstr ""
+
+#: src/ui/collection.rs
+msgid "Monospace interface font"
+msgstr ""
+
+#: src/ui/collection.rs
+msgid "Draw the interface in JetBrains Mono. Off uses Inter."
+msgstr ""

@@ -4889,3 +4889,19 @@ msgid "Quick search"
 msgstr ""
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Інакше оновлення встановиться під час наступного запуску Spotifast."
+
+#: src/ui/collection.rs
+msgid "Cached data"
+msgstr "Кешовані дані"
+
+#: src/ui/lyrics.rs
+msgid "Sub-line text size"
+msgstr "Розмір тексту підрядка"
+
+#: src/ui/settings.rs
+msgid "Monospace interface font"
+msgstr "Монопросторовий шрифт інтерфейсу"
+
+#: src/ui/settings.rs
+msgid "Draw the interface in JetBrains Mono. Off uses Inter."
+msgstr "Малювати інтерфейс у JetBrains Mono. Вимкнено використовує Inter."

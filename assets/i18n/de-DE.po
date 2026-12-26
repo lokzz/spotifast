@@ -4885,3 +4885,19 @@ msgid "Quick search"
 msgstr ""
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Sonst wird es beim nächsten Start von Spotifast installiert."
+
+#: src/ui/collection.rs
+msgid "Cached data"
+msgstr "Zwischengespeicherte Daten"
+
+#: src/ui/lyrics.rs
+msgid "Sub-line text size"
+msgstr "Textgröße der Untermarke"
+
+#: src/ui/settings.rs
+msgid "Monospace interface font"
+msgstr "Monospace-Oberflächenfont"
+
+#: src/ui/settings.rs
+msgid "Draw the interface in JetBrains Mono. Off uses Inter."
+msgstr "Die Oberfläche in JetBrains Mono zeichnen. Aus verwendet Inter."

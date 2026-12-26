@@ -4381,3 +4381,19 @@ msgstr ""
 "atau mesin virtual ini tidak menyediakannya. Pasang driver grafis, atau "
 "aktifkan akselerasi GPU untuk mesin virtual. Buka {url} untuk membaca lebih "
 "lanjut?"
+
+#: src/ui/collection.rs
+msgid "Cached data"
+msgstr "Data tersimpan"
+
+#: src/ui/lyrics.rs
+msgid "Sub-line text size"
+msgstr "Ukuran teks sub-baris"
+
+#: src/ui/settings.rs
+msgid "Monospace interface font"
+msgstr "Font antarmuka monospace"
+
+#: src/ui/settings.rs
+msgid "Draw the interface in JetBrains Mono. Off uses Inter."
+msgstr "Gambar antarmuka dengan JetBrains Mono. Nonaktif memakai Inter."

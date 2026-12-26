@@ -50,6 +50,10 @@ struct Change {
     /// Whether `item.added_at` was supplied by a Spotify server row.
     #[serde(default)]
     server_origin: bool,
+    /// The order local saves were made in, so songs liked together keep
+    /// the order they were picked in even when the clock tick is coarse.
+    #[serde(default)]
+    local_order: u64,
 }
 
 struct Refresh {
@@ -134,6 +138,7 @@ pub struct LikedSongs {
     /// The window pages read since the windows were last known to be right.
     windows_read: BTreeSet<u32>,
     moved: bool,
+    next_local_order: u64,
 }
 
 impl LikedSongs {
@@ -413,6 +418,14 @@ impl LikedSongs {
 
     pub fn change(&mut self, uri: String, saved: bool, track: Track) {
         self.synced = None;
+        let local_order = self.changes.get(&uri).map_or_else(
+            || {
+                let order = self.next_local_order;
+                self.next_local_order = self.next_local_order.wrapping_add(1);
+                order
+            },
+            |change| change.local_order,
+        );
         let (item, server_origin) = self
             .server
             .loaded()
@@ -440,6 +453,7 @@ impl LikedSongs {
                 confirmed: false,
                 confirmed_generation: self.generation,
                 server_origin,
+                local_order,
             },
         );
     }
@@ -530,7 +544,7 @@ impl LikedSongs {
     /// The server rows with the edits made here: new songs above them, and
     /// songs unliked left out.
     fn shown(&self) -> Shown {
-        let mut additions = Vec::new();
+        let mut additions: Vec<(SavedTrack, u64)> = Vec::new();
         let mut counted = Vec::new();
         let mut removed = Vec::new();
         for (uri, change) in &self.changes {
@@ -543,7 +557,7 @@ impl LikedSongs {
             });
             match (change.saved, position) {
                 (true, None) => {
-                    additions.push(change.item.clone());
+                    additions.push((change.item.clone(), change.local_order));
                     counted.push(true);
                 }
                 (false, Some(position)) => {
@@ -554,7 +568,11 @@ impl LikedSongs {
             }
         }
         removed.sort_unstable();
-        additions.sort_by(|a, b| b.added_at.cmp(&a.added_at));
+        additions.sort_by(|(a, a_order), (b, b_order)| {
+            b.added_at
+                .cmp(&a.added_at)
+                .then_with(|| b_order.cmp(a_order))
+        });
         let shift = Shift {
             added: additions.len() as u32,
             removed,
@@ -571,7 +589,7 @@ impl LikedSongs {
             kept
         };
         let mut items = kept(0, &self.server.items);
-        items.splice(0..0, additions);
+        items.splice(0..0, additions.into_iter().map(|(item, _)| item));
         let windows = self
             .server
             .windows

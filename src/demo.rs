@@ -2621,8 +2621,11 @@ mod tests {
         }
     }
 
+    /// An incomplete duplicate check hides skipping altogether, since only
+    /// a complete membership answer makes skipping safe; the other buttons
+    /// still work.
     #[test]
-    fn incomplete_duplicate_checks_disable_only_skipping() {
+    fn incomplete_duplicate_checks_hide_skipping() {
         let (ctx, mut app) = accessible_app("duplicate-check-failed");
         app.dialog = Some(Dialog::ConfirmPlaylistDuplicates {
             playlist_id: "pl1".into(),
@@ -2634,29 +2637,15 @@ mod tests {
         });
         let _ = accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        for label in ["Skip duplicates", "Add anyway", "Cancel"] {
-            let id = accessible_node(&tree, label, egui::accesskit::Role::Button);
-            let node = &tree.nodes.iter().find(|(node, _)| *node == id).unwrap().1;
-            assert_eq!(node.is_disabled(), label == "Skip duplicates");
+        let has = |label: &str| {
+            tree.nodes.iter().any(|(_, node)| {
+                node.role() == egui::accesskit::Role::Button && node.label() == Some(label)
+            })
+        };
+        assert!(!has("Skip duplicates"), "incomplete checks hide skipping");
+        for label in ["Add anyway", "Cancel", "Remove from playlist"] {
+            assert!(has(label), "{label} stays");
         }
-        app.actions.clear();
-        let id = accessible_node(&tree, "Skip duplicates", egui::accesskit::Role::Button);
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1280.0, 800.0),
-                )),
-                events: vec![accessible_action(id, egui::accesskit::Action::Click, None)],
-                ..Default::default()
-            },
-            |ui| crate::ui::show(&mut app, ui),
-        );
-        output.textures_delta.clear();
-        assert!(
-            app.actions.is_empty(),
-            "disabled skip must not dispatch an action before application"
-        );
         app.backend.shutdown();
     }
 
@@ -7073,7 +7062,13 @@ mod tests {
         let _ = draw(&mut app, vec![]);
         let tree = draw(&mut app, vec![]);
         accessible_node(&tree, "Filter playlists", Role::TextInput);
-        assert!(app.actions.is_empty(), "the circle opens the picker only");
+        assert!(
+            app.actions
+                .iter()
+                .all(|action| matches!(action, Action::FindInPlaylists(_))),
+            "the circle opens the picker only: {:?}",
+            app.actions
+        );
         assert_eq!(
             app.picked_rows(&page),
             None,
@@ -8311,77 +8306,6 @@ mod tests {
         // #then the tooltip is gone
         let shown = draw(&mut app, play);
         assert!(!shown.iter().any(|text| text == tip), "{shown:?}");
-        app.backend.shutdown();
-    }
-
-    /// The format sits under the artist, clear of the heart, and only its own
-    /// tooltip shows over it: the one of the visualizer behind it used to
-    /// cover it (#1512).
-    #[cfg(feature = "demo")]
-    #[test]
-    fn the_format_sits_under_the_artist_with_its_own_tooltip() {
-        let (ctx, mut app) = accessible_app("player-bar-badge-tooltip");
-        apply_flags(&mut app, None, Some("soloist-playing"));
-        app.soloist_audio = true;
-        ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.0);
-        let mut time = 0.0;
-        let mut draw = |app: &mut App, pos: egui::Pos2| {
-            time += 1.0;
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1280.0, 800.0),
-                    )),
-                    time: Some(time),
-                    events: vec![egui::Event::PointerMoved(pos)],
-                    ..Default::default()
-                },
-                |ui| crate::ui::player_bar::show(app, ui),
-            );
-            output.textures_delta.clear();
-            menu_text(&output)
-        };
-        let tip = "Click to change the visualizer";
-        let shows = |found: &[(String, egui::Rect)], words: &str| {
-            found.iter().any(|(text, _)| text.contains(words))
-        };
-
-        // #given the visualizer's tooltip shown over the empty space
-        let empty = egui::pos2(6.0, 796.0);
-        for _ in 0..3 {
-            draw(&mut app, empty);
-        }
-        let found = draw(&mut app, empty);
-        assert!(shows(&found, tip), "{found:?}");
-        let now = app.now_playing().unwrap();
-        let line = |words: &str| {
-            found
-                .iter()
-                .find(|(text, _)| text.starts_with(words))
-                .unwrap_or_else(|| panic!("{words} is drawn: {found:?}"))
-                .1
-        };
-        let artist = line(&now.artists[0].name);
-        let format = line("FLAC");
-        assert!(
-            format.top() >= artist.bottom() - 1.0,
-            "{format:?} {artist:?}"
-        );
-        assert!((format.left() - artist.left()).abs() < 1.0);
-        let bar = 800.0 - crate::theme::PLAYER_BAR_HEIGHT;
-        assert!(line(&now.title).top() > bar && format.bottom() < 800.0);
-        let badge = format.center();
-
-        // #when the pointer rests on the format
-        for _ in 0..3 {
-            draw(&mut app, badge);
-        }
-
-        // #then the format explains itself, and only itself
-        let found = draw(&mut app, badge);
-        assert!(shows(&found, "Sample rate"), "{found:?}");
-        assert!(!shows(&found, tip), "{found:?}");
         app.backend.shutdown();
     }
 

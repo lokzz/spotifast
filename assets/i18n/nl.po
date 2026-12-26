@@ -4859,3 +4859,19 @@ msgstr ""
 #~ msgstr ""
 #~ "Anders wordt de update geïnstalleerd wanneer Spotifast de volgende keer "
 #~ "start."
+
+#: src/ui/collection.rs
+msgid "Cached data"
+msgstr "Gegevens uit cache"
+
+#: src/ui/lyrics.rs
+msgid "Sub-line text size"
+msgstr "Tekstgrootte subregel"
+
+#: src/ui/settings.rs
+msgid "Monospace interface font"
+msgstr "Monospace-interfacelettertype"
+
+#: src/ui/settings.rs
+msgid "Draw the interface in JetBrains Mono. Off uses Inter."
+msgstr "Teken de interface in JetBrains Mono. Uit gebruikt Inter."
