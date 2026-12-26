@@ -1620,6 +1620,8 @@ pub enum Action {
     SetLyricsCharSpacing(f32),
     /// Lyric character-height multiplier (1.0 = natural).
     SetLyricsCharHeight(f32),
+    /// Lyric sub-line text-size multiplier (1.0 = established size).
+    SetLyricsSublineSize(f32),
     /// Whether lyrics come from the Provider Server first.
     SetLyricsServerEnabled(bool),
     /// The Provider Server base URL.
@@ -1699,6 +1701,8 @@ pub enum Action {
     InstallUpdate,
     SettingsChanged,
     SetTheme(crate::settings::ThemeChoice),
+    /// Draw the interface in JetBrains Mono; off switches to Inter.
+    SetMonoUiFont(bool),
     /// Draw the interface in this language from the next frame on.
     SetLanguage(crate::settings::LanguageChoice),
     OpenThemesFolder,

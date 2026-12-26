@@ -220,6 +220,27 @@ fn is_default_lyrics_char_height(value: &f32) -> bool {
     *value == LYRICS_CHAR_HEIGHT_DEFAULT
 }
 
+/// The lyric sub-line (translations and converted text under the main
+/// line) text-size multiplier's range (step 0.05 in the control); 1.0 is
+/// the established sub-line size.
+pub const LYRICS_SUBLINE_SIZE_MIN: f32 = 0.3;
+pub const LYRICS_SUBLINE_SIZE_MAX: f32 = 3.0;
+pub const LYRICS_SUBLINE_SIZE_DEFAULT: f32 = 1.0;
+
+/// Keeps a lyric sub-line text-size multiplier inside its range; a broken
+/// value reads as the default size.
+pub fn clamp_lyrics_subline_size(multiplier: f32) -> f32 {
+    if multiplier.is_finite() {
+        multiplier.clamp(LYRICS_SUBLINE_SIZE_MIN, LYRICS_SUBLINE_SIZE_MAX)
+    } else {
+        LYRICS_SUBLINE_SIZE_DEFAULT
+    }
+}
+
+fn is_default_lyrics_subline_size(value: &f32) -> bool {
+    *value == LYRICS_SUBLINE_SIZE_DEFAULT
+}
+
 /// Keeps a tempo-override pin inside its range; a broken value reads as
 /// the reference default.
 pub fn clamp_lyrics_tempo_value(seconds: f32) -> f32 {
@@ -570,6 +591,9 @@ pub struct Settings {
     pub home: HomeSettings,
     /// Tint the interface with the colour of the playing album's art.
     pub accent_from_art: bool,
+    /// Draw the interface in JetBrains Mono; off uses Inter.
+    #[serde(default = "default_true")]
+    pub mono_ui_font: bool,
     /// A spectrum or waveform of the playing song behind the player bar.
     pub player_bar_vis: PlayerBarVis,
     /// Allow clicks on the player bar background to cycle visualizer modes.
@@ -700,6 +724,13 @@ pub struct Settings {
         skip_serializing_if = "is_default_lyrics_char_height"
     )]
     pub lyrics_char_height: f32,
+    /// Lyric sub-line text-size multiplier (1.0 = the established size of
+    /// translations and converted text under the main line).
+    #[serde(
+        default = "default_lyrics_subline_size",
+        skip_serializing_if = "is_default_lyrics_subline_size"
+    )]
+    pub lyrics_subline_size: f32,
     /// Show the debug (bug) button in the lyrics config cluster.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lyrics_debug_button: bool,
@@ -948,6 +979,7 @@ impl Default for Settings {
             theme_pair: crate::theme::ThemePair::default(),
             home: HomeSettings::default(),
             accent_from_art: true,
+            mono_ui_font: true,
             player_bar_vis: PlayerBarVis::Off,
             player_bar_vis_click: true,
             visualizer_fps: crate::milkdrop::DEFAULT_FPS,
@@ -989,6 +1021,7 @@ impl Default for Settings {
             lyrics_tempo_value: LYRICS_TEMPO_VALUE_DEFAULT,
             lyrics_char_spacing: LYRICS_CHAR_SPACING_DEFAULT,
             lyrics_char_height: LYRICS_CHAR_HEIGHT_DEFAULT,
+            lyrics_subline_size: LYRICS_SUBLINE_SIZE_DEFAULT,
             lyrics_debug_button: false,
             lyrics_overlay_no_remove: false,
             lyrics_overlay_debug: false,
@@ -1148,6 +1181,10 @@ fn default_lyrics_char_spacing() -> f32 {
 
 fn default_lyrics_char_height() -> f32 {
     LYRICS_CHAR_HEIGHT_DEFAULT
+}
+
+fn default_lyrics_subline_size() -> f32 {
+    LYRICS_SUBLINE_SIZE_DEFAULT
 }
 
 /// The server base URL to actually call: trimmed, no trailing slash, and
@@ -1592,9 +1629,21 @@ mod tests {
         HomeSection, QUEUE_ROW_SCALE_MAX, QUEUE_ROW_SCALE_MIN, Settings, clamp_lyrics_char_height,
         clamp_lyrics_char_spacing, clamp_lyrics_delay_ms, clamp_lyrics_detect_threshold,
         clamp_lyrics_font_size, clamp_lyrics_line_spacing, clamp_lyrics_lines,
-        clamp_lyrics_nextup_time, clamp_lyrics_tempo_value, clamp_queue_scale,
-        lyrics_server_base_url,
+        clamp_lyrics_nextup_time, clamp_lyrics_subline_size, clamp_lyrics_tempo_value,
+        clamp_queue_scale, lyrics_server_base_url,
     };
+
+    #[test]
+    fn mono_interface_font_defaults_on_and_remembers_inter() {
+        assert!(Settings::default().mono_ui_font);
+        let old: Settings = serde_json::from_str(r#"{"volume":12345}"#).unwrap();
+        assert!(old.mono_ui_font);
+        let inter: Settings = serde_json::from_str(r#"{"mono_ui_font":false}"#).unwrap();
+        assert!(!inter.mono_ui_font);
+        let restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&inter).unwrap()).unwrap();
+        assert!(!restored.mono_ui_font);
+    }
 
     #[test]
     fn new_profiles_follow_the_system_and_saved_choices_are_preserved() {
@@ -2002,6 +2051,7 @@ mod tests {
         assert_eq!(old.lyrics_tempo_value, super::LYRICS_TEMPO_VALUE_DEFAULT);
         assert_eq!(old.lyrics_char_spacing, super::LYRICS_CHAR_SPACING_DEFAULT);
         assert_eq!(old.lyrics_char_height, super::LYRICS_CHAR_HEIGHT_DEFAULT);
+        assert_eq!(old.lyrics_subline_size, super::LYRICS_SUBLINE_SIZE_DEFAULT);
         assert!(old.lyrics_server_enabled, "the server is on by default");
         assert_eq!(old.lyrics_server_url, super::DEFAULT_LYRICS_SERVER_URL);
 
@@ -2038,6 +2088,13 @@ mod tests {
         assert_eq!(
             clamp_lyrics_char_height(f32::NAN),
             super::LYRICS_CHAR_HEIGHT_DEFAULT
+        );
+        assert_eq!(clamp_lyrics_subline_size(9.0), 3.0);
+        assert_eq!(clamp_lyrics_subline_size(0.0), 0.3);
+        assert_eq!(clamp_lyrics_subline_size(1.0), 1.0);
+        assert_eq!(
+            clamp_lyrics_subline_size(f32::NAN),
+            super::LYRICS_SUBLINE_SIZE_DEFAULT
         );
 
         let mut settings = Settings::default();

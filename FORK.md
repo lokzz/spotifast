@@ -26,16 +26,20 @@ the app does.
 ## Look
 
 The interface draws in [JetBrains Mono](https://www.jetbrains.com/lp/mono/) at
-its Regular, Medium, SemiBold and Bold static faces, bundled in `assets/fonts/`
-under the OFL (see `assets/fonts/JetBrainsMono-LICENSE.txt`). The monochrome
-Noto Emoji and Noto Sans Bamum faces follow it everywhere, and the desktop's
-installed faces come after them for scripts it does not draw. The static
-faces are what egui picks by name; the variable font's weight axis is not
-used. `src/theme.rs` keeps fastframe-fonts' Inter family keys and fills them
-with JetBrains Mono's bytes, so every `theme::regular`, `medium`, `semibold`
-and `bold` call draws the new face unchanged. At registration the JetBrains
-faces have U+16910 unmapped: upstream maps it to an empty glyph, ahead of the
-Bamum face, so the letter drew as nothing (`jetbrains_face` in `src/theme.rs`).
+its Regular, Medium, SemiBold and Bold static faces by default, bundled in
+`assets/fonts/` under the OFL (see `assets/fonts/JetBrainsMono-LICENSE.txt`).
+Settings → Appearance → **Monospace interface font** (`mono_ui_font`, on by
+default) switches between JetBrains Mono and the old
+[Inter](https://rsms.me/inter/) interface face at runtime without a restart.
+The monochrome Noto Emoji and Noto Sans Bamum faces follow either face
+everywhere, and the desktop's installed faces come after them for scripts it
+does not draw. The static faces are what egui picks by name; the variable
+font's weight axis is not used. `src/theme.rs` keeps fastframe-fonts' Inter
+family keys and, while the toggle is on, fills them with JetBrains Mono's
+bytes, so every `theme::regular`, `medium`, `semibold` and `bold` call draws
+the chosen face unchanged. At registration the JetBrains faces have U+16910
+unmapped: upstream maps it to an empty glyph, ahead of the Bamum face, so the
+letter drew as nothing (`jetbrains_face` in `src/theme.rs`).
 Interface text draws at 0.9 of
 the size a call site asks for, rounded down to a whole even number of points
 (`theme::UI_TEXT_SCALE` and `theme::text_size`); user multipliers such as the

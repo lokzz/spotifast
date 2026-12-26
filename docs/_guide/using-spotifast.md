@@ -959,9 +959,10 @@ between every result stored for the song and can look for one more or all
 remaining providers; **Translation** chooses a translation and its
 placement, and converts the words (furigana, romaji, romaja, pinyin, or
 another Chinese flavour) when **Convert** is on; **Adjustments** sets the
-font size (Ctrl+wheel over the words does too), lines kept around the
-active line, alignment, the next-up cue and timer, stack or list, delays,
-and the tempo override; the gear opens the **lyric server** settings
+font size (Ctrl+wheel over the words does too), character spacing and height,
+sub-line text size, lines kept around the active line, alignment, the next-up
+cue and timer, stack or list, delays, and the tempo override; the gear opens
+the **lyric server** settings
 (address, proxy, and each provider's enablement and values). Everything
 here is saved in `settings.json`, except per-track delays, which live in
 `lyrics-delays.json` beside the session file.
